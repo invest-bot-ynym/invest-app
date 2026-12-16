@@ -1,0 +1,11 @@
+{#
+  データ出所フッタ（HOME_SCREEN.md 9章）。枠線のみのカードで、行をそのまま出す。
+  3行目（サンプルデータの断り書き）を出すかどうかは Python 側で決めている。
+#}
+<section class="section footer-card" data-section="source_footer">
+  <div class="card footer-card__body">
+    {% for line in view.footer.lines %}
+    <p class="footer-card__line sub">{{ line }}</p>
+    {% endfor %}
+  </div>
+</section>

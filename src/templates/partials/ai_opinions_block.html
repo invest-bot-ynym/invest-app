@@ -1,0 +1,58 @@
+{#
+  「AI の見立て」節（4b。設計 docs/specs/2026-09-25-4b-answers-design.md B5。
+  src/view/ai_opinions.py の AiOpinionsView）。汎用の銘柄詳細と Rotation 詳細から include する。
+
+  Python が確定した事実の節とは混ぜず、この1節にまとめる（出所を見分けられるように）。
+  中の順序は CLAUDE.md の表示順序: 割れているかの1行 → 社ごとの見立てと30秒要約 →
+  判断を変える条件 → 継続／慎重の根拠 → 原文。長い部分は <details> で閉じておく。
+  ⚠ ファイル名を data-section と同じにしない（tests/test_home_routes.py の取り残し検査がホームの節と誤認する）。
+#}
+{% set ops = view.ai_opinions %}
+<section class="section" data-section="ai_opinions">
+  {{ ui.section_head("AI の見立て", "", "", "AI") }}
+  {% if ops.empty_text %}
+  <p class="note">{{ ops.empty_text }}</p>
+  <p><a class="prompt-link" href="{{ ops.prompt_href }}">AI に聞く ▸</a></p>
+  {% else %}
+  {% if ops.split_text %}<p class="ai-opinions__split">{{ ops.split_text }}</p>{% endif %}
+  {% if ops.meta_text %}<p class="sub ai-opinions__meta">{{ ops.meta_text }}</p>{% endif %}
+  <ul class="ai-opinions__list">
+    {% for op in ops.opinions %}
+    <li class="ai-opinions__item">
+      <p class="ai-opinions__head">
+        <span class="ai-opinions__label">{{ op.label }}</span>
+        {% if op.pasted and op.evaluation_badge %}{{ ui.status_badge(op.evaluation_badge) }}{% else %}<span class="sub">－ 未貼付</span>{% endif %}
+      </p>
+      {% if op.pasted %}<p class="ai-opinions__text">{{ op.summary_text }}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+
+  <details class="card">
+    <summary class="sub">判断を変える条件</summary>
+    {% for op in ops.opinions if op.pasted %}
+    <h3 class="sub ai-opinions__sub">{{ op.label }}</h3>
+    <p class="ai-opinions__text">{{ op.conditions_text }}</p>
+    {% endfor %}
+  </details>
+
+  <details class="card">
+    <summary class="sub">継続する側／慎重になる側の根拠</summary>
+    {% for op in ops.opinions if op.pasted %}
+    <h3 class="sub ai-opinions__sub">{{ op.label }}・継続する側</h3>
+    <p class="ai-opinions__text">{{ op.pros_text }}</p>
+    <h3 class="sub ai-opinions__sub">{{ op.label }}・慎重になる側</h3>
+    <p class="ai-opinions__text">{{ op.cons_text }}</p>
+    {% endfor %}
+  </details>
+
+  <details class="card">
+    <summary class="sub">原文</summary>
+    {% for op in ops.opinions if op.pasted %}
+    <h3 class="sub ai-opinions__sub">{{ op.label }}</h3>
+    <p class="ai-opinions__text">{{ op.raw_text }}</p>
+    {% endfor %}
+  </details>
+  <p><a class="prompt-link" href="{{ ops.prompt_href }}">AI に聞く ▸</a></p>
+  {% endif %}
+</section>

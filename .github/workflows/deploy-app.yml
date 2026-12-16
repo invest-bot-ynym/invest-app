@@ -1,0 +1,62 @@
+# アプリの配置（P3 Task 12）の原本。配置用リポジトリ（invest-bot-ynym/invest-app）の
+# .github/workflows/deploy-app.yml に写して動く（写すのは tools/publish_site）。
+# - main への push（と手動の起動）で、アプリの一式を作り、置き場①（gh-pages）の data/ 以外を置き換える
+# - 公開データ（data/）は、毎日の処理（daily.yml の publish）が書く。同じ gh-pages へ書くので、
+#   同じ concurrency の組（pages-write）で順に動かす。待ちは既定では 1 件だけで、後から来た待ちに置き換えられる
+#   （置き換えられた側は取り消される）ので、queue: max で待ちを並べる（GitHub Docs の Control the concurrency）
+# - secret は使わない（gh-pages へは、このリポジトリの GITHUB_TOKEN で書く）
+# - 外部の部品は commit で固定し、pip の部品は deploy/requirements-actions.txt の版とハッシュで固定する
+name: deploy-app
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    concurrency:
+      group: pages-write
+      cancel-in-progress: false
+      queue: max
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: 部品を入れる（版とハッシュで固定）
+        run: python -m pip install --disable-pip-version-check --require-hashes --no-deps -r deploy/requirements-actions.txt
+
+      - name: アプリの一式を作る
+        # tools.build_web は、書き込み先がチェックアウトの中だと止まる。RUNNER_TEMP の下に作る
+        run: |
+          set -euo pipefail
+          python -m tools.build_web --out "$RUNNER_TEMP/build" --cache "$RUNNER_TEMP/pyodide-cache" > "$RUNNER_TEMP/build.log"
+          tail -n 4 "$RUNNER_TEMP/build.log"
+
+      - name: 置く前の検査
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          from tools.build_data.allowlist import check_site_tree
+
+          check_site_tree(Path(os.environ["RUNNER_TEMP"]) / "build" / "site")
+          print("一式の検査を通った")
+          PY
+
+      - name: gh-pages の data/ 以外を置き換える
+        env:
+          PAGES_TOKEN: ${{ github.token }}
+        run: bash deploy/pages_write.sh app "$RUNNER_TEMP/build/site"

@@ -1,0 +1,79 @@
+{% import "macros/ui.html" as ui %}
+{#
+  資産サマリー（HOME_SCREEN.md 5章）。上段は評価額（合計）と年間配当（予想）の2列、
+  下段は運用構成。「予想」は見出しから省かず、算出根拠を必ず添える。
+#}
+<section class="section assets" data-section="asset_summary">
+  <div class="card assets__card card--framed">
+    <div class="assets__row">
+      <div class="assets__col">
+        <p class="sub">評価額（合計）</p>
+        <p class="value-row">{{ ui.amount(view.assets.total_value, "amount--lg") }}</p>
+        <p class="value-row">{{ ui.amount(view.assets.total_gain) }}</p>
+      </div>
+      <div class="assets__col">
+        <p class="sub">年間配当（予想）</p>
+        <p class="value-row">{{ ui.amount(view.assets.annual_dividend, "amount--lg") }}</p>
+        <p class="note">{{ view.assets.dividend_basis_note }}</p>
+      </div>
+    </div>
+
+    <div class="assets__composition">
+      <div class="assets__composition-head">
+        <h3 class="assets__composition-title">運用構成</h3>
+        <span class="note">評価額ベース</span>
+      </div>
+      {% if view.assets.core and view.assets.satellite %}
+      <div class="composition-bar">
+        {#
+          区分ごとの帯。幅は flex の項目の幅（SVG の width 属性。% つきの値をそのまま使う）で決め、
+          塗りは SVG の rect（viewBox 全面）が担う。gap と縮み方は元の div のままにするため。
+        #}
+        <svg
+          class="composition-bar__seg"
+          width="{{ view.assets.core.width_percent }}"
+          viewBox="0 0 100 1"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <rect class="fill-{{ view.assets.core.color_token }}" x="0" y="0" width="100" height="1" />
+        </svg>
+        <svg
+          class="composition-bar__seg"
+          width="{{ view.assets.satellite.width_percent }}"
+          viewBox="0 0 100 1"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <rect class="fill-{{ view.assets.satellite.color_token }}" x="0" y="0" width="100" height="1" />
+        </svg>
+      </div>
+      <div class="composition-legend">
+        <div class="composition-legend__item">
+          <span
+            class="composition-legend__chip bg-{{ view.assets.core.color_token }}"
+          ></span>
+          <span class="composition-legend__label">{{ view.assets.core.label }}</span>
+          <span class="composition-legend__amount num">{{ view.assets.core.amount_text }}</span>
+        </div>
+        <div class="composition-legend__item">
+          <span
+            class="composition-legend__chip bg-{{ view.assets.satellite.color_token }}"
+          ></span>
+          <span class="composition-legend__label">{{ view.assets.satellite.label }}</span>
+          <span class="composition-legend__amount num"
+            >{{ view.assets.satellite.amount_text }}</span
+          >
+        </div>
+      </div>
+      {% else %}
+      {#
+        内訳の一部が欠けていると比率そのものが計算できない
+        （AssetSummaryView.core/satellite が揃って None になる）。
+        合計値を黙って出さない原則にあわせ、金額を出さず注記だけにする。
+      #}
+      <p class="note">内訳のデータが不足しているため、構成比を表示できません。</p>
+      {% endif %}
+    </div>
+  </div>
+</section>

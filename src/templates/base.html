@@ -1,0 +1,58 @@
+{% import "macros/ui.html" as ui %}
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="color-scheme" content="dark" />
+    <title>{% block title %}法廷{% endblock %} — investment-dashboard</title>
+    <link rel="icon" type="image/svg+xml" href="{{ static_prefix }}/favicon.svg" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/tokens.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/layout.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/home.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/holdings.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/settings.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/screening.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/history.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/chart.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/prompt.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/tokens-utilities.css" />
+  </head>
+  <body>
+    {#
+      保存の仕組み（マイグレーション）が未適用のときだけ出す帯。
+      ⚠ 全画面で出す。特定の画面でしか出ないと、その画面を開くまで気づけない。
+      ⚠ 記号（!）を必ず併記する（CLAUDE.md「色だけで状態を示さない」）。
+      migration_notice は app.py が lifespan で入れる Jinja のグローバル。
+      view には載せない——base.html は全ルート共通で、各ルートの view に
+      この項目を足して回ると付け忘れが起きるため。
+    #}
+    {% if migration_notice %}
+    <p class="migration-banner" role="status">
+      {{ ui.system_notice(migration_notice) }}
+    </p>
+    {% endif %}
+
+    <main class="scroll-area">{% block content %}{% endblock %}</main>
+
+    {#
+      ボトムナビは全状態で表示し、操作できるようにする。
+      取得に失敗したときこそ「データ・設定」へ行きたい場面なので、
+      ここを無効化してはいけない。
+    #}
+    <nav class="bottom-nav" aria-label="主要な画面">
+      {% for item in view.nav %}
+      <a
+        class="bottom-nav__item{% if item.is_current %} is-current{% endif %}"
+        href="{{ item.href }}"
+        {% if item.is_current %}aria-current="page"{% endif %}
+      >
+        <span class="bottom-nav__label">{{ item.label }}</span>
+      </a>
+      {% endfor %}
+    </nav>
+  </body>
+</html>

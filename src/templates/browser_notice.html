@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{#
+  ブラウザ（殻と Worker）だけが出す知らせの画面（保存できなかった・別のタブで変更された など）。
+  Worker が src.browser.worker_entry.render_notice で描く。PC のサーバーのルートからは使わない。
+  ⚠ ボトムナビは base.html が出す（ほかの画面へ移れるように）。
+#}
+{% block title %}{{ view.title }}{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">{{ view.title }}</h1>
+</header>
+<section class="card">
+  <p>{{ view.message }}</p>
+  <p class="note"><a href="/">ホームへ戻る</a></p>
+</section>
+{% endblock %}

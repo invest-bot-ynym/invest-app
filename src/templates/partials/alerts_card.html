@@ -1,0 +1,44 @@
+{% import "macros/ui.html" as ui %}
+{#
+  本日の要確認（HOME_SCREEN.md 4章）。左端に warning の縦線、各行の記号は
+  status_symbol() を通す（幅22px中央揃え）。詳細画面はまだ無いので、
+  行自体は実リンクにしていない。
+#}
+<section class="section alerts" data-section="alerts_card">
+  <div class="card alerts__card">
+    <div class="alerts__head">
+      <h2 class="alerts__title">本日の要確認</h2>
+      {{ ui.count_badge(view.alerts.count_badge) }}
+    </div>
+    <p class="alerts__criteria sub">{{ view.alerts.criteria_text }}</p>
+
+    <div class="alerts__rows">
+      {% for row in view.alerts.rows %}
+      <div class="alerts__row">
+        {{ ui.status_symbol(row.badge) }}
+        <div class="alerts__row-body">
+          <p class="alerts__row-head">
+            <span class="alerts__kind fg-{{ row.badge.color_token }}"
+              >{{ row.kind_label }}</span
+            >
+            <span class="alerts__ticker num">{{ row.ticker }}</span>
+          </p>
+          <p class="alerts__row-desc">{{ row.description }}</p>
+        </div>
+        <span class="chevron" aria-hidden="true">›</span>
+      </div>
+      {% endfor %}
+
+      {% if view.alerts.unjudged_badge %}
+      {#
+        判定できていない銘柄がいる行（HOME_SCREEN.md 2-1「0件と判定できていないは違う」）。
+        「0件」と言い切らないために、通常行の末尾へ別扱いで添える。
+      #}
+      <div class="alerts__row alerts__row--unjudged">
+        {{ ui.status_symbol(view.alerts.unjudged_badge) }}
+        <p class="alerts__row-desc">{{ view.alerts.unjudged_badge.label }}</p>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</section>

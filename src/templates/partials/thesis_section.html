@@ -1,0 +1,19 @@
+{#
+  「投資理由と条件」節（4a Task 7。設計 docs/specs/2026-09-25-phase4-ai-support-design.md 3-2）。
+  汎用の銘柄詳細と Rotation 詳細の両方から include する。view に thesis_rows と
+  thesis_empty_text が必要。記入のある欄だけ <dl> で出し、無ければ一文だけ。
+  本文の改行は CSS（.thesis-notes dd の white-space: pre-wrap）で保つ。
+#}
+<section class="section" data-section="thesis_notes">
+  {{ ui.section_head("投資理由と条件", "", "", "THESIS") }}
+  {% if view.thesis_rows %}
+  <dl class="thesis-notes">
+    {% for label, text in view.thesis_rows %}
+    <dt class="sub">{{ label }}</dt>
+    <dd>{{ text }}</dd>
+    {% endfor %}
+  </dl>
+  {% else %}
+  <p class="note">{{ view.thesis_empty_text }}</p>
+  {% endif %}
+</section>

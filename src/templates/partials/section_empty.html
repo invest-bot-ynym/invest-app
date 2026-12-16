@@ -1,0 +1,8 @@
+{#
+  節が0件のときの中身。押しても何も起きないボタンにしない。
+  遷移先はまだ「作っていません」を返すが、押せば何かが起きる。
+#}
+<div class="card section-empty">
+  <p class="section-empty__message">{{ empty.message }}</p>
+  <a class="btn btn--outline" href="{{ empty.action_href }}">{{ empty.action_label }}</a>
+</div>

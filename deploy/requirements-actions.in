@@ -1,0 +1,5 @@
+# deploy/requirements-actions.txt の入力（Actions で毎日の処理とアプリの配置に要る部品）。
+# 版は constraints.txt が正本（requirements.txt の先頭の `-c constraints.txt` で効く）。
+-r ../requirements.txt
+# tools.build_web が使う（requirements.txt の連鎖には入っていない）
+packaging

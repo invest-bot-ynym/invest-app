@@ -1,0 +1,16 @@
+{#
+  登録案内カード（HOME_SCREEN.md 2-8）。取得に成功したうえで保有銘柄が0件の
+  ときだけ出る（screen_state.py が保証済み）。取得に失敗しただけの人へ
+  「銘柄を登録する」と促すのは誤案内になるため、error では絶対に出さない。
+
+  遷移先は /settings（保有・候補画面の仕様 3-3）。/holdings にすると
+  保有・候補画面ではボタンが自分へループする。
+#}
+<section class="section empty" data-section="empty_card">
+  <div class="card empty__card">
+    <p class="empty__message">{{ view.empty.message }}</p>
+    <a href="/settings" class="btn btn--primary btn--block empty__action"
+      >{{ view.empty.action_label }}</a
+    >
+  </div>
+</section>

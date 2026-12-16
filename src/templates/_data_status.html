@@ -1,0 +1,37 @@
+{#
+  公開データの状態（P3 計画 Task 10。src/view/data_status.py）。設定とスクリーニングの上に出す。
+  ブラウザの中で公開データを置いてあるときだけ値が返る（current_data_status が None なら何も出さない＝
+  PC のサーバーは今の「価格の最終取得」の表示のまま）。
+  知らせは文の先頭の記号（! ?）で示し、色だけに頼らない。2 つ以上あれば縦に並ぶ。
+#}
+{#
+  色は先頭の記号で決める（docs/design/DESIGN_TOKENS.md）: ! は warning、? は neutral（settings.css の data-kind）。
+  設定の画面は、ほかの節と同じ「小見出し＋見出し」の組を付ける（呼ぶ側が show_heading を渡す）。
+#}
+{% import "macros/ui.html" as ui %}
+{% with data_status = current_data_status() %}
+{% if data_status %}
+<section class="section" data-section="data_status">
+  {% if show_heading %}
+  {{ ui.section_head("データの状態", "", "", "DATA") }}
+  {% endif %}
+  {% for notice in data_status.notices %}
+  <p class="data-notice" role="status" data-section="data_notice" data-kind="{{ 'neutral' if notice.startswith('?') else 'warning' }}">{{ notice }}</p>
+  {% endfor %}
+  <div class="card">
+    <div class="rule-item">
+      <span class="rule-item__label">候補の株価の最終取得日</span>
+      <span class="rule-item__value num" data-section="data_prices_date">{{ data_status.prices_date_text }}</span>
+    </div>
+    <div class="rule-item">
+      <span class="rule-item__label">決算データの最終取り込み日</span>
+      <span class="rule-item__value num" data-section="data_sec_date">{{ data_status.sec_date_text }}</span>
+    </div>
+    <div class="rule-item">
+      <span class="rule-item__label">検疫中の件数</span>
+      <span class="rule-item__value num" data-section="data_quarantined">{{ data_status.quarantined_text }}</span>
+    </div>
+  </div>
+</section>
+{% endif %}
+{% endwith %}

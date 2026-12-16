@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block title %}保有・候補{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">保有・候補</h1>
+  {% if view.updated_at_text %}
+  <p class="screen-head__updated num">最終更新 {{ view.updated_at_text }}</p>
+  {% endif %}
+  {% if view.is_sample %}
+  <p class="screen-head__sample">サンプルデータ</p>
+  {% endif %}
+</header>
+
+{#
+  出すものは Python（domain/list_state.py）が決める。ここに基本状態の
+  分岐を増やさないこと。下の if は「どの節を描くか」だけを見ている。
+#}
+{% if view.show_skeleton %}
+{% include "partials/skeleton.html" %}
+{% endif %}
+
+{% if view.error %}
+{% include "partials/error_card.html" %}
+{% endif %}
+
+{% if view.empty %}
+{% include "partials/empty_card.html" %}
+{% endif %}
+
+{% if view.holdings %}
+{% set section = view.holdings %}
+<section class="section" data-section="holdings_section">
+  {{ ui.section_head("保有銘柄", section.count_text, "num", "EXHIBIT") }}
+  {% if section.chips %}
+    {% with chips = section.chips %}{% include "partials/sort_chips.html" %}{% endwith %}
+  {% endif %}
+  {% if section.empty %}
+    {% with empty = section.empty %}{% include "partials/section_empty.html" %}{% endwith %}
+  {% endif %}
+  {% include "partials/holding_rows.html" %}
+</section>
+{% endif %}
+
+{% if view.candidates %}
+{% set section = view.candidates %}
+<section class="section" data-section="candidates_section">
+  {{ ui.section_head("要調査銘柄", section.count_text, "num", "WATCHLIST") }}
+  {% if section.chips %}
+    {% with chips = section.chips %}{% include "partials/sort_chips.html" %}{% endwith %}
+  {% endif %}
+  {% if section.empty %}
+    {% with empty = section.empty %}{% include "partials/section_empty.html" %}{% endwith %}
+  {% endif %}
+  {% if section.unreadable %}
+  <div class="card section-unreadable" data-section="candidates_unreadable">
+    {{ ui.status_badge(section.unreadable.badge) }}
+    <p class="section-unreadable__message">{{ section.unreadable.message }}</p>
+  </div>
+  {% endif %}
+  {% include "partials/candidate_rows.html" %}
+</section>
+{% endif %}
+{% endblock %}

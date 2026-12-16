@@ -1,0 +1,20 @@
+{#
+  変更の記録の行。状態記号もバッジも付けない（設計書 2-1）。
+  記録は状態ではなく出来事なので、5記号の意味を薄めない。
+  呼び出し側が {% with rows = ... %} で行を渡す。
+#}
+<ul class="rule-change-list">
+  {% for row in rows %}
+  <li class="rule-change">
+    <span class="rule-change__date num">{{ row.date_text }}</span>
+    {% if row.target_text %}
+    <span class="rule-change__target num">{{ row.target_text }}</span>
+    {% endif %}
+    <span class="rule-change__field">{{ row.field_label }}</span>
+    <span class="rule-change__values">{{ row.old_text }} → {{ row.new_text }}</span>
+    {% if row.reason_text %}
+    <p class="rule-change__reason sub">{{ row.reason_text }}</p>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>

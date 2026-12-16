@@ -1,0 +1,44 @@
+{#
+  算出できなかった行の一覧（仕様 3-5-b）。通常ランキングの下に置く。
+  ⚠ 順位・総合スコア・仮の0点を出さない——算出不能を低評価と読ませないため。
+  出すのはティッカー・銘柄名・欠けている軸だけ。
+  開閉は結果行と同じ HTML 標準の <details>（JSゼロ）。
+  ⚠ 見出し・記号・内訳・注記は Python（view/screening.py）が決める。
+  状態が3つある（データ不足／取得失敗／評価式の対象外）ので、
+  ここで固定文言を書くと run の中身と食い違う。
+#}
+<details class="card shortage">
+  <summary class="shortage__summary">
+    <span class="shortage__head">
+      <span class="shortage__count">
+        <span aria-hidden="true">{{ view.shortage_symbol }}</span>
+        {{ view.shortage_count_text }}
+      </span>
+      {% if view.shortage_breakdown_text %}
+      {# 畳んだままでも読めるように summary の中へ置く #}
+      <span class="shortage__breakdown">{{ view.shortage_breakdown_text }}</span>
+      {% endif %}
+    </span>
+    <span class="shortage__toggle" aria-hidden="true">
+      <span class="shortage__toggle-closed">▸</span>
+      <span class="shortage__toggle-open">▾</span>
+    </span>
+  </summary>
+  <p class="shortage__note sub">{{ view.shortage_note_text }}</p>
+  <ul class="shortage__rows">
+    {% for row in view.shortage_rows %}
+    <li class="shortage-row" data-shortage-row="{{ row.ticker }}">
+      <span class="shortage-row__head">
+        <span class="shortage-row__ticker num">{{ row.ticker }}</span>
+        <span class="shortage-row__name">{{ row.name }}</span>
+      </span>
+      {# 状態ごとに1行（scoring 4-7-3章）。3状態を1行へ混ぜない #}
+      <span class="shortage-row__states">
+        {% for line in row.axis_lines %}
+        <span class="shortage-row__axes">{{ line }}</span>
+        {% endfor %}
+      </span>
+    </li>
+    {% endfor %}
+  </ul>
+</details>

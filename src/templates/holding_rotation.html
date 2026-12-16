@@ -1,0 +1,281 @@
+{% extends "base.html" %}
+{% import "macros/ui.html" as ui %}
+{#
+  保有詳細 `/holdings/{ticker}` の Rotation 詳細（設計 6章・9-8。
+  src/view/rotation_detail.py の RotationDetailView）。
+
+  表示順は CLAUDE.md「最重要のUX原則」のとおり:
+  30秒要約 → 良い変化 → 注意点 → 前回からの変化 → 次に確認すること → 根拠 → 詳細。
+  判定履歴が無ければ unjudged_text だけを出す（build_rotation_detail が保証する）。
+  決算日の入力フォームは判定履歴の有無に関わらず出す（設計 9-6章）。
+#}
+{% block title %}{{ view.ticker }} ROTATION 詳細{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">{{ view.ticker }}</h1>
+  <p class="sub">{{ view.name }}</p>
+  <p><a class="prompt-link" href="{{ view.prompt_href }}">AI に聞く ▸</a></p>
+</header>
+
+{% if quarantine_text %}
+<p class="data-notice" role="status" data-section="quarantine_notice" data-kind="warning">{{ quarantine_text }}</p>
+{% endif %}
+
+{% if view.unjudged_text %}
+<section class="card" data-section="rotation_unjudged">
+  <p class="sub">{{ view.unjudged_text }}</p>
+  {% if view.held_badge %}
+  <p class="value-row" data-section="rotation_held">{{ ui.status_badge(view.held_badge) }}</p>
+  {% endif %}
+</section>
+{% if view.ai_opinions %}{% include "partials/ai_opinions_block.html" %}{% endif %}
+{% else %}
+
+{#
+  30秒要約: 状態名（記号つき）・理由コード・評価日。
+  CLAUDE.md「最重要のUX原則」の表示順1番目。
+#}
+<section class="section" data-section="rotation_summary">
+  {{ ui.section_head("30秒要約", "", "", "SUMMARY") }}
+  <p class="value-row">
+    {{ ui.status_badge(view.state_badge) }}
+    <span class="sub num">{{ view.evaluation_date_text }} 時点</span>
+  </p>
+  {% if view.reason_text %}
+  <p class="note">{{ view.reason_text }}</p>
+  {% endif %}
+  {% if view.backfilled_text %}
+  <p class="note" data-section="rotation_backfilled">{{ view.backfilled_text }}</p>
+  {% endif %}
+  {% if view.held_badge %}
+  <p class="value-row" data-section="rotation_held">{{ ui.status_badge(view.held_badge) }}</p>
+  {% endif %}
+</section>
+
+{#
+  良い変化: 含み益プラス・Trend NORMAL・Event Risk LOW。無ければ「該当なし」。
+#}
+<section class="section" data-section="rotation_good_changes">
+  {{ ui.section_head("良い変化", "", "", "GOOD") }}
+  <ul class="sub">
+    {% for item in view.good_changes %}
+    <li>{{ item }}</li>
+    {% endfor %}
+  </ul>
+</section>
+
+{#
+  注意点: Trend WARNING/BROKEN・Event Risk HIGH/EARNINGS_RISK・未評価の部品・
+  常設の逆指値注意文。決算前の評価項目は入れ子のリストにする（設計 R5）。
+#}
+<section class="section" data-section="rotation_cautions">
+  {{ ui.section_head("注意点", "", "", "CAUTION") }}
+  <ul class="sub">
+    {% for item in view.cautions %}
+    <li>{{ item }}</li>
+    {% endfor %}
+  </ul>
+  <p class="sub">決算前の評価項目</p>
+  <ul class="sub">
+    {% for item in view.pre_earnings_items %}
+    <li>{{ item.label }}: {{ item.value_text }}</li>
+    {% endfor %}
+  </ul>
+</section>
+
+{#
+  前回からの変化: 判定履歴の1つ前と比べる。差が無ければ changes_none_text
+  （「変化なし」または「前回の判定なし」）だけを出す。
+#}
+<section class="section" data-section="rotation_changes">
+  {{ ui.section_head("前回からの変化", "", "", "CHANGE") }}
+  {% if view.changes_none_text %}
+  <p class="sub">{{ view.changes_none_text }}</p>
+  {% else %}
+  <ul class="sub">
+    {% for row in view.changes %}
+    <li>{{ row.label }}: 前回 {{ row.previous_text }} → 今回 {{ row.current_text }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+{#
+  次に確認すること: 状態名ごとに固定の候補（命令形にしない）。
+#}
+<section class="section" data-section="rotation_next_checks">
+  {{ ui.section_head("次に確認すること", "", "", "NEXT") }}
+  <ul class="sub">
+    {% for item in view.next_checks %}
+    <li>{{ item }}</li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% endif %}
+
+{#
+  決算日の入力フォーム（設計 9-6章）。判定履歴の有無に関わらず出す。
+  次回決算日は「確定（手入力）」だけ（C-2 推定は未実装。9-6章）。
+#}
+{% if not view.unjudged_text %}{% if view.ai_opinions %}{% include "partials/ai_opinions_block.html" %}{% endif %}{% endif %}
+
+<section class="section" data-section="earnings_form">
+  {{ ui.section_head("決算日の入力", "", "", "EARNINGS") }}
+  <form class="rules-form" method="post" action="{{ view.earnings_form.action }}">
+    <div class="form-field">
+      <label class="form-field__label" for="earnings_date">次回決算日（確定・手入力）</label>
+      <input
+        class="form-field__input"
+        type="date"
+        id="earnings_date"
+        name="earnings_date"
+      />
+      {% if view.earnings_form.error_text %}
+      <p class="form-field__error" data-section="earnings_date_error"><span aria-hidden="true">!</span> {{ view.earnings_form.error_text }}</p>
+      {% endif %}
+    </div>
+    <div class="rules-form__actions">
+      <button class="btn btn--primary" type="submit">保存する</button>
+    </div>
+  </form>
+  {% if view.earnings_form.latest_text %}
+  <p class="sub">{{ view.earnings_form.latest_text }}</p>
+  {% endif %}
+  {% if view.earnings_form.settled_text %}
+  <p class="sub">{{ view.earnings_form.settled_text }}</p>
+  {% endif %}
+</section>
+
+{#
+  投資理由と条件（4a）。判定の有無と無関係なので if の外。判定があるときは根拠の直前になる。
+#}
+{% include "partials/thesis_section.html" %}
+
+{% if not view.unjudged_text %}
+
+{#
+  根拠: R1（利益保護）・R2（Trend・材料 D1〜D8）・起点情報・R4（逆指値候補）・R5（Event Risk）。
+#}
+<section class="section" data-section="rotation_evidence">
+  {{ ui.section_head("根拠", "", "", "EVIDENCE") }}
+
+  {#
+    価格チャートとスコア推移（計画 docs/plans/2026-09-24-3d1-price-chart.md Task 5）。
+    SVG は src/charts/svg.py が作った Markup をそのまま出す（エスケープを外すフィルタは使わない。
+    テンプレートにそのフィルタが無いことは tests/test_no_unsafe_markup.py で固定する）。
+  #}
+  {% if view.charts %}
+  {% with chips = view.charts.period_chips, group_label = "期間" %}{% include "partials/link_chips.html" %}{% endwith %}
+
+  {% if view.charts.price_svg %}
+  {{ view.charts.price_svg }}
+  {% endif %}
+  {% for note in view.charts.price_notes %}
+  <p class="note">{{ note }}</p>
+  {% endfor %}
+  {% if view.charts.legend %}
+  <ul class="chart-legend">
+    {% for item in view.charts.legend %}
+    <li>{{ item }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if view.charts.price_rows %}
+  <details class="card">
+    <summary class="sub">価格の数値</summary>
+    <div class="chart-table-wrap">
+    <table class="chart-table">
+      <thead>
+        <tr><th scope="col">日付</th><th scope="col">終値</th><th scope="col">50日線</th><th scope="col">200日線</th><th scope="col">出来高</th></tr>
+      </thead>
+      <tbody>
+        {% for row in view.charts.price_rows %}
+        <tr>
+          <td>{{ row.date_text }}</td>
+          <td>{{ row.close_text }}</td>
+          <td>{{ row.sma50_text }}</td>
+          <td>{{ row.sma200_text }}</td>
+          <td>{{ row.volume_text }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+  {% endif %}
+
+  <h3 class="sub">スコアの推移</h3>
+  {% if view.charts.score_svg %}
+  {{ view.charts.score_svg }}
+  {% elif view.charts.score_note %}
+  <p class="note">{{ view.charts.score_note }}</p>
+  {% endif %}
+  {% if view.charts.score_rows %}
+  <details class="card">
+    <summary class="sub">スコアの数値</summary>
+    <table class="chart-table">
+      <thead>
+        <tr><th scope="col">日付</th><th scope="col">スコア</th></tr>
+      </thead>
+      <tbody>
+        {% for row in view.charts.score_rows %}
+        <tr>
+          <td>{{ row.date_text }}</td>
+          <td>{{ row.score_text }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </details>
+  {% endif %}
+  {% endif %}
+
+  {#
+    業績の推移（3d-3 Task 5）。`snapshot` が無い（未判定）ときは根拠節ごと
+    出ないので、ここに来る時点で `view.financial_trends` は渡っていれば出す（K7）。
+  #}
+  {% if view.financial_trends %}
+  {% with trends = view.financial_trends %}{% include "partials/financial_trends.html" %}{% endwith %}
+  {% include "_data_source.html" %}
+  {% endif %}
+
+  <p class="value-row"><span class="sub">含み益</span><span class="num">{{ view.evidence.gain_text }}</span></p>
+  <p class="value-row"><span class="sub">現在の段階</span><span class="num">{{ view.evidence.protection_stage_text }}</span></p>
+  <p class="value-row"><span class="sub">同じ保有期間の最高段階</span><span class="num">{{ view.evidence.protection_stage_max_text }}</span></p>
+
+  <p class="value-row"><span class="sub">Trend Stage</span><span class="num">{{ view.evidence.trend_stage_text }}</span></p>
+  <p class="value-row"><span class="sub">Trend 健全度</span>{{ ui.status_badge(view.evidence.trend_health_badge) }}</p>
+  <ul class="sub">
+    {% for row in view.evidence.materials %}
+    <li>{{ row.label }} {{ ui.status_badge(row.badge, "badge--inline") }}</li>
+    {% endfor %}
+  </ul>
+
+  <p class="value-row"><span class="sub">起点の日付</span><span class="num">{{ view.evidence.start_date_text }}</span></p>
+  <p class="value-row"><span class="sub">起点からの経過週数</span><span class="num">{{ view.evidence.weeks_since_start_text }}</span></p>
+  <p class="value-row"><span class="sub">起点からの上昇率</span><span class="num">{{ view.evidence.gain_from_start_text }}</span></p>
+  <p class="value-row"><span class="sub">過熱度</span><span class="num">{{ view.evidence.overheat_text }}</span></p>
+
+  <p class="value-row"><span class="sub">逆指値候補</span><span class="num">{{ view.evidence.stop_price_text }}</span></p>
+  <p class="note">根拠: {{ view.evidence.stop_basis_text }}</p>
+  <p class="value-row"><span class="sub">現在値からの率</span><span class="num">{{ view.evidence.stop_pct_from_close_text }}</span></p>
+  <p class="value-row"><span class="sub">取得単価比</span><span class="num">{{ view.evidence.stop_pct_vs_cost_text }}</span></p>
+
+  <p class="value-row"><span class="sub">決算日</span><span class="num">{{ view.evidence.earnings_date_text }}</span></p>
+  <p class="value-row"><span class="sub">決算までの営業日数</span><span class="num">{{ view.evidence.earnings_days_text }}</span></p>
+  <p class="value-row"><span class="sub">Event Risk</span>{{ ui.status_badge(view.evidence.event_risk_badge) }}</p>
+</section>
+
+{#
+  詳細（折りたたみ）: 定義バージョン・trend_missing。
+  開閉は HTML 標準の <details>（JSゼロ。history_rows.html と同じ作り）。
+#}
+<details class="card" data-section="rotation_detail_raw">
+  <summary class="sub">詳細</summary>
+  <p class="value-row"><span class="sub">定義バージョン</span><span class="num">{{ view.detail.definition_version }}</span></p>
+  <p class="value-row"><span class="sub">Trend 判定不能の理由</span><span class="num">{{ view.detail.trend_missing_text }}</span></p>
+</details>
+
+{% endif %}
+{% endblock %}

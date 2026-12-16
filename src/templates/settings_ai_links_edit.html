@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{#
+  AI のリンクの編集（4b。設計 docs/specs/2026-09-25-4b-answers-design.md B8。
+  src/view/ai_links_form.py の AiLinksEditView）。
+  URL は社ごとに決まったホスト（claude.ai / chatgpt.com / gemini.google.com）だけ受け付ける。
+  空欄で保存すると既定（各社の通常の新規会話）へ戻る。
+#}
+{% block title %}AI のリンクの編集{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">AI のリンクの編集</h1>
+</header>
+
+<form class="rules-form" method="post" action="/settings/ai-links/edit">
+  <div class="card">
+    <p class="form-field__note sub">
+      固定部分を置いたプロジェクト／Gem をブラウザで開いたときの URL を貼ります。
+      空欄なら通常の新規会話を開きます。
+    </p>
+    {% for field in view.fields %}
+    <div class="form-field">
+      <label class="form-field__label" for="{{ field.key }}">{{ field.label }}</label>
+      <input
+        class="form-field__input"
+        id="{{ field.key }}"
+        name="{{ field.key }}"
+        inputmode="url"
+        autocomplete="off"
+        value="{{ field.value }}"
+      />
+      <p class="form-field__note sub">既定: {{ field.default_url }}</p>
+      {% if field.error %}
+      <p class="form-field__error" data-section="{{ field.key }}_error"><span aria-hidden="true">!</span> {{ field.error }}</p>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+  <div class="rules-form__actions">
+    <button class="btn btn--primary" type="submit">保存する</button>
+    <a class="rules-form__cancel" href="/settings">キャンセル</a>
+  </div>
+</form>
+{% endblock %}

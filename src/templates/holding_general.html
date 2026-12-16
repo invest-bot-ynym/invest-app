@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% import "macros/ui.html" as ui %}
+{#
+  保有詳細 `/holdings/{ticker}` の汎用の銘柄詳細（乗換戦略以外の保有＝CORE・育成戦略。
+  計画 docs/plans/2026-09-24-3d3-financial-trends.md Task 5。
+  src/view/holding_general.py の GeneralDetailView）。
+
+  判断材料（要約・注意点など）の節はまだ無く、materials_note の一文だけを出す（K6）。
+  根拠は業績の推移だけ（K6）。SVG は src/charts/svg.py が作った Markup をそのまま出す
+  （エスケープを外すフィルタは使わない。tests/test_no_unsafe_markup.py が固定する）。
+#}
+{% block title %}{{ view.ticker }} 銘柄詳細{% endblock %}
+{% block content %}
+<header class="screen-head" data-section="general_header">
+  <h1 class="screen-head__title">{{ view.ticker }}</h1>
+  <p class="sub">{{ view.name }}</p>
+  <p><a class="prompt-link" href="{{ view.prompt_href }}">AI に聞く ▸</a></p>
+  <p class="value-row"><span class="sub">種類</span><span class="num">{{ view.kind_text }}</span></p>
+  <p class="value-row"><span class="sub">区分</span><span class="num">{{ view.classification_text }}</span></p>
+</header>
+
+{% if quarantine_text %}
+<p class="data-notice" role="status" data-section="quarantine_notice" data-kind="warning">{{ quarantine_text }}</p>
+{% endif %}
+
+<section class="section" data-section="general_materials">
+  {{ ui.section_head("判断材料", "", "", "MATERIALS") }}
+  <p class="note">{{ view.materials_note }}</p>
+</section>
+
+{% if view.ai_opinions %}{% include "partials/ai_opinions_block.html" %}{% endif %}
+
+{% include "partials/thesis_section.html" %}
+
+<section class="section" data-section="general_evidence">
+  {{ ui.section_head("根拠", "", "", "EVIDENCE") }}
+  {% with trends = view.financial_trends %}{% include "partials/financial_trends.html" %}{% endwith %}
+  {% include "_data_source.html" %}
+</section>
+{% endblock %}

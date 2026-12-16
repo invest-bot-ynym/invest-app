@@ -1,0 +1,21 @@
+{#
+  骨組み（loading）。数値は一切出さない。まだ「いつ時点か」を言い切れないため、
+  最終更新日時も出さない（view/home.py 側が updated_at_text を None にする）。
+  prefers-reduced-motion のときはアニメーションを止める（home.css）。
+
+  見出しは骨組みの上に必ず出す。空の矩形が並ぶだけでは、読み込み中なのか
+  「中身が無い画面」なのか区別がつかない（実機で確認して分かった）。
+  アニメーションは reduced-motion で止まるため、動きだけに頼らせない。
+
+  aria-hidden を付けるのは矩形だけにする。矩形は形しか持たないので読み上げても
+  意味が無いが、section ごと隠すと支援技術には「何も無い画面」に見えてしまう。
+#}
+<section class="section skeleton" data-section="skeleton" aria-busy="true">
+  <p class="skeleton__label" role="status">読み込み中</p>
+  <div class="skeleton__blocks" aria-hidden="true">
+    <div class="card skeleton__block skeleton__block--tall"></div>
+    <div class="card skeleton__block"></div>
+    <div class="card skeleton__block"></div>
+    <div class="card skeleton__block skeleton__block--tall"></div>
+  </div>
+</section>

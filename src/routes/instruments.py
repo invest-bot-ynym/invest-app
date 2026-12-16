@@ -1,0 +1,280 @@
+"""銘柄の登録・編集・削除（`/settings/instruments/...`）。"""
+
+from collections.abc import Callable, Mapping
+from typing import TypedDict
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from sqlalchemy.orm import Session
+
+from src.domain.labels import INSTRUMENT_FORM_TITLE
+from src.domain.types import InstrumentStatus
+from src.routes.common import templates
+from src.storage.deps import get_db_session
+from src.storage.instruments_repo import (
+    StoredInstrument,
+    create_instrument,
+    delete_instrument,
+    get_instrument,
+    ticker_exists,
+    update_instrument,
+)
+from src.view.instruments_form import (
+    TICKER_FIELD,
+    DeleteConfirmView,
+    InstrumentInput,
+    build_instrument_form,
+    parse_candidate_form,
+    parse_holding_form,
+    values_from_stored,
+)
+from src.view.nav import build_nav
+
+router = APIRouter()
+
+
+_HOLDING_FORM: "_FormConfig" = dict(
+    title=INSTRUMENT_FORM_TITLE["new_holding"],
+    action="/settings/instruments/new/holding",
+    show_amounts=True,
+    classification_label="分類",
+)
+_CANDIDATE_FORM: "_FormConfig" = dict(
+    title=INSTRUMENT_FORM_TITLE["new_candidate"],
+    action="/settings/instruments/new/candidate",
+    show_amounts=False,
+    classification_label="想定分類",
+)
+
+
+def _render_instrument_form(
+    request: Request,
+    config: "_FormConfig",
+    values: Mapping[str, str],
+    errors: Mapping[str, str] | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    return templates.TemplateResponse(
+        request=request,
+        name="instruments_form.html",
+        context={"view": build_instrument_form(**config, values=values, errors=errors)},
+        status_code=status_code,
+    )
+
+
+@router.get("/settings/instruments/new/holding", response_class=HTMLResponse)
+def new_holding(request: Request) -> HTMLResponse:
+    """保有の登録フォーム（instruments 仕様 3-2）。"""
+    return _render_instrument_form(request, _HOLDING_FORM, values={})
+
+
+@router.get("/settings/instruments/new/candidate", response_class=HTMLResponse)
+def new_candidate(request: Request) -> HTMLResponse:
+    """候補の登録フォーム。数量・単価の欄は無い（instruments 仕様 3-2）。"""
+    return _render_instrument_form(request, _CANDIDATE_FORM, values={})
+
+
+async def _create_from_form(
+    request: Request,
+    session: Session,
+    *,
+    config: "_FormConfig",
+    parse: Callable[[Mapping[str, str]], tuple[InstrumentInput | None, dict[str, str]]],
+    status: InstrumentStatus,
+) -> Response:
+    """登録 POST の共通処理。検証 NG は 400 再表示、OK は保存して PRG。"""
+    form = await request.form()
+    raw = {key: str(value) for key, value in form.items()}
+    parsed, errors = parse(raw)
+    if parsed is not None and ticker_exists(session, parsed.ticker):
+        errors = {**errors, TICKER_FIELD: "このティッカーは登録済みです"}
+        parsed = None
+    if parsed is None:
+        return _render_instrument_form(
+            request, config, values=raw, errors=errors, status_code=400
+        )
+    create_instrument(
+        session,
+        ticker=parsed.ticker,
+        name=parsed.name,
+        kind=parsed.kind,
+        classification=parsed.classification,
+        status=status,
+        strategy=parsed.strategy,
+        quantity=parsed.quantity,
+        average_cost=parsed.average_cost,
+        thesis=parsed.thesis,
+        hold_conditions=parsed.hold_conditions,
+        review_conditions=parsed.review_conditions,
+        exit_reasons=parsed.exit_reasons,
+    )
+    return RedirectResponse(url="/settings?created=1", status_code=303)
+
+
+@router.post("/settings/instruments/new/holding")
+async def new_holding_save(
+    request: Request, session: Session = Depends(get_db_session)
+) -> Response:
+    return await _create_from_form(
+        request,
+        session,
+        config=_HOLDING_FORM,
+        parse=parse_holding_form,
+        status=InstrumentStatus.HOLDING,
+    )
+
+
+@router.post("/settings/instruments/new/candidate")
+async def new_candidate_save(
+    request: Request, session: Session = Depends(get_db_session)
+) -> Response:
+    return await _create_from_form(
+        request,
+        session,
+        config=_CANDIDATE_FORM,
+        parse=parse_candidate_form,
+        status=InstrumentStatus.CANDIDATE,
+    )
+
+
+class _FormConfig(TypedDict):
+    """`build_instrument_form(**...)` に渡す構成。status で出し分ける4項目。"""
+
+    title: str
+    action: str
+    show_amounts: bool
+    classification_label: str
+
+
+def _form_config_for(stored: StoredInstrument) -> _FormConfig:
+    """編集フォームの構成。status で保有用/候補用を出し分ける。"""
+    if stored.status is InstrumentStatus.HOLDING:
+        return _FormConfig(
+            title=INSTRUMENT_FORM_TITLE["edit_holding"],
+            action=f"/settings/instruments/{stored.id}/edit",
+            show_amounts=True,
+            classification_label="分類",
+        )
+    return _FormConfig(
+        title=INSTRUMENT_FORM_TITLE["edit_candidate"],
+        action=f"/settings/instruments/{stored.id}/edit",
+        show_amounts=False,
+        classification_label="想定分類",
+    )
+
+
+def _stored_or_404(session: Session, instrument_id: int) -> StoredInstrument:
+    stored = get_instrument(session, instrument_id)
+    if stored is None:
+        raise HTTPException(status_code=404, detail="その銘柄はありません")
+    return stored
+
+
+@router.get("/settings/instruments/{instrument_id}/edit", response_class=HTMLResponse)
+def edit_instrument(
+    request: Request,
+    instrument_id: int,
+    session: Session = Depends(get_db_session),
+) -> HTMLResponse:
+    """編集フォーム。未知の id は 404（instruments 仕様 3-3）。"""
+    stored = _stored_or_404(session, instrument_id)
+    return templates.TemplateResponse(
+        request=request,
+        name="instruments_form.html",
+        context={
+            "view": build_instrument_form(
+                **_form_config_for(stored),
+                values=values_from_stored(stored),
+                delete_path=f"/settings/instruments/{stored.id}/delete",
+                show_reason=True,
+            )
+        },
+    )
+
+
+@router.post("/settings/instruments/{instrument_id}/edit")
+async def edit_instrument_save(
+    request: Request,
+    instrument_id: int,
+    session: Session = Depends(get_db_session),
+) -> Response:
+    stored = _stored_or_404(session, instrument_id)
+    config = _form_config_for(stored)
+    parse = (
+        parse_holding_form
+        if stored.status is InstrumentStatus.HOLDING
+        else parse_candidate_form
+    )
+    form = await request.form()
+    raw = {key: str(value) for key, value in form.items()}
+    parsed, errors = parse(raw)
+    if parsed is not None and ticker_exists(
+        session, parsed.ticker, exclude_id=stored.id
+    ):
+        errors = {**errors, TICKER_FIELD: "このティッカーは登録済みです"}
+        parsed = None
+    if parsed is None:
+        return templates.TemplateResponse(
+            request=request,
+            name="instruments_form.html",
+            context={
+                "view": build_instrument_form(
+                    **config,
+                    values=raw,
+                    errors=errors,
+                    delete_path=f"/settings/instruments/{stored.id}/delete",
+                    show_reason=True,
+                )
+            },
+            status_code=400,
+        )
+    update_instrument(
+        session,
+        stored.id,
+        ticker=parsed.ticker,
+        name=parsed.name,
+        kind=parsed.kind,
+        classification=parsed.classification,
+        strategy=parsed.strategy,
+        quantity=parsed.quantity,
+        average_cost=parsed.average_cost,
+        reason=parsed.reason,
+        thesis=parsed.thesis,
+        hold_conditions=parsed.hold_conditions,
+        review_conditions=parsed.review_conditions,
+        exit_reasons=parsed.exit_reasons,
+    )
+    return RedirectResponse(url="/settings?updated=1", status_code=303)
+
+
+@router.get("/settings/instruments/{instrument_id}/delete", response_class=HTMLResponse)
+def delete_instrument_confirm(
+    request: Request,
+    instrument_id: int,
+    session: Session = Depends(get_db_session),
+) -> HTMLResponse:
+    """削除の確認ページ（instruments 仕様 3-4）。"""
+    stored = _stored_or_404(session, instrument_id)
+    return templates.TemplateResponse(
+        request=request,
+        name="instruments_delete.html",
+        context={
+            "view": DeleteConfirmView(
+                nav=build_nav("/settings"),
+                ticker=stored.ticker,
+                name=stored.name,
+                action=f"/settings/instruments/{stored.id}/delete",
+                cancel_path=f"/settings/instruments/{stored.id}/edit",
+            )
+        },
+    )
+
+
+@router.post("/settings/instruments/{instrument_id}/delete")
+def delete_instrument_save(
+    instrument_id: int,
+    session: Session = Depends(get_db_session),
+) -> RedirectResponse:
+    _stored_or_404(session, instrument_id)
+    delete_instrument(session, instrument_id)
+    return RedirectResponse(url="/settings?deleted=1", status_code=303)

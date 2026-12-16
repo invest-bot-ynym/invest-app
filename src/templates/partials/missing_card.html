@@ -1,0 +1,19 @@
+{% import "macros/ui.html" as ui %}
+{#
+  不足しているデータ（HOME_SCREEN.md 2-2）。要確認カード（または0件カード）より
+  前に出る。並び順は screen_state.py が保証しており、ここでは分岐しない。
+  欠損は下に並ぶ数値すべての信頼性に関わるので、先に知らせる。
+#}
+<section class="section missing" data-section="missing_card">
+  <div class="card missing__card">
+    <div class="missing__head">
+      <h2 class="missing__title">不足しているデータ</h2>
+      {{ ui.count_badge(view.missing.count_badge) }}
+    </div>
+    <ul class="missing__list">
+      {% for item in view.missing.items %}
+      <li class="missing__item sub">{{ item }}</li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>

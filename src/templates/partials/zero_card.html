@@ -1,0 +1,22 @@
+{% import "macros/ui.html" as ui %}
+{#
+  本日の要確認・0件のとき（HOME_SCREEN.md 4章）。全銘柄の判定が終わって
+  0件だったときだけ出る（screen_state.py が保証済み）。要確認カードより
+  静かな見た目にし、縦線は付けない。
+#}
+<section class="section zero" data-section="zero_card">
+  <div class="card zero__card">
+    <div class="alerts__head">
+      <h2 class="alerts__title">本日の要確認</h2>
+      {{ ui.count_badge(view.zero.count_badge) }}
+    </div>
+    {{ ui.seal("0", "seal--lg") }}
+    <p class="zero__message">{{ ui.status_badge(view.zero.badge, "zero__message-badge") }}</p>
+    {% if view.zero.last_review_text %}
+    <div class="zero__last-review tap-row">
+      <span class="sub">{{ view.zero.last_review_text }}</span>
+      <span class="chevron" aria-hidden="true">›</span>
+    </div>
+    {% endif %}
+  </div>
+</section>

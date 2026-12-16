@@ -1,0 +1,57 @@
+{#
+  スクリーニング結果の1件（要約3行 ＋ 開いて内訳。仕様 3-3）。
+  開閉は HTML 標準の <details>（JSゼロ）。行にリンクは付けない。
+  記号（▲ ! ▸）は色だけに頼らないための併記。
+#}
+{% for row in rows %}
+<details class="card result-row" data-row="{{ row.ticker }}">
+  <summary class="result-row__summary">
+    <span class="result-row__line">
+      <span class="result-row__head">
+        <span class="result-row__ticker num">{{ row.ticker }}</span>
+        <span class="result-row__name">{{ row.name }}</span>
+      </span>
+      <span class="result-row__score num">{{ row.score_text }}</span>
+    </span>
+    <span class="result-row__line">
+      <span class="result-row__reason"
+        ><span aria-hidden="true">▲</span> {{ row.reason_text }}</span
+      >
+      <span
+        class="result-row__change num fg-{{ row.change_badge.color_token }}"
+        aria-label="{{ row.change_badge.screen_reader_label }}"
+        >{{ row.change_badge.text }}</span
+      >
+    </span>
+    <span class="result-row__line">
+      <span class="result-row__caution"
+        ><span aria-hidden="true">!</span> {{ row.caution_text }}</span
+      >
+      <span class="result-row__toggle" aria-hidden="true">
+        <span class="result-row__toggle-closed">▸ 内訳</span>
+        <span class="result-row__toggle-open">▾ 内訳</span>
+      </span>
+    </span>
+  </summary>
+  <div class="result-row__breakdown">
+    {% for axis in row.breakdown %}
+    <div class="breakdown-axis">
+      <span class="breakdown-axis__label">{{ axis.label }}</span>
+      {% if axis.is_missing %}
+      {# 欠損はトラックを出さない。3.5em の値欄に収まらない文言が棒に重なる #}
+      <span class="breakdown-axis__value breakdown-axis__value--missing num"
+        >{{ axis.value_text }}</span
+      >
+      {% else %}
+      <span class="breakdown-axis__value num">{{ axis.value_text }}</span>
+      <span class="breakdown-axis__track" aria-hidden="true">
+        <svg class="breakdown-axis__bar bar-svg" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">
+          <rect class="fill-{{ axis.token }}" x="0" y="0" width="{{ axis.bar_percent }}" height="1" />
+        </svg>
+      </span>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</details>
+{% endfor %}

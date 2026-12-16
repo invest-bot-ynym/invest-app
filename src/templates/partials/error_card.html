@@ -1,0 +1,22 @@
+{% import "macros/ui.html" as ui %}
+{#
+  エラーカード（HOME_SCREEN.md 2-4）。基礎データ（保有銘柄一覧・保有数量・
+  取得単価）が読み出せないときだけ出る。推測値は出さない。
+
+  記号と色は SystemNotice が決める。「? ＋ neutral」なのは、システムエラーが
+  「値そのものを読み出せない」＝データ不足と同じ性質だから。琥珀は「人の作業が
+  要る」専用（DESIGN_TOKENS.md「状態の表し方」）。
+#}
+<section class="section error" data-section="error_card">
+  <div class="card error__card">
+    <p class="error__message">{{ ui.system_notice(view.error.notice) }}</p>
+    <ul class="error__items sub">
+      {% for item in view.error.items %}
+      <li>{{ item }}</li>
+      {% endfor %}
+    </ul>
+    {% if view.error.no_previous_note %}
+    <p class="note">{{ view.error.no_previous_note }}</p>
+    {% endif %}
+  </div>
+</section>

@@ -1,0 +1,190 @@
+{#
+  共通の表示部品。
+
+  色・記号・読み上げ名は Python 側（src/view/badge.py）が決めたものを描くだけ。
+  マクロに色や記号を直接渡す経路を作らないこと。記号だけ付け忘れることが
+  起きない構造にするため（HOME_SCREEN.md 11章）。
+#}
+
+{# 状態バッジ。StatusBadge を受け取る。記号は装飾扱いにし、読み上げには状態名を使う #}
+{% macro status_badge(badge, extra="") %}
+<span class="badge {{ extra }} fg-{{ badge.color_token }}">
+  <span aria-hidden="true">{{ badge.prefix }}{{ badge.symbol }} {{ badge.label }}</span>
+  <span class="sr-only">{{ badge.prefix }}{{ badge.screen_reader_label }}</span>
+</span>
+{%- endmacro %}
+
+{# 記号だけを行頭に置く形（要確認カードの各行など）。幅22pxで中央揃え #}
+{% macro status_symbol(badge) %}
+<span class="sym fg-{{ badge.color_token }}" aria-hidden="true"
+  >{{ badge.symbol }}</span
+>
+{%- endmacro %}
+
+{#
+  システムの状態の通知。SystemNotice を受け取る（投資判断の状態とは別の型）。
+  記号だけに状態色を載せ、本文は通常の文字色のままにする。neutral は
+  text-secondary と近い（RGB 距離 32）ため、本文に塗ると副次テキストと見分けが
+  つかなくなる。囲む要素（<p> など）は呼び出し側が持つ。
+#}
+{% macro system_notice(notice) %}
+<span class="fg-{{ notice.color_token }}" aria-hidden="true"
+  >{{ notice.symbol }}</span
+>
+<span aria-hidden="true">{{ notice.message }}</span>
+<span class="sr-only">{{ notice.screen_reader_label }}</span>
+{%- endmacro %}
+
+{#
+  件数バッジ。StatusBadge を受け取り、記号・色・読み上げをそこから取る。
+  色や記号を個別に渡す引数は作らないこと（記号の付け忘れが起きる）。
+  件数の文字列は badge.label に入っている。
+  .count-badge の枠は currentColor なので、色を変えると枠の色も変わる。
+
+  ⚠ **status_badge と統合しない。** 2026-09-03 の裁定で
+  「semantics と styles が違い、抽象化による削減が小さい」ため
+  **2つを merge せず、shared internal macro も追加しない**と決めた。
+  **重複は意図的で許容する。**
+  ⚠ 2026-09-10 に一度 status_badge への委譲へ変えてしまい、裁定違反として戻した。
+  status_badge を触るときは、必要な変更をここへも手で反映すること。
+
+  ⚠ badge.prefix は必ず描く。「総合：」のように意味を変える接頭辞なので
+  （domain/overall_status.py）、落ちると何についての判定か分からなくなる。
+  以前ここだけ描いておらず、渡しても無言で消えていた（2026-08-13 の指摘）。
+#}
+{% macro count_badge(badge) %}
+<span class="count-badge fg-{{ badge.color_token }}">
+  <span aria-hidden="true">{{ badge.prefix }}{{ badge.symbol }} {{ badge.label }}</span>
+  <span class="sr-only">{{ badge.prefix }}{{ badge.screen_reader_label }}</span>
+</span>
+{%- endmacro %}
+
+{#
+  金額。AmountView を受け取る。
+  暫定値であることは金額の隣に記号つきで示す。注記だけでは気づかれない。
+#}
+{% macro amount(view, extra="") %}
+<span class="amount num {{ extra }} fg-{{ view.color_token }}">
+  <span aria-hidden="true">{{ view.text }}</span>
+  <span class="sr-only">{{ view.screen_reader_label }}</span>
+</span>
+{%- if view.badge %} {{ status_badge(view.badge, "badge--inline") }}{% endif %}
+{%- if view.note %} <span class="note">{{ view.note }}</span>{% endif %}
+{%- endmacro %}
+
+{#
+  バー。幅と色は Python が決めた値をそのまま使う。値が無ければ背景だけ描く。
+  width_percent は「36.5%」のように % を含んだ文字列。SVG の rect の width は
+  viewBox（0〜100）の数値なので、% だけを外して渡す（値は丸めない）。
+  CSP（style-src 'self'）でインラインの style が効かないため、塗りは SVG で描く。
+  height_var は "--bar-height" のように -- つきの変数名で、.h-<名前> のクラスに当てる。
+#}
+{% macro bar(color_token, width_percent, height_var="--bar-height") %}
+<div class="bar h-{{ height_var | replace('--', '', 1) }}">
+  {%- if color_token %}
+  <svg class="bar-svg" viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">
+    <rect class="fill-{{ color_token }}" x="0" y="0" width="{{ width_percent | replace('%', '') }}" height="1" />
+  </svg>
+  {%- endif %}
+</div>
+{%- endmacro %}
+
+{#
+  一覧の行の中の1つの値。RowValueView を受け取る。
+  emphasized は並べ替え中の軸に付く。太字だけで示し、色は使わない
+  （既存の状態色と衝突させないため）。
+#}
+{% macro row_value(view, extra="") %}
+<span
+  class="row-value num {{ extra }}{% if view.emphasized %} is-sorted{% endif %} fg-{{ view.color_token }}"
+>
+  <span aria-hidden="true">{{ view.text }}</span>
+  <span class="sr-only">{{ view.screen_reader_label }}</span>
+</span>
+{%- endmacro %}
+
+{#
+  一覧の行1本。保有と候補で同じ形にする（仕様 5-2）。
+  マークアップをここに1つだけ置き、呼び出し側は値を渡すだけにする。
+  2つのテンプレートへ同じマークアップを書くと、片方だけ直す事故が起きる。
+
+  引数の意味（位置は3行の見た目に対応する）:
+    row            … ticker / name / href / classification_token / category_label を持つもの
+    right1         … 1行目の右（保有＝評価額 / 候補＝現在値）
+    right2         … 2行目の右（保有＝評価損益 / 候補＝想定買値との差）
+    badge          … 3行目の左（保有＝総合状態 / 候補＝分析の有無）
+    trailing_label … 3行目の右のラベル
+    trailing       … 3行目の右の値
+#}
+{% macro list_row(row, right1, right2, badge, trailing_label, trailing) %}
+<a
+  class="card list-row list-row--{{ row.classification_token }}"
+  href="{{ row.href }}"
+>
+  <span class="list-row__spine" aria-hidden="true"></span>
+  <div class="list-row__line">
+    <span class="list-row__head">
+      <span class="list-row__ticker num">{{ row.ticker }}</span>
+      <span class="list-row__name">{{ row.name }}</span>
+    </span>
+    {{ row_value(right1) }}
+  </div>
+
+  <div class="list-row__line">
+    <span class="list-row__classification">{{ row.category_label }}</span>
+    {{ row_value(right2) }}
+  </div>
+
+  <div class="list-row__line">
+    {{ status_badge(badge) }}
+    <span class="list-row__trailing">
+      <span class="sub">{{ trailing_label }}</span>
+      {{ row_value(trailing) }}
+    </span>
+  </div>
+</a>
+{%- endmacro %}
+
+{#
+  節見出し。英字ラベル（等幅・金）＋ 明朝の見出し ＋ 一本罫。
+  押せない要素なので、移動記号（›）を付けないこと。
+  色と形はここだけで決める。呼び出し側は文字列を渡すだけにする。
+
+  label は装飾の英字（EXHIBIT など）。同じ内容を title が日本語で持つので、
+  読み上げからは外す（二重に読ませない）。
+  count_class は件数スロットに当てるクラス（例: "num"）。--font-mono は CJK
+  グリフを持たないため、和文を渡す呼び出しでは付けないこと。
+#}
+{% macro section_head(title, count_text="", count_class="", label="") %}
+<div class="section__head">
+  {%- if label %}
+  <p class="section__label" aria-hidden="true">{{ label }}</p>
+  {%- endif %}
+  <div class="section__titles">
+    <h2 class="section__title">{{ title }}</h2>
+    {%- if count_text %}
+    <span class="section__count {{ count_class }}">{{ count_text }}</span>
+    {%- endif %}
+  </div>
+  <div class="section__rule" aria-hidden="true"></div>
+</div>
+{%- endmacro %}
+
+{#
+  印章。金の二重丸（外周3px ＋ 内側1px）に記号または番号を置く。
+  押せない要素なので、リンクやボタンの中に入れないこと。
+  記号の意味は呼び出し側が決める。ここでは色も記号も判定しない。
+  text は記号または数字1〜2文字を想定（overflow を制御していないため、
+  3文字以上を渡すと円からはみ出す）。
+#}
+{% macro seal(text, extra="") %}
+<span class="seal {{ extra }}" aria-hidden="true">{{ text }}</span>
+{%- endmacro %}
+
+{#
+  区分チップ。区分色の塗りの上に on-segment の文字を置く。
+  文字（「長期保有」「戦略運用」）は色以外の手掛かりなので、必ず入れること。
+#}
+{% macro segment_chip(token, label) %}
+<span class="segment-chip bgc-{{ token }}">{{ label }}</span>
+{%- endmacro %}

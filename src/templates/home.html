@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">法廷</h1>
+  {% if view.updated_at_text %}
+  <p class="screen-head__updated num">最終更新 {{ view.updated_at_text }}</p>
+  {% endif %}
+  {#
+    「サンプルデータ」バッジはダミーデータで動かしている間だけ出す。
+    実データに切り替えたら消すこと。実データと架空データの取り違えを防ぐため。
+  #}
+  {% if view.is_sample %}
+  <p class="screen-head__sample">サンプルデータ</p>
+  {% endif %}
+</header>
+
+{#
+  出すセクションと並び順は Python（domain/screen_state.py）が決める。
+  ここに基本状態による分岐を書かないこと。条件式が散ると、状態の組み合わせが
+  静かに壊れる。
+#}
+{% for section in view.sections %}{% include section.template %}
+{%- if section.value == "holdings" and view.rotation_cards %}
+{#
+  ROTATION カードの節（設計6章・9-8）。乗換戦略の保有にだけ出る
+  （view.rotation_cards が空なら節ごと出さない。?scenario= 指定時は常に空）。
+  既存の節の並びを崩さないため、保有銘柄の節（holdings）の直後にだけ置く。
+#}
+<section class="section rotation" data-section="rotation_cards">
+  {{ ui.section_head("ROTATION", view.rotation_cards|length ~ " 銘柄", "", "ROTATION") }}
+  {% for card in view.rotation_cards %}
+  {% include "partials/rotation_card.html" %}
+  {% endfor %}
+</section>
+{%- endif %}{% endfor %}
+{% endblock %}

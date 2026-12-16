@@ -1,0 +1,29 @@
+{% import "macros/ui.html" as ui %}
+{#
+  運用ルールが動いた記録（設計書 6-3）。上限を動かす変更は原本がどこにも
+  無いので、残さなければ消える。ここには直近だけを出し、全件は資料室で読む。
+
+  節ごと出すかどうかは Python（domain/screen_state.py）が決めている。
+  ここに「0件なら隠す」を書かないこと。
+#}
+<section class="section rule-changes" data-section="rule_changes">
+  {{ ui.section_head("前回からの変化", "運用ルールの変更", "", "CHANGES") }}
+  <div class="card">
+    {% if view.rule_changes.error_text %}
+    <p class="form-field__error" data-section="rule_changes_error">
+      <span aria-hidden="true">!</span> {{ view.rule_changes.error_text }}
+    </p>
+    {% endif %}
+    {#
+      「まだ記録が無い」は「読めなかった」と別物なので、記号も色も付けない。
+      節ごと消すと両者を見分けられなくなる（設計 10-1）。
+    #}
+    {% if view.rule_changes.empty_text %}
+    <p class="sub" data-section="rule_changes_empty">{{ view.rule_changes.empty_text }}</p>
+    {% endif %}
+    {% with rows = view.rule_changes.rows %}
+    {% include "partials/rule_change_rows.html" %}
+    {% endwith %}
+    <a class="rule-edit-link" href="{{ view.rule_changes.all_path }}">すべて見る</a>
+  </div>
+</section>

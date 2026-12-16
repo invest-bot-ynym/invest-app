@@ -1,0 +1,9 @@
+{% import "macros/ui.html" as ui %}
+{#
+  保有の行。マークアップは ui.list_row が持つ。ここは値の対応づけだけ。
+  3行目の右は並べ替えの軸で差し替わる（Python 側が決めた trailing_label と
+  trailing をそのまま渡す）。
+#}
+{% for row in section.rows %}
+{{ ui.list_row(row, row.market_value, row.gain, row.overall, row.trailing_label, row.trailing) }}
+{% endfor %}

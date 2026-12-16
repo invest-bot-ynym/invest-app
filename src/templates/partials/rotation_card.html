@@ -1,0 +1,46 @@
+{% import "macros/ui.html" as ui %}
+{#
+  ROTATION カード1枚（設計6章・9-8。src/view/rotation.py の RotationCardView）。
+  判定履歴が無ければ unjudged_text だけを出し、rows・状態行は描かない
+  （build_rotation_card が保証する）。命令形は出さない——記号付きバッジと
+  reasons の文字列だけで状態を示す。既存カードのクラス（holding-card__*・
+  value-row・sub・note）を再利用し、新しい色トークンは足さない。
+  カード全体を保有詳細画面（detail_href）へのリンクにする。
+#}
+<a class="card rotation-card" href="{{ card.detail_href }}">
+  <div class="holding-card__top">
+    <div>
+      <span class="sub">ROTATION</span>
+      <span class="holding-card__ticker num">{{ card.ticker }}</span>
+    </div>
+    {% if card.evaluation_date_text %}
+    <span class="sub num">{{ card.evaluation_date_text }}</span>
+    {% endif %}
+  </div>
+
+  {% if card.unjudged_text %}
+  <p class="sub">{{ card.unjudged_text }}</p>
+  {% else %}
+  {% for row in card.rows %}
+  <p class="value-row">
+    <span class="sub">{{ row.label }}</span>
+    {{ ui.status_badge(row.badge, "badge--inline") }}
+    {% if row.detail %}<span class="note">{{ row.detail }}</span>{% endif %}
+  </p>
+  {% endfor %}
+
+  <div class="holding-card__row2">
+    <span class="sub">状態</span>
+    {{ ui.status_badge(card.state_badge) }}
+  </div>
+  {% if card.state_detail %}
+  <p class="note">{{ card.state_detail }}</p>
+  {% endif %}
+  {% if card.backfilled_text %}
+  <p class="note" data-section="rotation_backfilled">{{ card.backfilled_text }}</p>
+  {% endif %}
+  {% endif %}
+  {% if card.held_badge %}
+  <p class="value-row" data-section="rotation_held">{{ ui.status_badge(card.held_badge, "badge--inline") }}</p>
+  {% endif %}
+</a>

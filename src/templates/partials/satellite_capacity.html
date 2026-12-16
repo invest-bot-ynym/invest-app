@@ -1,0 +1,45 @@
+{% import "macros/ui.html" as ui %}
+{#
+  戦略余力（HOME_SCREEN.md 6章）。使用率・残額は Python が計算済みの
+  文字列をそのまま出す。取得金額が分からないときは available=false になり、
+  0%として扱わない（バーは背景だけ、残額も出さない）。
+#}
+<section class="section capacity" data-section="satellite_capacity">
+  {{ ui.section_head("戦略余力", "取得金額で管理", "", "CAPACITY") }}
+  <div class="card capacity__card">
+    <div class="capacity__head">
+      <span
+        class="capacity__ratio num fg-{{ 'text-primary' if view.capacity.available else 'neutral' }}"
+        >{{ view.capacity.ratio_text }}</span
+      >
+      {% if view.capacity.usage_text %}
+      <span class="sub num">{{ view.capacity.usage_text }}</span>
+      {% endif %}
+    </div>
+    {{ ui.bar(view.capacity.bar_color_token, view.capacity.bar_width_percent) }}
+    {% if view.capacity.warning %}
+    <p class="capacity__warning">{{ ui.status_badge(view.capacity.warning) }}</p>
+    {% endif %}
+    {% if view.capacity.remaining_text %}
+    <div class="capacity__remaining">
+      <span class="capacity__remaining-label">上限までの残額</span>
+      <span
+        class="capacity__remaining-amount num fg-{{ view.capacity.text_color_token }}"
+        >{{ view.capacity.remaining_text }}</span
+      >
+    </div>
+    {% endif %}
+    {% if view.holdings_count %}
+    <div class="capacity__count">
+      <span class="capacity__count-label">保有銘柄数</span>
+      <span class="capacity__count-value num">{{ view.holdings_count.count_text }}</span>
+      {% if view.holdings_count.warning %}
+      {{ ui.status_badge(view.holdings_count.warning) }}
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if view.capacity.note %}
+    <p class="note capacity__note">{{ view.capacity.note }}</p>
+    {% endif %}
+  </div>
+</section>

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block title %}検証記録{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">検証記録</h1>
+  {% if view.updated_at_text %}
+  <p class="screen-head__updated num">最終更新 {{ view.updated_at_text }}</p>
+  {% endif %}
+  {% if view.is_sample %}
+  <p class="screen-head__sample">サンプルデータ</p>
+  {% endif %}
+</header>
+
+{#
+  出すものは Python（view/history.py）が決める。ここの if は
+  「どの節を描くか」を View のフィールドの有無で見ているだけ。
+#}
+{% if view.show_skeleton %}
+{% include "partials/skeleton.html" %}
+{% endif %}
+
+{% if view.error %}
+{% include "partials/error_card.html" %}
+{% endif %}
+
+{% if view.ticker_chips %}
+<section class="section" data-section="ticker_chips">
+  {% with chips = view.ticker_chips, group_label = "銘柄" %}{% include "partials/link_chips.html" %}{% endwith %}
+</section>
+{% endif %}
+
+{% if view.rows or view.empty_text or view.filtered_empty_text %}
+<section class="section" data-section="history_section">
+  {{ ui.section_head("検証記録", view.count_text or "", "num", "RECORD") }}
+  {% if view.empty_text %}
+  <p class="history-empty sub">{{ view.empty_text }}</p>
+  {% endif %}
+  {% if view.filtered_empty_text %}
+  <p class="history-empty sub">{{ view.filtered_empty_text }}</p>
+  {% endif %}
+  {% with rows = view.rows %}{% include "partials/history_rows.html" %}{% endwith %}
+</section>
+{% endif %}
+{% endblock %}

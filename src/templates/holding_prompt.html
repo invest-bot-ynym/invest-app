@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% import "macros/ui.html" as ui %}
+{#
+  保有1銘柄のプロンプト画面 `/holdings/{ticker}/prompt`（4a Task 6・4b Task 4。
+  src/view/prompt_page.py の PromptPageView）。
+
+  対象は状態 HOLDING の保有だけ（K7）。候補・未登録は 404 で、この
+  テンプレートまで来ない。JS はこの画面のコピーボタンだけが使う
+  copy_prompt.js（Global Constraints「JS は1ファイルだけ」）。
+  「答えを貼る」節（id="answers"）は素の <form method="post"> だけで作る
+  （JS を増やさない。B4）。
+#}
+{% block title %}{{ view.ticker }} AI に聞く{% endblock %}
+{% block content %}
+<header class="screen-head" data-section="prompt_header">
+  <h1 class="screen-head__title">{{ view.ticker }} <span class="sub">AI に聞く</span></h1>
+  <p class="sub">{{ view.name }}</p>
+  <p class="value-row"><span class="sub">基準日</span><span class="num">{{ view.basis_date_text }}</span></p>
+  <p><a class="prompt-back" href="{{ view.detail_href }}">◂ 銘柄詳細へ戻る</a></p>
+</header>
+
+<section class="section" data-section="prompt_steps">
+  {{ ui.section_head("手順", "", "", "STEPS") }}
+  <ol class="prompt-steps">
+    <li>下のボタンでプロンプトをコピーする</li>
+    <li>開いた AI のアプリに貼って送る（固定部分は各社のプロジェクトに置いてある前提: docs/ai/common-policy.md）</li>
+    <li>AI の答えを、下の「答えを貼る」欄にコピーして保存する</li>
+  </ol>
+</section>
+
+<section class="section" data-section="prompt_copy">
+  <button class="btn btn--primary" type="button" data-copy-target="prompt-text">プロンプトをコピー</button>
+  <p class="prompt-copy__result sub" data-section="copy_result" aria-live="polite"></p>
+  <ul class="prompt-services">
+    {% for s in view.services %}
+    <li>
+      <a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.button_text }}</a>
+      {% if s.fallback_url %}
+      <a class="prompt-services__fallback sub" href="{{ s.fallback_url }}" target="_blank" rel="noopener">{{ s.fallback_text }}</a>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+<section class="section" data-section="prompt_body">
+  {{ ui.section_head("本文", "", "", "PROMPT") }}
+  <textarea class="prompt-text" readonly id="prompt-text" rows="24">{{ view.prompt_text }}</textarea>
+  {% if view.fact_sources %}
+  <details class="card"><summary class="sub">載せている事実の一覧</summary>
+    <ul>{% for s in view.fact_sources %}<li>{{ s }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</section>
+
+<section class="section" id="answers" data-section="prompt_answers">
+  {{ ui.section_head("答えを貼る", "", "", "ANSWERS") }}
+  {% if view.split_text %}
+  <p class="prompt-split sub">{{ view.split_text }}</p>
+  {% endif %}
+  {% for form in view.answers %}
+  <div class="prompt-answer" data-section="answer_{{ form.service }}">
+    <h3 class="prompt-answer__title">{{ form.label }}</h3>
+    {% if form.status_text %}
+    <p class="sub">{{ form.status_text }}</p>
+    {% endif %}
+    <form method="post" action="{{ form.action }}">
+      <textarea
+        class="prompt-answer__textarea"
+        name="raw_text"
+        rows="8"
+      >{{ form.raw_text }}</textarea>
+      {% if form.error_text %}
+      <p class="form-field__error" data-section="answer_{{ form.service }}_error"><span aria-hidden="true">!</span> {{ form.error_text }}</p>
+      {% endif %}
+      <button class="btn btn--primary" type="submit">保存する</button>
+    </form>
+  </div>
+  {% endfor %}
+</section>
+<script src="{{ static_prefix }}/js/copy_prompt.js" defer></script>
+{% endblock %}

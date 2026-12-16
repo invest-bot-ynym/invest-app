@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}{{ view.title }}{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">{{ view.title }}</h1>
+</header>
+
+<form class="rules-form" method="post" action="{{ view.action }}">
+  <div class="card">
+    <div class="form-field">
+      <label class="form-field__label" for="ticker">ティッカー</label>
+      <input class="form-field__input num" id="ticker" name="ticker" value="{{ view.ticker_value }}" />
+      {% if view.errors.ticker %}
+      <p class="form-field__error" data-section="ticker_error"><span aria-hidden="true">!</span> {{ view.errors.ticker }}</p>
+      {% endif %}
+    </div>
+    <div class="form-field">
+      <label class="form-field__label" for="name">銘柄名</label>
+      <input class="form-field__input" id="name" name="name" value="{{ view.name_value }}" />
+      {% if view.errors.name %}
+      <p class="form-field__error" data-section="name_error"><span aria-hidden="true">!</span> {{ view.errors.name }}</p>
+      {% endif %}
+    </div>
+    <fieldset class="form-choice">
+      <legend class="form-field__label">種別</legend>
+      <label class="form-choice__option"><input type="radio" name="kind" value="stock" {% if view.kind_value == "stock" %}checked{% endif %} /> 個別株</label>
+      <label class="form-choice__option"><input type="radio" name="kind" value="etf" {% if view.kind_value == "etf" %}checked{% endif %} /> ETF</label>
+      {% if view.errors.kind %}
+      <p class="form-field__error" data-section="kind_error"><span aria-hidden="true">!</span> {{ view.errors.kind }}</p>
+      {% endif %}
+    </fieldset>
+    <fieldset class="form-choice">
+      <legend class="form-field__label">{{ view.classification_label }}</legend>
+      <label class="form-choice__option"><input type="radio" name="classification" value="core" {% if view.classification_value == "core" %}checked{% endif %} /> 長期保有</label>
+      <label class="form-choice__option"><input type="radio" name="classification" value="satellite" {% if view.classification_value == "satellite" %}checked{% endif %} /> 戦略運用</label>
+      {% if view.errors.classification %}
+      <p class="form-field__error" data-section="classification_error"><span aria-hidden="true">!</span> {{ view.errors.classification }}</p>
+      {% endif %}
+    </fieldset>
+    <div class="form-field">
+      <label class="form-field__label" for="strategy">戦略</label>
+      <select class="form-field__input" id="strategy" name="strategy">
+        {% for option in view.strategy_options %}
+        <option value="{{ option.value }}" {% if view.strategy_value == option.value %}selected{% endif %}>{{ option.label }}</option>
+        {% endfor %}
+      </select>
+      <p class="form-field__note sub">戦略運用を選んだときだけ使います</p>
+      {% if view.errors.strategy %}
+      <p class="form-field__error" data-section="strategy_error"><span aria-hidden="true">!</span> {{ view.errors.strategy }}</p>
+      {% endif %}
+    </div>
+    {% if view.show_reason %}
+    <div class="form-field">
+      <label class="form-field__label" for="reason">変更の理由</label>
+      {#
+        ⚠ maxlength を付けない。HTML の maxlength は UTF-16 コード単位で数えるので、
+        絵文字などの非BMP文字だと 200 に達する前（約100文字）で入力を止めてしまう。
+        正本は Unicode コードポイント数なので、そこで遮ると有効な入力を弾くことになる。
+        JS で数え直す手もあるが、この画面は JS ゼロで作っている（設計 10-2）。
+        文字数の判定はサーバー側（view/instruments_form.py の _parse_reason）に一本化する。
+      #}
+      <textarea class="form-field__input" id="reason" name="reason" rows="3">{{ view.reason_value }}</textarea>
+      <p class="form-field__note sub">任意。区分・戦略を変えたときだけ記録に残ります</p>
+      {% if view.errors.reason %}
+      <p class="form-field__error" data-section="reason_error"><span aria-hidden="true">!</span> {{ view.errors.reason }}</p>
+      {% endif %}
+    </div>
+    {% endif %}
+    {#
+      ⚠ 投資理由・継続条件・見直し条件・売却理由は reason と違い、新規登録でも
+      編集でも常に出す（4a 実装計画 Task 3）。maxlength を付けない理由は
+      reason と同じ（上の注記を参照）。
+    #}
+    <div class="form-field">
+      <label class="form-field__label" for="thesis">投資理由</label>
+      <textarea class="form-field__input" id="thesis" name="thesis" rows="3">{{ view.thesis_value }}</textarea>
+      {% if view.errors.thesis %}
+      <p class="form-field__error" data-section="thesis_error"><span aria-hidden="true">!</span> {{ view.errors.thesis }}</p>
+      {% endif %}
+    </div>
+    <div class="form-field">
+      <label class="form-field__label" for="hold_conditions">継続条件</label>
+      <textarea class="form-field__input" id="hold_conditions" name="hold_conditions" rows="3">{{ view.hold_value }}</textarea>
+      {% if view.errors.hold_conditions %}
+      <p class="form-field__error" data-section="hold_conditions_error"><span aria-hidden="true">!</span> {{ view.errors.hold_conditions }}</p>
+      {% endif %}
+    </div>
+    <div class="form-field">
+      <label class="form-field__label" for="review_conditions">見直し条件</label>
+      <textarea class="form-field__input" id="review_conditions" name="review_conditions" rows="3">{{ view.review_value }}</textarea>
+      {% if view.errors.review_conditions %}
+      <p class="form-field__error" data-section="review_conditions_error"><span aria-hidden="true">!</span> {{ view.errors.review_conditions }}</p>
+      {% endif %}
+    </div>
+    <div class="form-field">
+      <label class="form-field__label" for="exit_reasons">売却理由</label>
+      <textarea class="form-field__input" id="exit_reasons" name="exit_reasons" rows="3">{{ view.exit_value }}</textarea>
+      {% if view.errors.exit_reasons %}
+      <p class="form-field__error" data-section="exit_reasons_error"><span aria-hidden="true">!</span> {{ view.errors.exit_reasons }}</p>
+      {% endif %}
+    </div>
+    <p class="form-field__note sub">任意。AI へ渡すプロンプトにそのまま載ります</p>
+    {% if view.show_amounts %}
+    <div class="form-field">
+      <label class="form-field__label" for="quantity">保有数量</label>
+      <input class="form-field__input num" id="quantity" name="quantity" inputmode="decimal" value="{{ view.quantity_value }}" />
+      <p class="form-field__note sub">任意。取得単価とセットで入力します</p>
+      {% if view.errors.quantity %}
+      <p class="form-field__error" data-section="quantity_error"><span aria-hidden="true">!</span> {{ view.errors.quantity }}</p>
+      {% endif %}
+    </div>
+    <div class="form-field">
+      <label class="form-field__label" for="average_cost">平均取得単価（USD）</label>
+      <input class="form-field__input num" id="average_cost" name="average_cost" inputmode="decimal" value="{{ view.cost_value }}" />
+      <p class="form-field__note sub">任意。CSV 取り込みができたらそちらが正になります</p>
+      {% if view.errors.average_cost %}
+      <p class="form-field__error" data-section="average_cost_error"><span aria-hidden="true">!</span> {{ view.errors.average_cost }}</p>
+      {% endif %}
+    </div>
+    {% endif %}
+  </div>
+  <div class="rules-form__actions">
+    <button class="btn btn--primary" type="submit">保存する</button>
+    <a class="rules-form__cancel" href="/settings">キャンセル</a>
+  </div>
+</form>
+
+{% if view.delete_path %}
+<p class="instrument-delete">
+  <a class="instrument-delete__link" href="{{ view.delete_path }}">この銘柄を削除する</a>
+</p>
+{% endif %}
+{% endblock %}

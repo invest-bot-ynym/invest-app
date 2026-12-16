@@ -1,0 +1,117 @@
+/* 検証記録画面。色は必ず var(--…) で参照する。 */
+
+.history-row {
+  margin-bottom: 8px;
+}
+
+.history-row__summary {
+  display: block;
+  cursor: pointer;
+  list-style: none;
+}
+
+.history-row__summary::-webkit-details-marker {
+  display: none;
+}
+
+.history-row__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.history-row__head {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.history-row__ticker {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.history-row__name {
+  margin-left: 8px;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.history-row__date {
+  color: var(--text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.history-row__kind {
+  font-size: 14px;
+}
+
+.history-row__line--wrap {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.history-row__answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  justify-content: flex-end;
+}
+
+.history-row__answer-badge {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.history-row__change {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-row__toggle {
+  color: var(--text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.history-row__toggle-open {
+  display: none;
+}
+
+.history-row[open] .history-row__toggle-closed {
+  display: none;
+}
+
+.history-row[open] .history-row__toggle-open {
+  display: inline;
+}
+
+.history-row__detail {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+
+.history-row__abstract {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.history-row__abstract-label {
+  margin-right: 4px;
+  color: var(--text-secondary);
+  font-weight: 700;
+}
+
+.history-empty {
+  margin: 0 0 8px;
+}

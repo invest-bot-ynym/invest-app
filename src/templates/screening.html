@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% import "macros/ui.html" as ui %}
+{% block title %}銘柄捜査{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">銘柄捜査</h1>
+  {% if view.updated_at_text %}
+  <p class="screen-head__updated num">最終更新 {{ view.updated_at_text }}</p>
+  {% endif %}
+  {% if view.is_sample %}
+  <p class="screen-head__sample">サンプルデータ</p>
+  {% endif %}
+</header>
+
+{% include "_data_status.html" %}
+
+{#
+  出すものは Python（view/screening.py）が決める。ここの if は
+  「どの節を描くか」を View のフィールドの有無で見ているだけ。
+#}
+{% if view.show_skeleton %}
+{% include "partials/skeleton.html" %}
+{% endif %}
+
+{% if view.error %}
+{% include "partials/error_card.html" %}
+{% endif %}
+
+{% if view.tabs %}
+<section class="section" data-section="market_tabs">
+  {% with chips = view.tabs, group_label = "市場" %}{% include "partials/link_chips.html" %}{% endwith %}
+</section>
+{% endif %}
+
+{% if view.presets %}
+<section class="section" data-section="preset_chips">
+  {% with chips = view.presets, group_label = "プリセット" %}{% include "partials/link_chips.html" %}{% endwith %}
+</section>
+{% endif %}
+
+{% if view.strategies %}
+<section class="section" data-section="strategy_chips">
+  {% with chips = view.strategies, group_label = "戦略" %}{% include "partials/link_chips.html" %}{% endwith %}
+</section>
+{% endif %}
+
+{% if view.jp_notice_text %}
+<section class="section" data-section="jp_notice">
+  <div class="card">
+    <p class="jp-notice">{{ view.jp_notice_text }}</p>
+  </div>
+</section>
+{% endif %}
+
+{% if view.rows or view.empty_text %}
+<section class="section" data-section="results_section">
+  {{ ui.section_head("捜査結果", view.count_text or "", "num", "FINDINGS") }}
+  {% if view.source_note_text %}
+  <p class="sub">{{ view.source_note_text }}</p>
+  {% endif %}
+  {% if view.empty_text %}
+  <p class="result-empty sub">{{ view.empty_text }}</p>
+  {% endif %}
+  {% with rows = view.rows %}{% include "partials/result_rows.html" %}{% endwith %}
+</section>
+{% endif %}
+
+{#
+  算出できなかった行は捜査結果の「下」に置く（仕様 3-5-b）。
+  画面から消さない——消すと欠損が直ったことにも気づけなくなる。
+#}
+{% if view.shortage_rows %}
+<section class="section" data-section="shortage_section">
+  {% include "partials/shortage_rows.html" %}
+</section>
+{% endif %}
+
+{% if view.rows %}
+<section class="section" data-section="data_source_section">
+  {% include "_data_source.html" %}
+</section>
+{% endif %}
+{% endblock %}

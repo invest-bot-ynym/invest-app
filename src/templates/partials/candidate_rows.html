@@ -1,0 +1,11 @@
+{% import "macros/ui.html" as ui %}
+{#
+  候補の行。保有とまったく同じマクロを使う。行の形が違うと、目が位置を
+  覚え直すことになる（仕様 5-2）。列の意味だけ差し替える。
+
+  候補の3行目右は常に配当利回りなので、ラベルは固定でよい。
+  保有と違って軸による差し替えが無い（上限使用率は保有だけの概念）。
+#}
+{% for row in section.rows %}
+{{ ui.list_row(row, row.price, row.gap, row.analysis, "利回り", row.dividend_yield) }}
+{% endfor %}

@@ -1,0 +1,18 @@
+{#
+  並べ替えのチップ。<select> ではなくリンクにする。素のHTMLでは <select> を
+  変えても再読込されず、「適用」ボタンかJSが要るため。
+  選択中は色だけでなく記号（✓）と aria-current でも示す。
+#}
+<div class="sort-chips" role="group" aria-label="並べ替え">
+  <span class="sort-chips__label sub">並べ替え</span>
+  {% for chip in chips %}
+  <a
+    class="sort-chip tap-row{% if chip.is_current %} is-current{% endif %}"
+    href="{{ chip.href }}"
+    {% if chip.is_current %}aria-current="true"{% endif %}
+  >
+    {% if chip.is_current %}<span aria-hidden="true">✓</span>{% endif %}
+    <span>{{ chip.label }}</span>
+  </a>
+  {% endfor %}
+</div>

@@ -1,0 +1,26 @@
+{% import "macros/ui.html" as ui %}
+{#
+  分類一覧の1行（ティッカー・銘柄名・区分・戦略チップ。設定仕様 3-1）。
+  一覧画面の .list-row は使わない——構造が違うものに同じクラスを使うと、
+  一覧側の変更がこちらを壊す。区分は文字だけで示す（区分色は塗り専用。
+  暗いので文字にすると読めない——2026-08-11 の層分け）。
+  戦略チップ（ui.segment_chip）は区分だけでは分からない上限額の内訳
+  （乗換／育成）を示す。銘柄カードと同じ区分チップを使い回す（Task 10）。
+  長期保有には戦略が無く、区分テキストとチップが同じ文言になり幅の
+  無駄になる（スマホ優先で幅は貴重）。チップは戦略運用の行だけに出す。
+#}
+{% for row in rows %}
+<div class="card rule-row">
+  <span class="rule-row__head">
+    <span class="rule-row__ticker num">{{ row.ticker }}</span>
+    <span class="rule-row__name">{{ row.name }}</span>
+  </span>
+  <span class="rule-row__classification">{{ row.classification_label }}</span>
+  {% if row.classification_token == "satellite" %}
+  {{ ui.segment_chip(row.classification_token, row.chip_text) }}
+  {% endif %}
+  {% if row.edit_path %}
+  <a class="rule-row__edit" href="{{ row.edit_path }}">編集</a>
+  {% endif %}
+</div>
+{% endfor %}

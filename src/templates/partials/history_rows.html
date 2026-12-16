@@ -1,0 +1,49 @@
+{#
+  検証記録の1件（要約3行 ＋ 開いて本件の要点と出所。仕様 3-2）。
+  開閉は HTML 標準の <details>（JSゼロ）。行にリンクは付けない。
+#}
+{% for row in rows %}
+<details class="card history-row" data-row="{{ row.ticker }}-{{ row.date_text }}">
+  <summary class="history-row__summary">
+    <span class="history-row__line">
+      <span class="history-row__head">
+        <span class="history-row__ticker num">{{ row.ticker }}</span>
+        <span class="history-row__name">{{ row.name }}</span>
+      </span>
+      <span class="history-row__date num">{{ row.date_text }}</span>
+    </span>
+    <span class="history-row__line history-row__line--wrap">
+      <span class="history-row__kind">{{ row.kind_text }}</span>
+      <span class="history-row__answers">
+        {% for badge in row.answer_badges %}
+        <span
+          class="history-row__answer-badge fg-{{ badge.color_token }}"
+          aria-label="{{ badge.screen_reader_label }}"
+          >{{ badge.text }}</span
+        >
+        {% endfor %}
+      </span>
+    </span>
+    <span class="history-row__line">
+      <span
+        class="history-row__change fg-{{ row.change_badge.color_token }}"
+        aria-label="{{ row.change_badge.screen_reader_label }}"
+        >{{ row.change_badge.text }}</span
+      >
+      <span class="history-row__toggle" aria-hidden="true">
+        <span class="history-row__toggle-closed">▸ 詳細</span>
+        <span class="history-row__toggle-open">▾ 詳細</span>
+      </span>
+    </span>
+  </summary>
+  <div class="history-row__detail">
+    {% for answer in row.answers %}
+    <p class="history-row__abstract">
+      <span class="history-row__abstract-label">{{ answer.ai_label }}</span>
+      {{ answer.summary_text }}
+    </p>
+    {% endfor %}
+    <p class="history-row__source sub">{{ row.source_text }}</p>
+  </div>
+</details>
+{% endfor %}

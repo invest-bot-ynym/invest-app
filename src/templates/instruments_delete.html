@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}銘柄の削除{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">銘柄の削除</h1>
+</header>
+
+<div class="card">
+  <p class="delete-confirm">{{ view.ticker }} {{ view.name }} を削除します。よろしいですか？</p>
+</div>
+<form class="rules-form__actions" method="post" action="{{ view.action }}">
+  <button class="btn btn--primary" type="submit">削除する</button>
+  <a class="rules-form__cancel" href="{{ view.cancel_path }}">キャンセル</a>
+</form>
+{% endblock %}

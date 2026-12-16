@@ -1,0 +1,98 @@
+{% import "macros/ui.html" as ui %}
+{#
+  保有銘柄カード（HOME_SCREEN.md 8章）。背表紙（.holding-card__spine）と区分チップ
+  （ui.segment_chip）は運用区分の色（長期保有＝core／戦略運用＝satellite）。総合状態バッジには
+  Python 側で「総合：」が前置済みなので、ここでは組み立てない。
+#}
+<section class="section holdings" data-section="holdings">
+  {{ ui.section_head("保有銘柄", view.holdings|length ~ " 銘柄", "", "EXHIBIT") }}
+
+  {% for group in view.holding_groups %}
+  <div class="holding-group">
+    <span class="holding-group__label">{{ group.label }}</span>
+    <span class="holding-group__count num">{{ group.count_text }}</span>
+    <span class="holding-group__rule" aria-hidden="true"></span>
+    <span class="holding-group__note">{{ group.note }}</span>
+  </div>
+
+  {% for holding in group.cards %}
+  <article class="card holding-card holding-card--{{ holding.classification_token }}">
+    <span class="holding-card__spine" aria-hidden="true"></span>
+    <div class="holding-card__top">
+      <div>
+        <span class="holding-card__ticker num">{{ holding.ticker }}</span>
+        <span class="holding-card__name">{{ holding.name }}</span>
+      </div>
+      <span class="holding-card__value num">{{ holding.market_value_text }}</span>
+    </div>
+    <div class="holding-card__top2">
+      {{ ui.segment_chip(holding.classification_token, holding.category_label) }}
+      {{ ui.amount(holding.gain, "holding-card__gain") }}
+    </div>
+
+    <div class="holding-card__row2">
+      {{ ui.status_badge(holding.overall) }}
+      <span class="sub">{{ holding.alert_count_text }}</span>
+      <span class="sub num">{{ holding.yield_text }}</span>
+    </div>
+
+    {% if holding.capacity %}
+    {#
+      戦略運用銘柄だけの上限バー再掲（2段目の下）。長期保有銘柄には上限が無いので
+      capacity は null になり、この節は出ない。
+    #}
+    <div class="holding-card__capacity">
+      <div class="holding-card__capacity-head">
+        <span class="sub">上限使用率</span>
+        <span class="sub num">
+          {%- if holding.capacity.remaining_text -%}
+          {{ holding.capacity.ratio_text }} ／ 残 {{ holding.capacity.remaining_text }}
+          {%- else -%} {{ holding.capacity.ratio_text }}
+          {%- endif -%}
+        </span>
+      </div>
+      {{ ui.bar(holding.capacity.bar_color_token, holding.capacity.bar_width_percent, "--bar-height-sm") }}
+    </div>
+    {% endif %}
+
+    <p class="holding-card__row3 sub">
+      {{- holding.last_analyzed_text -}}
+      {% if holding.thesis_text %} ／ {{ holding.thesis_text }}{% endif %}
+    </p>
+
+    <details class="holding-card__toggle-wrap">
+      <summary class="holding-card__toggle tap-row">
+        <span class="holding-card__toggle-label">本件の要点を見る</span>
+        <span class="holding-card__toggle-icon" aria-hidden="true">
+          <span class="holding-card__toggle-arrow"></span>
+          <span class="holding-card__toggle-close-label">閉じる</span>
+        </span>
+      </summary>
+      <div class="holding-card__body summary__body">
+        <p class="holding-card__summary-text">{{ holding.summary.body }}</p>
+        {% if holding.summary.thesis_label or holding.summary.caution_label %}
+        <div class="holding-card__summary-badges">
+          {% if holding.summary.thesis_label %}
+          <span class="pill">{{ holding.summary.thesis_label }}</span>
+          {% endif %} {% if holding.summary.caution_label %}
+          <span class="pill">{{ holding.summary.caution_label }}</span>
+          {% endif %}
+        </div>
+        {% endif %}
+        {% if holding.summary.needs_reanalysis %}
+        <button type="button" class="btn btn--primary btn--block holding-card__reanalyze">
+          決算を読み込んで再検証する
+        </button>
+        {% else %}
+        <div class="holding-card__actions">
+          <button type="button" class="btn btn--outline">証拠を見る</button>
+          <button type="button" class="btn btn--outline">詳しく見る</button>
+        </div>
+        {% endif %}
+        <p class="note">{{ holding.summary.footnote }}</p>
+      </div>
+    </details>
+  </article>
+  {% endfor %}
+  {% endfor %}
+</section>

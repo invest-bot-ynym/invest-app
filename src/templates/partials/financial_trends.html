@@ -1,0 +1,40 @@
+{#
+  業績の推移（3d-3。計画 docs/plans/2026-09-24-3d3-financial-trends.md Task 4、
+  設計 docs/specs/2026-09-24-3d-charts-design.md）。SVG は src/charts/svg.py が作った
+  Markup をそのまま出す（エスケープを外すフィルタは使わない。テンプレートにそのフィルタが
+  無いことは tests/test_no_unsafe_markup.py で固定する）。
+  呼び出し側が {% with trends = ... %} で変数名を渡す。
+#}
+<h3 class="sub">業績の推移</h3>
+<p class="note">{{ trends.lead }}</p>
+{% if trends.etf_text %}
+<p class="note">{{ trends.etf_text }}</p>
+{% else %}
+{% for chart in trends.charts %}
+<h4 class="sub">{{ chart.title }}</h4>
+{% if chart.svg %}
+{{ chart.svg }}
+{% endif %}
+{% if chart.note %}
+<p class="note">{{ chart.note }}</p>
+{% endif %}
+{% if chart.rows %}
+<details class="card">
+  <summary class="sub">{{ chart.title }}の数値</summary>
+  <div class="chart-table-wrap">
+    <table class="chart-table">
+      <thead>
+        <tr><th scope="col">年度</th><th scope="col">値</th></tr>
+      </thead>
+      <tbody>
+        {% for row in chart.rows %}
+        <tr><td>{{ row.period_text }}</td><td>{{ row.value_text }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="note">{{ chart.tag_text }}</p>
+</details>
+{% endif %}
+{% endfor %}
+{% endif %}

@@ -1,0 +1,544 @@
+# 毎日の処理（P3 Task 12）の原本。配置用リポジトリ（invest-bot-ynym/invest-app）の
+# .github/workflows/daily.yml に写して動く（写すのは tools/publish_site）。計画の判断 5・6・21・24。
+#
+# sec     前日までの提出を取り込み、株価なしで採点し、公開データを作る。market.db をキャッシュに保存する。
+#         追いついていない回（種を入れた直後・止まっていた後）は、キャッシュの保存までで終える
+# prices  （追いついた回だけ）キャッシュを読み、米国の引け（21:32 UTC）の後に候補の株価を取り、上書きを作って
+#         置き場③へ付け替える。このジョブはリポジトリへ読み取りの権限だけで、キャッシュも成果物も保存しない（M2）
+# publish （prices が成功した回だけ）公開データを置き場①（gh-pages）の data/ へ書く
+# record  どの結果でも、activity ブランチの activity.log に 1 行足す（予定との遅れ・動かなかった枠を後で数えるため）
+#
+# secret は 3 つだけ: TWELVE_DATA_API_KEY（prices）・SEC_USER_AGENT（sec）・PRICES_WRITE_TOKEN（sec と prices。
+# 置き場③の Contents の読み書きだけ）。gh-pages と activity へは、このリポジトリの GITHUB_TOKEN で書く。
+# 置き場③の Release の控えの名前: タグ market-db-YYYYMMDD、ファイル market-YYYYMMDD.db.gz と
+# market-YYYYMMDD.db.gz.sha256（`sha256sum` の書式）。種も同じ名前で上げる（Task 13）
+name: daily
+
+on:
+  schedule:
+    - cron: "17 21 * * 1-6" # 毎時 0 分を避ける。月〜土の 21:17 UTC（日本時間の翌朝 6:17）。判断 5
+  workflow_dispatch:
+    inputs:
+      probe_failure:
+        description: "わざと失敗させる（失敗の知らせが届くかを見る。record は動く）"
+        type: boolean
+        default: false
+      adopt_seed:
+        description: "キャッシュがあっても、置き場③の Release のいちばん新しい控え（種）に入れ替える"
+        type: boolean
+        default: false
+      through:
+        description: "取り込みを進める最後の日（YYYY-MM-DD）。空なら前日"
+        type: string
+        default: ""
+      max_days:
+        description: "1 回に処理する平日の上限（1〜30）"
+        type: string
+        default: "10"
+      run_universe:
+        description: "銘柄の一覧（universe）を更新する（既定は土曜の回だけ）"
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: daily
+  cancel-in-progress: false
+  queue: max # 動いている回の間に定時の回と手動の回が重なっても、待ちの回を取り消させない
+
+env:
+  PRICES_REPO: invest-bot-ynym/invest-derived # 置き場③
+
+jobs:
+  sec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      caught_up: ${{ steps.ingest.outputs.caught_up }}
+      # 保存の鍵（run_id と run_attempt の組。同じ run の再実行で、前の試みが保存した鍵に当たって保存が飛ばされない）。
+      # prices はこの出力の鍵で戻す（prices だけを再実行しても、sec が保存した鍵で戻せる）
+      cache_key: market-db-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: わざと失敗させる（手動の起動の probe_failure）
+        if: inputs.probe_failure == true
+        run: |
+          echo "::error::probe_failure が真なので、わざと失敗させました（失敗の知らせが届くかの確認）"
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: 部品を入れる（版とハッシュで固定）
+        run: python -m pip install --disable-pip-version-check --require-hashes --no-deps -r deploy/requirements-actions.txt
+
+      - name: この回の枠の曜日と日付を決める
+        id: slot
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          now="$(date -u +%s)"
+          slot="$now"
+          if [ "$EVENT_NAME" = schedule ]; then
+            # 遅れて日付をまたいでも、予定の枠（直近の cron の時刻）の日で決める
+            read -r minute hour _ <<< "$SCHEDULE"
+            [[ "$minute" =~ ^[0-9]+$ && "$hour" =~ ^[0-9]+$ ]] || { echo "::error::cron の形が読めない"; exit 1; }
+            slot="$(date -u -d "today ${hour}:${minute}" +%s)"
+            if [ "$slot" -gt "$now" ]; then
+              slot="$(date -u -d "yesterday ${hour}:${minute}" +%s)"
+            fi
+          fi
+          echo "weekday=$(date -u -d "@${slot}" +%u)" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u -d "@${slot}" +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
+      - name: DB の置き場を決める（market.db だけがキャッシュと控えに入る）
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/market" "$RUNNER_TEMP/work"
+          {
+            echo "DATABASE_URL=sqlite:///$RUNNER_TEMP/market/market.db"
+            echo "PERSONAL_DB_PATH=$RUNNER_TEMP/work/personal.db"
+            echo "PRICES_DB_PATH=$RUNNER_TEMP/work/prices.db"
+            echo "MARKET_DB=$RUNNER_TEMP/market/market.db"
+            echo "PYTHONDONTWRITEBYTECODE=1"
+          } >> "$GITHUB_ENV"
+
+      - name: market.db のキャッシュを戻す
+        id: restore
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/market/market.db
+          key: market-db-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            market-db-
+
+      - name: キャッシュが無いか adopt_seed のとき、置き場③の Release のいちばん新しい控えを戻す
+        if: steps.restore.outputs.cache-matched-key == '' || inputs.adopt_seed == true
+        env:
+          GH_TOKEN: ${{ secrets.PRICES_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --repo "$PRICES_REPO" --limit 100 --json tagName \
+            --jq '[.[].tagName | select(test("^market-db-[0-9]{8}$"))] | sort | last // empty')"
+          if [ -z "$tag" ]; then
+            echo "::error::置き場③の Release に market.db の控え（market-db-YYYYMMDD）が無い"
+            exit 1
+          fi
+          day="${tag#market-db-}"
+          name="market-${day}.db.gz"
+          seed="$RUNNER_TEMP/seed"
+          mkdir "$seed"
+          gh release download "$tag" --repo "$PRICES_REPO" --dir "$seed" --pattern "$name" --pattern "$name.sha256"
+          (cd "$seed" && sha256sum --check --strict "$name.sha256")
+          gzip -dc "$seed/$name" > "$seed/market.db"
+          python - "$seed/market.db" <<'PY'
+          import sqlite3
+          import sys
+          from pathlib import Path
+
+          from tools.build_data.allowlist import MARKET_TABLES, assert_unpriced, check_db_allowlist
+
+          db = Path(sys.argv[1])
+          conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
+          try:
+              if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                  raise SystemExit("控えの integrity_check が ok でない")
+          finally:
+              conn.close()
+          check_db_allowlist(db, MARKET_TABLES)
+          assert_unpriced(db)
+          print("控えの検査を通った")
+          PY
+          mv -f "$seed/market.db" "$MARKET_DB"
+          echo "控え ${tag} を戻した"
+
+      - name: DB を最新の版にする（空の personal と prices は、この回の一時の場所に作る）
+        run: python -m src.storage.migrate
+
+      - name: 銘柄の一覧を更新する（土曜の回か手動の指定。失敗しても続ける）
+        if: steps.slot.outputs.weekday == '6' || inputs.run_universe == true
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: python -m src.market.cli universe || echo "::warning::universe が失敗しました。前の一覧のまま続けます"
+
+      - name: 前日までの提出を取り込む
+        id: ingest
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+          THROUGH_INPUT: ${{ inputs.through }}
+          MAX_DAYS_INPUT: ${{ inputs.max_days }}
+        run: |
+          set -euo pipefail
+          through="${THROUGH_INPUT:-$(date -u -d yesterday +%F)}"
+          max_days="${MAX_DAYS_INPUT:-10}"
+          [[ "$through" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "::error::through は YYYY-MM-DD の形"; exit 1; }
+          date -u -d "$through" +%F > /dev/null
+          [[ "$max_days" =~ ^[0-9]+$ ]] && [ "$max_days" -ge 1 ] && [ "$max_days" -le 30 ] || { echo "::error::max_days は 1〜30"; exit 1; }
+          python -m src.market.cli sec-daily --through "$through" --max-days "$max_days" --fill-shares --fill-shares-budget-seconds 2700 2>&1 | tee "$RUNNER_TEMP/sec-daily.log"
+          last="$(tail -n 1 "$RUNNER_TEMP/sec-daily.log")"
+          case "$last" in
+            caught_up=true | caught_up=false) echo "$last" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::sec-daily の最後の行が caught_up=true|false でない"; exit 1 ;;
+          esac
+
+      # ---- 追いついた回だけ（追いついていない回は、検査と保存だけで終える。判断 5）----
+      - name: 株価なしで採点する
+        if: steps.ingest.outputs.caught_up == 'true'
+        run: python -m src.market.cli scores --without-prices
+
+      - name: 公開データを切り出す
+        if: steps.ingest.outputs.caught_up == 'true'
+        run: python -m tools.build_data --market "$MARKET_DB" --out "$RUNNER_TEMP/public-data"
+
+      - name: 公開データを検査する
+        if: steps.ingest.outputs.caught_up == 'true'
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          from tools.build_data.allowlist import check_public_tree
+
+          check_public_tree(Path(os.environ["RUNNER_TEMP"]) / "public-data")
+          print("公開データの検査を通った")
+          PY
+
+      - name: 公開データを成果物に上げる（公開の値だけ。1 日で消える）
+        if: steps.ingest.outputs.caught_up == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-data
+          path: ${{ runner.temp }}/public-data
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+      # ---- どの回も: 保存の前に、表と列・株価つきの採点が無いことを確かめる ----
+      - name: market.db を検査する（キャッシュに保存する前）
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          from tools.build_data.allowlist import MARKET_TABLES, assert_unpriced, check_db_allowlist
+
+          db = Path(os.environ["MARKET_DB"])
+          check_db_allowlist(db, MARKET_TABLES)
+          assert_unpriced(db)
+          print("market.db の検査を通った")
+          PY
+
+      - name: market.db をキャッシュに保存する
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/market/market.db
+          key: market-db-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: 土曜の回は、控えを置き場③の Release に上げる
+        if: steps.slot.outputs.weekday == '6'
+        env:
+          GH_TOKEN: ${{ secrets.PRICES_WRITE_TOKEN }}
+          SLOT_DATE: ${{ steps.slot.outputs.date }}
+        run: |
+          set -euo pipefail
+          tag="market-db-${SLOT_DATE}"
+          name="market-${SLOT_DATE}.db.gz"
+          out="$RUNNER_TEMP/backup"
+          check="$RUNNER_TEMP/backup-check"
+          mkdir "$out" "$check"
+          # 送るファイルと、取り直したファイルの両方に同じ検査を通す（M1）
+          cat > "$RUNNER_TEMP/verify_backup.py" <<'PY'
+          import gzip
+          import shutil
+          import sqlite3
+          import sys
+          from pathlib import Path
+
+          from tools.build_data.allowlist import MARKET_TABLES, assert_unpriced, check_db_allowlist
+
+          gz, work = Path(sys.argv[1]), Path(sys.argv[2])
+          db = work / "market.db"
+          with gzip.open(gz, "rb") as source, db.open("wb") as target:
+              shutil.copyfileobj(source, target)
+          conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
+          try:
+              if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                  raise SystemExit("integrity_check が ok でない")
+          finally:
+              conn.close()
+          check_db_allowlist(db, MARKET_TABLES)
+          assert_unpriced(db)
+          print("控えの検査を通った")
+          PY
+          verify() { PYTHONPATH="$GITHUB_WORKSPACE" python "$RUNNER_TEMP/verify_backup.py" "$1" "$2"; }
+          gzip -c "$MARKET_DB" > "$out/$name"
+          (cd "$out" && sha256sum "$name" > "$name.sha256")
+          mkdir "$RUNNER_TEMP/backup-verify-local"
+          verify "$out/$name" "$RUNNER_TEMP/backup-verify-local"
+          if ! gh release view "$tag" --repo "$PRICES_REPO" > /dev/null 2>&1; then
+            gh release create "$tag" --repo "$PRICES_REPO" --target main --title "market.db の控え ${SLOT_DATE}" \
+              --notes "毎日の処理（土曜の回）が上げた控え。SEC 由来の公開の値だけ（株価・個人データは入らない）"
+          fi
+          gh release upload "$tag" --repo "$PRICES_REPO" --clobber "$out/$name" "$out/$name.sha256"
+          gh release download "$tag" --repo "$PRICES_REPO" --dir "$check" --pattern "$name" --pattern "$name.sha256"
+          (cd "$check" && sha256sum --check --strict "$name.sha256")
+          mkdir "$RUNNER_TEMP/backup-verify-remote"
+          verify "$check/$name" "$RUNNER_TEMP/backup-verify-remote"
+          # 上げた控えを確かめてから、古い控えを消す（新しい 2 つを残す。判断 6）
+          gh release list --repo "$PRICES_REPO" --limit 100 --json tagName \
+            --jq '[.[].tagName | select(test("^market-db-[0-9]{8}$"))] | sort | reverse | .[2:][]' |
+            while read -r old; do
+              gh release delete "$old" --repo "$PRICES_REPO" --yes --cleanup-tag
+            done
+
+  prices:
+    needs: sec
+    if: needs.sec.outputs.caught_up == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: 部品を入れる（版とハッシュで固定）
+        run: python -m pip install --disable-pip-version-check --require-hashes --no-deps -r deploy/requirements-actions.txt
+
+      - name: DB の置き場を決める（prices.db と作業用の market.db は RUNNER_TEMP に置き、どこにも保存しない）
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/market" "$RUNNER_TEMP/work"
+          {
+            echo "DATABASE_URL=sqlite:///$RUNNER_TEMP/market/market.db"
+            echo "PERSONAL_DB_PATH=$RUNNER_TEMP/work/personal.db"
+            echo "PRICES_DB_PATH=$RUNNER_TEMP/work/prices.db"
+            echo "PYTHONDONTWRITEBYTECODE=1"
+          } >> "$GITHUB_ENV"
+
+      - name: sec が保存した market.db を戻す（sec が出力した鍵と完全に同じものだけ。無ければ失敗）
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/market/market.db
+          key: ${{ needs.sec.outputs.cache_key }}
+          fail-on-cache-miss: true
+
+      - name: 公開データを取る
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: public-data
+          path: ${{ runner.temp }}/public-data
+
+      - name: DB を最新の版にする（空の personal と prices をこの回の一時の場所に作る）
+        run: python -m src.storage.migrate
+
+      - name: 米国の引けの確定まで待つ
+        run: |
+          set -euo pipefail
+          # 21:32 UTC は、冬時間の確定の判定（現地 16:30＝21:30 UTC）の直後。この時間帯に動いた回だけ待つ
+          minutes=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M)))
+          target=$((21 * 60 + 32))
+          if [ "$minutes" -ge $((21 * 60)) ] && [ "$minutes" -lt "$target" ]; then
+            wait_seconds=$(((target - minutes) * 60 - 10#$(date -u +%S)))
+            echo "引けの確定（21:32 UTC）まで ${wait_seconds} 秒待つ"
+            sleep "$wait_seconds"
+          fi
+
+      - name: 候補の株価を取る
+        env:
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+        run: python -m src.market.cli prices --credit-limit 720 --per-minute 7 --usage-from-api
+
+      - name: 今の置き場③と、置き場①でいま配っている manifest を取る
+        env:
+          PRICES_WRITE_TOKEN: ${{ secrets.PRICES_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          auth="$(printf 'x-access-token:%s' "$PRICES_WRITE_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          derived="https://github.com/${PRICES_REPO}.git"
+          rc=0
+          git -c "http.extraheader=AUTHORIZATION: basic ${auth}" ls-remote --exit-code --heads "$derived" main > /dev/null || rc=$?
+          case "$rc" in
+            0)
+              mkdir "$RUNNER_TEMP/derived-previous"
+              git -C "$RUNNER_TEMP/derived-previous" init -q
+              git -C "$RUNNER_TEMP/derived-previous" -c "http.extraheader=AUTHORIZATION: basic ${auth}" fetch -q --depth 1 "$derived" main
+              git -C "$RUNNER_TEMP/derived-previous" checkout -q --detach FETCH_HEAD
+              echo "PREVIOUS_DIR=$RUNNER_TEMP/derived-previous" >> "$GITHUB_ENV"
+              ;;
+            2) echo "置き場③の main がまだ無い（前の上書きは引き継がない）" ;;
+            *) echo "::error::置き場③を読めなかった（終了コード ${rc}）"; exit 1 ;;
+          esac
+          # 置き場①は公開なので、認証なしで読む
+          pages="https://github.com/${GITHUB_REPOSITORY}.git"
+          rc=0
+          git ls-remote --exit-code --heads "$pages" gh-pages > /dev/null || rc=$?
+          case "$rc" in
+            0)
+              mkdir "$RUNNER_TEMP/pages-published"
+              git -C "$RUNNER_TEMP/pages-published" init -q
+              git -C "$RUNNER_TEMP/pages-published" fetch -q --depth 1 "$pages" gh-pages
+              if git -C "$RUNNER_TEMP/pages-published" cat-file -e FETCH_HEAD:data/manifest.json 2> /dev/null; then
+                git -C "$RUNNER_TEMP/pages-published" show FETCH_HEAD:data/manifest.json > "$RUNNER_TEMP/published-manifest.json"
+                echo "PUBLISHED_MANIFEST=$RUNNER_TEMP/published-manifest.json" >> "$GITHUB_ENV"
+              else
+                echo "置き場①にまだ公開データが無い（published-manifest は渡さない）"
+              fi
+              ;;
+            2) echo "置き場①の gh-pages がまだ無い（published-manifest は渡さない）" ;;
+            *) echo "::error::置き場①を読めなかった（終了コード ${rc}）"; exit 1 ;;
+          esac
+
+      - name: 上書きを作る
+        run: |
+          set -euo pipefail
+          args=(score-overlay --out "$RUNNER_TEMP/overlay-out" --base-manifest "$RUNNER_TEMP/public-data/data/manifest.json")
+          if [ -n "${PREVIOUS_DIR:-}" ]; then args+=(--previous "$PREVIOUS_DIR"); fi
+          if [ -n "${PUBLISHED_MANIFEST:-}" ]; then args+=(--published-manifest "$PUBLISHED_MANIFEST"); fi
+          python -m src.market.cli "${args[@]}"
+
+      - name: 上書きの出力を検査する（manifest と上書きのファイル 2 つまで）
+        run: |
+          python - "$RUNNER_TEMP/overlay-out" <<'PY'
+          import hashlib
+          import sys
+          from pathlib import Path
+
+          from src.market.score_overlay import parse_overlay, parse_overlay_manifest
+
+          out = Path(sys.argv[1])
+          versions = parse_overlay_manifest((out / "manifest.json").read_bytes())
+          expected = {"manifest.json", *(version.file for version in versions)}
+          names = {entry.name for entry in out.iterdir()}
+          if names != expected or len(names) > 3:
+              raise SystemExit("上書きの出力が、manifest.json と一覧の上書きのファイル（2 つまで）だけになっていない")
+          for version in versions:
+              path = out / version.file
+              body = path.read_bytes()
+              overlay = parse_overlay(body)
+              if hashlib.sha256(body).hexdigest() != version.sha256 or len(overlay.rows) != version.rows:
+                  raise SystemExit(f"{version.file} が一覧と合わない")
+          print(f"上書きの検査を通った（{len(versions)} 版）")
+          PY
+
+      - name: 置き場③の main へ、履歴の無い 1 コミットを付け替える
+        env:
+          PRICES_WRITE_TOKEN: ${{ secrets.PRICES_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$PRICES_WRITE_TOKEN" || { echo "PRICES_WRITE_TOKEN が無い" >&2; exit 1; }
+          cd "$RUNNER_TEMP/overlay-out"
+          git init -q -b main
+          git config user.name "invest-bot-ynym"
+          git config user.email "invest-bot-ynym@users.noreply.github.com"
+          git add -A
+          git commit -q -m "daily run ${GITHUB_RUN_ID}"
+          # secret そのものは自動で伏せられるが、base64 にした値は伏せられないので明示する
+          auth="$(printf 'x-access-token:%s' "$PRICES_WRITE_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          git -c "http.extraheader=AUTHORIZATION: basic ${auth}" push -q --force "https://github.com/${PRICES_REPO}.git" HEAD:main
+
+  publish:
+    needs: [sec, prices]
+    if: needs.prices.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    concurrency:
+      group: pages-write
+      cancel-in-progress: false
+      queue: max # deploy-app.yml と同じ。待ちを後から来たものに置き換えさせない
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: 部品を入れる（版とハッシュで固定）
+        run: python -m pip install --disable-pip-version-check --require-hashes --no-deps -r deploy/requirements-actions.txt
+
+      - name: 公開データを取る
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: public-data
+          path: ${{ runner.temp }}/public-data
+
+      - name: gh-pages の data/ を置き換える
+        env:
+          PAGES_TOKEN: ${{ github.token }}
+        run: bash deploy/pages_write.sh data "$RUNNER_TEMP/public-data"
+
+  record:
+    needs: [sec, prices, publish]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: 実行の記録を activity ブランチに足す
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          SEC_RESULT: ${{ needs.sec.result }}
+          PRICES_RESULT: ${{ needs.prices.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+        run: |
+          set -euo pipefail
+          started="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" --jq .run_started_at)" || started=unknown
+          slot="-"
+          if [ "$EVENT_NAME" = schedule ] && [ "$started" != unknown ]; then
+            # 予定の枠＝起動の直前の cron の時刻。遅れは slot と started の差で分かる
+            read -r minute hour _ <<< "$SCHEDULE"
+            started_epoch="$(date -u -d "$started" +%s)"
+            slot_epoch="$(date -u -d "$(date -u -d "@${started_epoch}" +%F) ${hour}:${minute} UTC" +%s)"
+            if [ "$slot_epoch" -gt "$started_epoch" ]; then slot_epoch=$((slot_epoch - 86400)); fi
+            slot="$(date -u -d "@${slot_epoch}" +%Y-%m-%dT%H:%MZ)"
+          fi
+          line="$(date -u +%Y-%m-%dT%H:%M:%SZ) run=${GITHUB_RUN_ID} event=${EVENT_NAME} slot=${slot} started=${started} sec=${SEC_RESULT} prices=${PRICES_RESULT} publish=${PUBLISH_RESULT}"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth}"
+          url="https://github.com/${GITHUB_REPOSITORY}.git"
+          for attempt in 1 2 3; do
+            dir="$RUNNER_TEMP/activity-${attempt}"
+            mkdir "$dir"
+            git -C "$dir" init -q
+            git -C "$dir" config user.name "invest-bot-ynym"
+            git -C "$dir" config user.email "invest-bot-ynym@users.noreply.github.com"
+            if git -C "$dir" -c "http.extraheader=AUTHORIZATION: basic ${auth}" fetch -q --depth 1 "$url" activity; then
+              git -C "$dir" checkout -q -b activity FETCH_HEAD
+            else
+              git -C "$dir" checkout -q --orphan activity
+            fi
+            echo "$line" >> "$dir/activity.log"
+            git -C "$dir" add activity.log
+            git -C "$dir" commit -q -m "activity run ${GITHUB_RUN_ID}"
+            if git -C "$dir" -c "http.extraheader=AUTHORIZATION: basic ${auth}" push -q "$url" HEAD:activity; then
+              echo "activity に 1 行足した"
+              exit 0
+            fi
+            echo "送れなかった。取り直してやり直す（${attempt}/3）" >&2
+          done
+          echo "::error::activity に足せなかった"
+          exit 1

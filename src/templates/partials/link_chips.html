@@ -1,0 +1,18 @@
+{#
+  リンク式チップ（市場タブ・プリセット）。sort_chips.html と同じ見た目
+  （.sort-chips / .sort-chip）を使うが、グループのラベル文言が違うので
+  partial を分ける。選択中は色だけでなく記号（✓）と aria-current でも示す。
+#}
+<div class="sort-chips" role="group" aria-label="{{ group_label }}">
+  <span class="sort-chips__label sub">{{ group_label }}</span>
+  {% for chip in chips %}
+  <a
+    class="sort-chip tap-row{% if chip.is_current %} is-current{% endif %}"
+    href="{{ chip.href }}"
+    {% if chip.is_current %}aria-current="true"{% endif %}
+  >
+    {% if chip.is_current %}<span aria-hidden="true">✓</span>{% endif %}
+    <span>{{ chip.label }}</span>
+  </a>
+  {% endfor %}
+</div>
