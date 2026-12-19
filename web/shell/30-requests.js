@@ -58,8 +58,9 @@ async function navigate(target, { method = "GET", headers = [], body = new Array
   }
   if (target.split("?", 1)[0].startsWith("/_shell/")) {
     // 殻の画面（Python に渡さない。Task 9）。試験が読む応答の記録には、殻が出した画面として残す
-    ++navToken;
+    const shellToken = ++navToken;
     await renderShellPage(target.split("?", 1)[0]);
+    if (shellToken !== navToken) return; // 後から始めた移動に譲った
     responses.push({ target: target.split("?", 1)[0], status: 200, shell: true });
     if (note) setNotice(note);
     if (first) mark("home");
@@ -287,6 +288,27 @@ function currentNavHtml() {
   return copy.outerHTML;
 }
 
+// ボトムナビの項目（表示名, 行き先）。src/view/nav.py の NAV_ITEMS と同じ並びと値にする（tests/test_shell_nav_items.py が照らす）
+const SHELL_NAV_ITEMS = [
+  ["法廷", "/"],
+  ["保有・候補", "/holdings"],
+  ["銘柄捜査", "/screening"],
+  ["検証記録", "/history"],
+  ["資料室", "/settings"],
+];
+
+// 殻の画面に付けるボトムナビ。今の画面のものを写す。今の画面に無いとき（開き直したときに URL が殻の画面のままで、
+// 合言葉の画面から直接入った）は、上の項目から src/templates/base.html と同じ形で組み立てる（2026-12-20、スマホで
+// 「保存と端末」からほかの画面へ移れなかった）。どちらも、ほかの画面と同じく replaceScreen が無害化する
+function navHtmlForShell() {
+  const here = currentNavHtml();
+  if (here) return here;
+  const items = SHELL_NAV_ITEMS.map(
+    ([label, href]) => `<a class="bottom-nav__item" href="${esc(href)}"><span class="bottom-nav__label">${esc(label)}</span></a>`,
+  ).join("");
+  return `<nav class="bottom-nav" aria-label="主要な画面">${items}</nav>`;
+}
+
 function shellScreen(title, content, nav) {
   return `<!doctype html><html><head><title>${esc(title)} — investment-dashboard</title></head><body>
     <main class="scroll-area">
@@ -351,12 +373,15 @@ function restoreTypedFields(typed) {
 // /_shell/storage（保存と端末）。見出しの順は計画 Task 9 のとおり
 async function renderShellPage(path, messages = []) {
   if (path !== "/_shell/storage") {
-    replaceScreen(shellScreen("見つかりません", `<section class="card"><p>この画面はありません。</p><p class="note"><a href="/">ホームへ戻る</a></p></section>`, currentNavHtml()));
+    replaceScreen(shellScreen("見つかりません", `<section class="card"><p>この画面はありません。</p><p class="note"><a href="/">ホームへ戻る</a></p></section>`, navHtmlForShell()));
     currentTarget = path;
     return;
   }
-  const nav = currentNavHtml();
-  deviceInfo = await readDeviceInfo();
+  const nav = navHtmlForShell();
+  const token = navToken; // 端末の記録を読む間に別の画面へ移ったら、後から描いて上書きしない
+  const info = await readDeviceInfo();
+  if (token !== navToken) return;
+  deviceInfo = info;
   const unsure = deviceInfo.unsure;
   const canPasskey = "PublicKeyCredential" in window;
   const notes = messages
