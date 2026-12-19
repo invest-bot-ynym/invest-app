@@ -78,8 +78,6 @@ class AppSettings(Base):
     float 汚染が起きるため（技術設計書 5章）。Decimal との変換は
     settings_repo.py だけが行う。updated_at は naive UTC。
 
-    上限は戦略ごとに1本ずつ持つ（設計書 5-2）。
-
     利益保護の閾値3つ（%）と決算接近の営業日数は Rotation R1・R5 の設定
     （rotation 設計 9-4・9-6）。整数のまま持つ（% や営業日数は小数を要らない）。
     """
@@ -88,9 +86,6 @@ class AppSettings(Base):
     __table_args__ = ({"schema": PERSONAL_SCHEMA},)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    rotation_limit_cents: Mapped[int]
-    multibagger_limit_cents: Mapped[int]
-    max_holdings: Mapped[int | None]
     protection_ready_pct: Mapped[int]
     protection_active_pct: Mapped[int]
     protection_trailing_pct: Mapped[int]
@@ -104,9 +99,9 @@ class AppSettings(Base):
 class Instrument(Base):
     """登録した銘柄（保有・候補の両方）。ticker は全体で一意。
 
-    quantity / average_cost_cents は保有のみ値を持つ（候補は常に NULL）。
-    数量は Decimal 文字列・金額はセント整数（SQLite に float を置かない規約）。
-    変換は instruments_repo.py だけが行う。日時は naive UTC。
+    entry_date / entry_price_micros / entry_price_source は買った日・1 株の買値（マイクロ単位の整数）・
+    その出どころ（`EntryPriceSource`）。保有のみ値を持つ（候補は常に NULL）。
+    買値と出どころは両方あるか両方 NULL（CHECK 制約で守る）。日時は naive UTC。
 
     strategy はサテライトのときだけ値を持つ。コアは NULL。
     この不変条件は CHECK 制約でも守る。ドメイン側の検証（types.py）は
@@ -121,6 +116,19 @@ class Instrument(Base):
             " OR (classification = 'satellite' AND strategy IS NOT NULL)",
             name="strategy_matches_classification",
         ),
+        CheckConstraint(
+            "status != 'candidate' OR (entry_date IS NULL AND entry_price_micros IS NULL"
+            " AND entry_price_source IS NULL)",
+            name="candidate_has_no_entry",
+        ),
+        CheckConstraint(
+            "(entry_price_micros IS NULL) = (entry_price_source IS NULL)",
+            name="entry_price_and_source_together",
+        ),
+        CheckConstraint(
+            "entry_price_micros IS NULL OR entry_price_micros > 0",
+            name="entry_price_is_positive",
+        ),
         {"schema": PERSONAL_SCHEMA},
     )
 
@@ -131,8 +139,9 @@ class Instrument(Base):
     classification: Mapped[str]
     strategy: Mapped[str | None]
     status: Mapped[str]
-    quantity: Mapped[str | None]
-    average_cost_cents: Mapped[int | None]
+    entry_date: Mapped[date | None]
+    entry_price_micros: Mapped[int | None]
+    entry_price_source: Mapped[str | None]
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     # 投資理由・継続条件・見直し条件・売却理由（自由文・任意。4a）。空文字は入れない
@@ -141,31 +150,6 @@ class Instrument(Base):
     hold_conditions: Mapped[str | None] = mapped_column(Text)
     review_conditions: Mapped[str | None] = mapped_column(Text)
     exit_reasons: Mapped[str | None] = mapped_column(Text)
-
-
-class Dividend(Base):
-    """配当金・分配金の受取明細。SBIの配当CSVから取り込む
-    （配当CSV取り込み仕様 3章）。CSVの明細を原文のまま保存し、
-    解釈（集計・紐付けの活用）は閲覧側の仕事にする。
-    """
-
-    __tablename__ = "dividends"
-    __table_args__ = ({"schema": PERSONAL_SCHEMA},)
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    received_on: Mapped[date]
-    account: Mapped[str]
-    product: Mapped[str]
-    name: Mapped[str]
-    # 米国株式のみ銘柄名末尾から抽出。instruments との紐付けに使う
-    ticker: Mapped[str | None]
-    # 数量・受取額は Decimal 文字列（float 汚染防止・既存規約）
-    quantity: Mapped[str]
-    amount_jpy: Mapped[str]
-    # 内容キーの SHA-256。重複取込をDBの制約で防ぐ（仕様 2章）
-    dedup_key: Mapped[str] = mapped_column(unique=True)
-    source_file: Mapped[str]
-    imported_at: Mapped[datetime]
 
 
 class Security(Base):
@@ -806,7 +790,7 @@ class RotationSnapshot(Base):
     （前回値の読み出しは評価日がその日より前の行だけ）。`backfilled` は、開かなかった日の判定を
     後から作った行（P3 判断 10・11）。
 
-    金額はセント整数・価格はマイクロ単位の整数（既存規約）。reasons /
+    価格・費用（`entry_price_micros`）はマイクロ単位の整数（既存規約）。reasons /
     unevaluated / evidence は JSON を文字列として持つ（解釈は repo 層より上）。
     日時は naive UTC。
     """
@@ -832,7 +816,7 @@ class RotationSnapshot(Base):
     )
     symbol: Mapped[str]
     evaluation_date: Mapped[date]
-    average_cost_cents: Mapped[int | None]
+    entry_price_micros: Mapped[int | None]
     close_micros: Mapped[int]
     definition_version: Mapped[str]
     protection_stage: Mapped[str | None]

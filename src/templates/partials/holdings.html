@@ -23,37 +23,21 @@
         <span class="holding-card__ticker num">{{ holding.ticker }}</span>
         <span class="holding-card__name">{{ holding.name }}</span>
       </div>
-      <span class="holding-card__value num">{{ holding.market_value_text }}</span>
+      <span class="holding-card__value num">
+        <span class="sub">買値から</span>
+        {{ ui.row_value(holding.pct) }}
+      </span>
     </div>
     <div class="holding-card__top2">
       {{ ui.segment_chip(holding.classification_token, holding.category_label) }}
-      {{ ui.amount(holding.gain, "holding-card__gain") }}
+      {{ ui.row_value(holding.entry_price) }}
     </div>
 
     <div class="holding-card__row2">
       {{ ui.status_badge(holding.overall) }}
       <span class="sub">{{ holding.alert_count_text }}</span>
-      <span class="sub num">{{ holding.yield_text }}</span>
+      {{ ui.row_value(holding.entry_date) }}
     </div>
-
-    {% if holding.capacity %}
-    {#
-      戦略運用銘柄だけの上限バー再掲（2段目の下）。長期保有銘柄には上限が無いので
-      capacity は null になり、この節は出ない。
-    #}
-    <div class="holding-card__capacity">
-      <div class="holding-card__capacity-head">
-        <span class="sub">上限使用率</span>
-        <span class="sub num">
-          {%- if holding.capacity.remaining_text -%}
-          {{ holding.capacity.ratio_text }} ／ 残 {{ holding.capacity.remaining_text }}
-          {%- else -%} {{ holding.capacity.ratio_text }}
-          {%- endif -%}
-        </span>
-      </div>
-      {{ ui.bar(holding.capacity.bar_color_token, holding.capacity.bar_width_percent, "--bar-height-sm") }}
-    </div>
-    {% endif %}
 
     <p class="holding-card__row3 sub">
       {{- holding.last_analyzed_text -}}

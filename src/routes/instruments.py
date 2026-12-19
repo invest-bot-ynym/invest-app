@@ -36,13 +36,13 @@ router = APIRouter()
 _HOLDING_FORM: "_FormConfig" = dict(
     title=INSTRUMENT_FORM_TITLE["new_holding"],
     action="/settings/instruments/new/holding",
-    show_amounts=True,
+    show_entry=True,
     classification_label="分類",
 )
 _CANDIDATE_FORM: "_FormConfig" = dict(
     title=INSTRUMENT_FORM_TITLE["new_candidate"],
     action="/settings/instruments/new/candidate",
-    show_amounts=False,
+    show_entry=False,
     classification_label="想定分類",
 )
 
@@ -70,7 +70,7 @@ def new_holding(request: Request) -> HTMLResponse:
 
 @router.get("/settings/instruments/new/candidate", response_class=HTMLResponse)
 def new_candidate(request: Request) -> HTMLResponse:
-    """候補の登録フォーム。数量・単価の欄は無い（instruments 仕様 3-2）。"""
+    """候補の登録フォーム。買った日・買値の欄は無い（instruments 仕様 3-2）。"""
     return _render_instrument_form(request, _CANDIDATE_FORM, values={})
 
 
@@ -101,8 +101,9 @@ async def _create_from_form(
         classification=parsed.classification,
         status=status,
         strategy=parsed.strategy,
-        quantity=parsed.quantity,
-        average_cost=parsed.average_cost,
+        entry_date=parsed.entry_date,
+        entry_price=parsed.entry_price,
+        entry_price_source=parsed.entry_price_source,
         thesis=parsed.thesis,
         hold_conditions=parsed.hold_conditions,
         review_conditions=parsed.review_conditions,
@@ -142,7 +143,7 @@ class _FormConfig(TypedDict):
 
     title: str
     action: str
-    show_amounts: bool
+    show_entry: bool
     classification_label: str
 
 
@@ -152,13 +153,13 @@ def _form_config_for(stored: StoredInstrument) -> _FormConfig:
         return _FormConfig(
             title=INSTRUMENT_FORM_TITLE["edit_holding"],
             action=f"/settings/instruments/{stored.id}/edit",
-            show_amounts=True,
+            show_entry=True,
             classification_label="分類",
         )
     return _FormConfig(
         title=INSTRUMENT_FORM_TITLE["edit_candidate"],
         action=f"/settings/instruments/{stored.id}/edit",
-        show_amounts=False,
+        show_entry=False,
         classification_label="想定分類",
     )
 
@@ -187,6 +188,7 @@ def edit_instrument(
                 values=values_from_stored(stored),
                 delete_path=f"/settings/instruments/{stored.id}/delete",
                 show_reason=True,
+                entry_price_source=stored.entry_price_source,
             )
         },
     )
@@ -200,14 +202,14 @@ async def edit_instrument_save(
 ) -> Response:
     stored = _stored_or_404(session, instrument_id)
     config = _form_config_for(stored)
-    parse = (
-        parse_holding_form
-        if stored.status is InstrumentStatus.HOLDING
-        else parse_candidate_form
-    )
     form = await request.form()
     raw = {key: str(value) for key, value in form.items()}
-    parsed, errors = parse(raw)
+    # 保有は今の保存値を渡す（買った日が空の銘柄・買値の出どころで必須の当て方が変わる）
+    parsed, errors = (
+        parse_holding_form(raw, existing=stored)
+        if stored.status is InstrumentStatus.HOLDING
+        else parse_candidate_form(raw)
+    )
     if parsed is not None and ticker_exists(
         session, parsed.ticker, exclude_id=stored.id
     ):
@@ -224,6 +226,7 @@ async def edit_instrument_save(
                     errors=errors,
                     delete_path=f"/settings/instruments/{stored.id}/delete",
                     show_reason=True,
+                    entry_price_source=stored.entry_price_source,
                 )
             },
             status_code=400,
@@ -236,8 +239,9 @@ async def edit_instrument_save(
         kind=parsed.kind,
         classification=parsed.classification,
         strategy=parsed.strategy,
-        quantity=parsed.quantity,
-        average_cost=parsed.average_cost,
+        entry_date=parsed.entry_date,
+        entry_price=parsed.entry_price,
+        entry_price_source=parsed.entry_price_source,
         reason=parsed.reason,
         thesis=parsed.thesis,
         hold_conditions=parsed.hold_conditions,

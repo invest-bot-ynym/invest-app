@@ -9,6 +9,7 @@ from decimal import Decimal
 from urllib.parse import urlencode
 
 from src.domain.candidate import buy_price_gap
+from src.domain.entry import holding_pct_from_entry
 from src.domain.labels import chip_label
 from src.domain.list_state import (
     ListState,
@@ -18,8 +19,6 @@ from src.domain.list_state import (
     resolve_list_state,
 )
 from src.domain.overall_status import overall_status
-from src.domain.satellite import UNAVAILABLE_USAGE, satellite_usage
-from src.domain.screen_state import satellite_cost_basis
 from src.domain.sorting import (
     CANDIDATE_SORT_LABEL,
     HOLDING_SORT_LABEL,
@@ -35,12 +34,15 @@ from src.domain.types import (
     Classification,
     Holding,
     PortfolioSnapshot,
-    Settings,
 )
-from src.domain.valuation import value_holding
 from src.view import format as fmt
-from src.view.badge import Status, StatusBadge, missing_amount_view, signed_amount_view
+from src.view.badge import Status, StatusBadge, missing_amount_view
 from src.view.common import ListCommon
+from src.view.entry_values import (
+    entry_date_value,
+    entry_price_value,
+    pct_from_entry_value,
+)
 from src.view.nav import build_nav
 from src.view.sections import (
     CandidateRowView,
@@ -124,31 +126,6 @@ def _percent_value(value: Decimal | None, *, emphasized: bool) -> RowValueView:
     )
 
 
-def _gain_value(
-    gain: Decimal | None, ratio: Decimal | None, *, emphasized: bool
-) -> RowValueView:
-    if gain is None:
-        return _missing_value()
-    view = signed_amount_view(gain, ratio)
-    return RowValueView(
-        text=view.text,
-        color_token=view.color_token,
-        screen_reader_label=view.screen_reader_label,
-        emphasized=emphasized,
-    )
-
-
-def _not_applicable() -> RowValueView:
-    """コアの上限使用率。「取れなかった」ではなく「そもそも無い」。"""
-    badge = StatusBadge(status=Status.UNCHANGED, label="対象外")
-    return RowValueView(
-        text=badge.text,
-        color_token=badge.color_token,
-        screen_reader_label=badge.screen_reader_label,
-        emphasized=False,
-    )
-
-
 # --- URL ----------------------------------------------------------------------
 
 
@@ -199,51 +176,22 @@ def _candidate_chips(
 # --- 行 ------------------------------------------------------------------------
 
 
-def _holding_row(
-    holding: Holding, key: HoldingSort, settings: Settings
-) -> HoldingRowView:
-    valuation = value_holding(holding)
-    # コア銘柄には上限も戦略も無い。便宜上の上限を渡すのではなく、
-    # 「値なし」をそのまま使う（どの上限を渡しても結果は同じだが、
-    # 乗換の上限を渡すと「コアに乗換の上限を当てている」と読めてしまう）
-    if holding.strategy is None:
-        usage = UNAVAILABLE_USAGE
-    else:
-        usage = satellite_usage(
-            satellite_cost_basis(holding), settings.limit_for(holding.strategy)
-        )
-
-    if key is HoldingSort.USAGE:
-        trailing_label = "上限"
-        if holding.classification is Classification.CORE:
-            trailing = _not_applicable()
-        else:
-            trailing = _percent_value(usage.ratio, emphasized=usage.ratio is not None)
-    else:
-        trailing_label = "利回り"
-        trailing = _percent_value(
-            holding.dividend_yield,
-            emphasized=key is HoldingSort.YIELD and holding.dividend_yield is not None,
-        )
-
+def _holding_row(holding: Holding, key: HoldingSort) -> HoldingRowView:
     return HoldingRowView(
         ticker=holding.ticker,
         name=holding.name,
         href=f"{PATH}/{holding.ticker}",
         classification_token=_CLASSIFICATION_TOKEN[holding.classification],
         category_label=chip_label(holding.classification, holding.strategy),
-        market_value=_money_value(
-            valuation.market_value,
-            emphasized=key is HoldingSort.VALUE and valuation.market_value is not None,
+        entry_date=entry_date_value(holding, short_missing=True),
+        entry_price=entry_price_value(holding),
+        overall=overall_status(holding),
+        pct_label="買値から",
+        pct=pct_from_entry_value(
+            holding,
+            emphasized=key is HoldingSort.GAIN_RATIO
+            and holding_pct_from_entry(holding) is not None,
         ),
-        gain=_gain_value(
-            valuation.gain,
-            valuation.gain_ratio,
-            emphasized=key is HoldingSort.GAIN_RATIO and valuation.gain is not None,
-        ),
-        overall=overall_status(holding, valuation, usage),
-        trailing_label=trailing_label,
-        trailing=trailing,
     )
 
 
@@ -323,10 +271,8 @@ def _holdings_section(
             ),
         )
 
-    settings = snapshot.settings
     rows = tuple(
-        _holding_row(holding, key, settings)
-        for holding in sort_holdings(snapshot.holdings, key, settings)
+        _holding_row(holding, key) for holding in sort_holdings(snapshot.holdings, key)
     )
     return HoldingsSectionView(
         count_text=f"{len(rows)}銘柄",

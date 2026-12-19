@@ -1,11 +1,11 @@
-"""銘柄カードの総合状態。HOME_SCREEN.md 404-444行の7段階。
+"""銘柄カードの総合状態。HOME_SCREEN.md 404-444行の7段階から、上限超過を外した6段階。
 
 バッジは1つだけなので、複数の事情を同時に抱えても優先順位で1つに決める。
 上から順に評価し、最初に当てはまったところで止める。
 
 判定の根拠:
 - データ不足を最優先 … 値が無い状態で「改善」「悪化」を出すと嘘になる
-- 上限超過を注意より上 … 運用ルールの違反であり、放置すると買い増しできない
+  （上限の金額を外したので、上限超過の段は無い）
 - 注意を悪化より上 … 「悪化」は数字が示す事実だが、「注意」は人が動く必要がある
 
 評価損益はここに含めない。株価が下がっただけでは ▼ にしない。
@@ -15,14 +15,12 @@
 
 from collections.abc import Sequence
 
-from src.domain.satellite import LimitLevel, SatelliteUsage
 from src.domain.types import (
     ALERT_LABEL,
     WORSENING_LABEL,
     Alert,
     Holding,
 )
-from src.domain.valuation import HoldingValuation
 from src.view.badge import Status, StatusBadge
 
 _PREFIX = "総合："
@@ -40,43 +38,35 @@ def _alert_order(alert: Alert) -> tuple[int, int, str]:
     return (-alert.severity, alert.kind, alert.ticker)
 
 
-def overall_status(
-    holding: Holding,
-    valuation: HoldingValuation,
-    usage: SatelliteUsage | None,
-) -> StatusBadge:
+def overall_status(holding: Holding) -> StatusBadge:
     """総合状態を1つ返す。prefix「総合：」を必ず付ける。
 
     「今日の要確認」の記号とは軸が違うため、軸名を書かないと同じ記号体系で
     違うことを言っているように見える（DESIGN_TOKENS.md「記号は2つの軸で使う」）。
     """
-    # 1. 主要な値が取得できていない。要確認の判定が終わっていない場合も含める
-    if holding.price is None or valuation.market_value is None or holding.alerts is None:
+    # 1. 主要な値（株価）が取得できていない。要確認の判定が終わっていない場合も含める
+    if holding.price is None or holding.alerts is None:
         return StatusBadge(Status.MISSING, "データ不足", prefix=_PREFIX)
 
-    # 2. サテライト上限を超過している（取得金額ベース）
-    if usage is not None and usage.level is LimitLevel.EXCEEDED:
-        return StatusBadge(Status.WORSENED, "上限超過", prefix=_PREFIX)
-
-    # 3. 人の確認が必要な項目が1件以上ある
+    # 2. 人の確認が必要な項目が1件以上ある
     if holding.alerts:
         heaviest = min(holding.alerts, key=_alert_order)
         return StatusBadge(Status.CAUTION, ALERT_LABEL[heaviest.kind], prefix=_PREFIX)
 
-    # 4. 前回から悪化した項目がある
+    # 3. 前回から悪化した項目がある
     if holding.worsenings:
         worst = min(holding.worsenings)
         return StatusBadge(Status.WORSENED, WORSENING_LABEL[worst], prefix=_PREFIX)
 
-    # 5. 前回から改善した項目がある
+    # 4. 前回から改善した項目がある
     if holding.improvements:
         return StatusBadge(Status.IMPROVED, "改善", prefix=_PREFIX)
 
-    # 6. 比較できる前回の分析結果がない。7 と分けること（初回に「変化なし」は嘘）
+    # 5. 比較できる前回の分析結果がない。6 と分けること（初回に「変化なし」は嘘）
     if holding.analysis is None or not holding.analysis.has_previous:
         return StatusBadge(Status.UNCHANGED, "比較対象なし", prefix=_PREFIX)
 
-    # 7. 上記のいずれでもない
+    # 6. 上記のいずれでもない
     return StatusBadge(Status.UNCHANGED, "変化なし", prefix=_PREFIX)
 
 

@@ -100,21 +100,24 @@
       {% endif %}
     </div>
     <p class="form-field__note sub">任意。AI へ渡すプロンプトにそのまま載ります</p>
-    {% if view.show_amounts %}
+    {% if view.show_entry %}
     <div class="form-field">
-      <label class="form-field__label" for="quantity">保有数量</label>
-      <input class="form-field__input num" id="quantity" name="quantity" inputmode="decimal" value="{{ view.quantity_value }}" />
-      <p class="form-field__note sub">任意。取得単価とセットで入力します</p>
-      {% if view.errors.quantity %}
-      <p class="form-field__error" data-section="quantity_error"><span aria-hidden="true">!</span> {{ view.errors.quantity }}</p>
+      <label class="form-field__label" for="entry_date">買った日</label>
+      <input class="form-field__input num" id="entry_date" name="entry_date" type="date" min="1990-01-01" value="{{ view.entry_date_value }}" />
+      <p class="form-field__note sub">{{ view.entry_date_note }}</p>
+      {% if view.errors.entry_date %}
+      <p class="form-field__error" data-section="entry_date_error"><span aria-hidden="true">!</span> {{ view.errors.entry_date }}</p>
       {% endif %}
     </div>
     <div class="form-field">
-      <label class="form-field__label" for="average_cost">平均取得単価（USD）</label>
-      <input class="form-field__input num" id="average_cost" name="average_cost" inputmode="decimal" value="{{ view.cost_value }}" />
-      <p class="form-field__note sub">任意。CSV 取り込みができたらそちらが正になります</p>
-      {% if view.errors.average_cost %}
-      <p class="form-field__error" data-section="average_cost_error"><span aria-hidden="true">!</span> {{ view.errors.average_cost }}</p>
+      <label class="form-field__label" for="entry_price">1株の買値（USD）</label>
+      <input class="form-field__input num" id="entry_price" name="entry_price" inputmode="decimal" value="{{ view.entry_price_value }}" />
+      <p class="form-field__note sub">{{ view.entry_price_note }}</p>
+      {% if view.entry_source_label %}
+      <p class="form-field__note sub" data-section="entry_source">いまの値の出どころ: {{ view.entry_source_label }}。値を変えて保存すると「約定」になります</p>
+      {% endif %}
+      {% if view.errors.entry_price %}
+      <p class="form-field__error" data-section="entry_price_error"><span aria-hidden="true">!</span> {{ view.errors.entry_price }}</p>
       {% endif %}
     </div>
     {% endif %}

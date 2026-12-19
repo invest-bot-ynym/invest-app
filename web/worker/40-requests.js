@@ -145,7 +145,17 @@ async function resendConfirmed(id) {
     post({ type: "op-result", id, ok: false, reason: "no-local" });
     return;
   }
-  const built = py2.build(confirmed.seq + 1, confirmed.hash, previousChunks(files));
+  let built;
+  try {
+    built = py2.build(confirmed.seq + 1, confirmed.hash, previousChunks(files));
+  } catch (error) {
+    if (!isVersionMismatch(error)) throw error;
+    // 控えの DB の版が、この一式の期待と違う。封じず、何も送らない（版の歯止め）
+    console.error("個人データの版が、このアプリの版と合いません");
+    post({ type: "op-result", id, ok: false, reason: "version-mismatch" });
+    postVersionMismatch();
+    return;
+  }
   let ref;
   let staged;
   try {

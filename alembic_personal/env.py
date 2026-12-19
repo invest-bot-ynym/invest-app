@@ -12,6 +12,8 @@ from logging.config import fileConfig
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import event
+
 from alembic import context
 from src.storage.config import PERSONAL_SCHEMA, database_url, personal_db_path
 from src.storage.engine import build_engine
@@ -80,10 +82,23 @@ def run_migrations_online() -> None:
         personal_path=_resolved_personal_path(),
         prices_path=Path(":memory:"),
     )
+    # ⚠ SQLite の DDL を 1 つのトランザクションに入れる（版の更新も同じ中）。pysqlite は既定では DDL の前に
+    # BEGIN を出さず、alembic も SQLite を「DDL は取り消せない」扱いにするので、途中で失敗すると半端に残る。
+    # 接続の isolation_level を None にして自分で BEGIN を出し、`transactional_ddl=True` を渡す
+    # （SQLAlchemy の公式の組み方）。ATTACH は build_engine の connect の中（BEGIN より前）で済む
+    @event.listens_for(connectable, "connect")
+    def _manual_transactions(dbapi_connection: Any, _record: Any) -> None:
+        dbapi_connection.isolation_level = None
+
+    @event.listens_for(connectable, "begin")
+    def _emit_begin(conn: Any) -> None:
+        conn.exec_driver_sql("BEGIN")
+
     with connectable.connect() as connection:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            transactional_ddl=True,
             render_as_batch=True,
             include_schemas=True,
             include_object=include_object,

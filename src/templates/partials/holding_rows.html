@@ -1,9 +1,11 @@
 {% import "macros/ui.html" as ui %}
 {#
   保有の行。マークアップは ui.list_row が持つ。ここは値の対応づけだけ。
-  3行目の右は並べ替えの軸で差し替わる（Python 側が決めた trailing_label と
-  trailing をそのまま渡す）。
+  1行目の右＝1 株の買値（約定でなければ「参考」）、2行目の右＝買った日、
+  3行目の右＝買値からの %。文言と記号は Python 側が決めたものをそのまま渡す。
+  買った日（「買った日 2026-02-20」）は長いので、左が短い戦略名の 2 行目に置く。
+  1 行目の右に置くと、360px 幅で銘柄名の欄が 3〜5 文字に押しつぶされた（2026-12-19）。
 #}
 {% for row in section.rows %}
-{{ ui.list_row(row, row.market_value, row.gain, row.overall, row.trailing_label, row.trailing) }}
+{{ ui.list_row(row, row.entry_price, row.entry_date, row.overall, row.pct_label, row.pct) }}
 {% endfor %}

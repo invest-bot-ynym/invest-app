@@ -9,10 +9,9 @@
 """
 
 from dataclasses import dataclass
-from decimal import Decimal
 from enum import StrEnum
 
-from src.domain.types import Classification, Holding, PortfolioSnapshot
+from src.domain.types import Holding, PortfolioSnapshot
 
 
 class BaseState(StrEnum):
@@ -48,9 +47,6 @@ class Section(StrEnum):
     ALERTS_CARD = "alerts_card"
     ZERO_CARD = "zero_card"
     RULE_CHANGES = "rule_changes"
-    ASSET_SUMMARY = "asset_summary"
-    SATELLITE_CAPACITY = "satellite_capacity"
-    CORE_DIVIDEND = "core_dividend"
     HOLDINGS = "holdings"
     SOURCE_FOOTER = "source_footer"
 
@@ -68,9 +64,6 @@ class MissingItem:
 
 
 _TAIL: tuple[Section, ...] = (
-    Section.ASSET_SUMMARY,
-    Section.SATELLITE_CAPACITY,
-    Section.CORE_DIVIDEND,
     Section.HOLDINGS,
     Section.SOURCE_FOOTER,
 )
@@ -80,14 +73,8 @@ def _holding_missing_items(holding: Holding) -> list[MissingItem]:
     items: list[MissingItem] = []
     ticker = holding.ticker
 
-    if holding.quantity is None:
-        items.append(MissingItem(ticker, f"{ticker} 保有数量が未登録です"))
-    if holding.average_cost is None:
-        items.append(MissingItem(ticker, f"{ticker} 取得単価が未登録です"))
-    elif holding.average_cost < 0 or (
-        holding.quantity is not None and holding.quantity * holding.average_cost < 0
-    ):
-        items.append(MissingItem(ticker, f"{ticker} 取得金額が不正な値です"))
+    if holding.entry_date is None:
+        items.append(MissingItem(ticker, f"{ticker} 買った日を入れてください"))
     if holding.price is None:
         items.append(MissingItem(ticker, f"{ticker} 株価を取得できていません"))
     if holding.dividend_per_share_annual is None:
@@ -166,12 +153,3 @@ def sections_for(
     )
     head.append(Section.RULE_CHANGES)
     return (*head, *_TAIL)
-
-
-def satellite_cost_basis(holding: Holding) -> Decimal | None:
-    """サテライト銘柄の取得金額。コア銘柄には上限がないので None を返す。"""
-    if holding.classification is not Classification.SATELLITE:
-        return None
-    if holding.quantity is None or holding.average_cost is None:
-        return None
-    return holding.quantity * holding.average_cost

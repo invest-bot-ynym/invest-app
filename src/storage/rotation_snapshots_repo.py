@@ -29,7 +29,7 @@ class SnapshotRow:
     instrument_id: int
     symbol: str
     evaluation_date: date
-    average_cost_cents: int | None  # 未入力の保有もありうる（R1 は UNAVAILABLE として扱う）
+    entry_price_micros: int | None  # 未入力の保有もありうる（R1 は UNAVAILABLE として扱う）
     close_micros: int
     definition_version: str
     protection_stage: str | None
@@ -49,7 +49,7 @@ class SnapshotRow:
 
 @dataclass(frozen=True)
 class PreviousValues:
-    """前回値（同じ保有期間・同じ平均取得単価・同じ定義バージョンの範囲。9-4章）。"""
+    """前回値（同じ保有期間・同じ買値・同じ定義バージョンの範囲。9-4章）。"""
 
     max_stage: int | None
     max_stop_price_micros: int | None
@@ -78,7 +78,7 @@ def save_snapshot(
             instrument_id=row.instrument_id,
             symbol=row.symbol,
             evaluation_date=row.evaluation_date,
-            average_cost_cents=row.average_cost_cents,
+            entry_price_micros=row.entry_price_micros,
             close_micros=row.close_micros,
             definition_version=row.definition_version,
             protection_stage=row.protection_stage,
@@ -104,13 +104,13 @@ def previous_period_values(
     session: Session,
     *,
     instrument_id: int,
-    average_cost_cents: int | None,
+    entry_price_micros: int | None,
     definition_version: str,
     before: date,
 ) -> PreviousValues:
     """最高到達段階と R4 の前回値を読む範囲（9-4章）。
 
-    同じ `instrument_id`・同じ `average_cost_cents`（`None` は `None` 同士）・
+    同じ `instrument_id`・同じ `entry_price_micros`（`None` は `None` 同士）・
     同じ `definition_version` の判定履歴のうち、`evaluation_date` が `before` より
     前の行だけから `protection_stage` の最大（`ProtectionStage` の順序）と
     `stop_price_micros` の最大を返す（その日以後の行は使わない）。
@@ -119,7 +119,7 @@ def previous_period_values(
     rows = session.scalars(
         select(RotationSnapshot).where(
             RotationSnapshot.instrument_id == instrument_id,
-            RotationSnapshot.average_cost_cents == average_cost_cents,
+            RotationSnapshot.entry_price_micros == entry_price_micros,
             RotationSnapshot.definition_version == definition_version,
             RotationSnapshot.evaluation_date < before,
         )

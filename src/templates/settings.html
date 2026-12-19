@@ -35,19 +35,6 @@
   {{ ui.section_head("運用ルール", "", "", "RULES") }}
 
   <div class="card">
-    <div class="rule-item">
-      <span class="rule-item__label">乗換戦略の1銘柄上限</span>
-      <span class="rule-item__value num">{{ view.rules.rotation_limit_text }}</span>
-    </div>
-    <div class="rule-item">
-      <span class="rule-item__label">育成戦略の1銘柄上限</span>
-      <span class="rule-item__value num">{{ view.rules.multibagger_limit_text }}</span>
-    </div>
-    <p class="rule-item__note sub">{{ view.rules.limit_note }}</p>
-    <div class="rule-item">
-      <span class="rule-item__label">保有銘柄数の上限</span>
-      <span class="rule-item__value">{{ view.rules.count_limit_text }}</span>
-    </div>
     <a class="rule-edit-link" href="/settings/rules/edit" data-section="rules_edit_link">編集する</a>
   </div>
 
@@ -108,50 +95,18 @@
 </section>
 {% endif %}
 
-{% if view.imports %}
-<section class="section" id="imports" data-section="imports_section">
-  {{ ui.section_head("データ取り込み", "", "", "IMPORT") }}
+{% if view.rules %}
+{# ブラウザで公開データがあるときは、上の「データの状態」の日付の行に替える（PC のサーバーは今のまま） #}
+{% if not current_data_status() %}
+<section class="section" data-section="price_section">
   <div class="card">
-    <p class="rule-howto">{{ view.imports.how_to_text }}</p>
-    <div class="rule-item">
-      <span class="rule-item__label">最終取り込み</span>
-      <span class="rule-item__value num">{{ view.imports.last_import_text }}</span>
-    </div>
-    <div class="rule-item">
-      <span class="rule-item__label">保存済み配当明細</span>
-      <span class="rule-item__value num">{{ view.imports.stored_count_text }}</span>
-    </div>
-    {# ブラウザで公開データがあるときは、上の「データの状態」の日付の行に替える（PC のサーバーは今のまま） #}
-    {% if not current_data_status() %}
     <div class="rule-item">
       <span class="rule-item__label">価格の最終取得</span>
-      <span class="rule-item__value num" data-section="price_as_of">{{ view.imports.price_as_of_text }}</span>
+      <span class="rule-item__value num" data-section="price_as_of">{{ view.price_as_of_text }}</span>
     </div>
-    {% endif %}
-    {% for result in view.imports.results %}
-    {% if result.is_error %}
-    <p class="form-field__error" data-section="import_result">
-      <span aria-hidden="true">!</span> {{ result.text }}
-    </p>
-    {% else %}
-    <p class="rule-howto" data-section="import_result">{{ result.text }}</p>
-    {% endif %}
-    {% endfor %}
-    <form method="post" action="/settings/imports/upload" enctype="multipart/form-data">
-      <div class="form-field">
-        <label class="form-field__label" for="import-files">スマホから送る（DISTRIBUTION_*.csv、1ファイル 5MB まで、複数可）</label>
-        <input class="form-field__input" id="import-files" type="file" name="files" accept=".csv,text/csv" multiple>
-      </div>
-      <button class="btn btn--primary btn--block" type="submit">アップロードして取り込む</button>
-    </form>
-    {# PC の data/imports/ を読む取り込み。ブラウザでは使えない（押すと「使えません」になる）ので出さない #}
-    {% if not is_browser() %}
-    <form class="imports-run" method="post" action="/settings/imports/run">
-      <button class="btn btn--outline btn--block" type="submit">配当CSVを取り込む</button>
-    </form>
-    {% endif %}
   </div>
 </section>
+{% endif %}
 
 <section class="section" data-section="register_section">
   <div class="card">

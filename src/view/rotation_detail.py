@@ -17,21 +17,22 @@ Valuation の値を表示用に組み替える。
 """
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 
 from src.scoring.rotation_decision import RotationState
 from src.storage.instruments_repo import StoredInstrument
 from src.storage.models import RotationSnapshot
+from src.storage.portfolio import to_holding
 from src.view import format as fmt
 from src.view.ai_opinions import AiOpinionsView
 from src.view.badge import Status, StatusBadge
+from src.view.entry_values import detail_entry_rows
 from src.view.financial_trends import FinancialTrendsView
 from src.view.nav import build_nav
 from src.view.rotation import (
     BACKFILLED_TEXT,
-    CENTS_PER_DOLLAR,
     EVENT_RISK_STATUS,
     HUNDRED,
     MICROS_PER_DOLLAR,
@@ -43,7 +44,7 @@ from src.view.rotation import (
     state_detail_text,
 )
 from src.view.rotation_charts import RotationChartsView
-from src.view.sections import NavItem
+from src.view.sections import NavItem, RowValueView
 from src.view.thesis_section import THESIS_EMPTY_TEXT, thesis_rows
 
 # R4「常に次の注意を並べて表示する」の固定文（設計 R4）
@@ -224,18 +225,20 @@ class RotationDetailView:
     financial_trends: FinancialTrendsView | None = None
     ai_opinions: AiOpinionsView | None = None
     held_badge: StatusBadge | None = None
+    # 買った日・1株の買値・買値から（見出しと値）。値の作り方は一覧と同じ（entry_values）
+    entry_rows: tuple[tuple[str, RowValueView], ...] = ()
     backfilled_text: str | None = None
 
 
 def gain_ratio(snapshot: RotationSnapshot) -> Decimal | None:
-    """含み益率（%換算済み）。平均取得単価が未入力・0以下なら `None`（設計 R1）。
+    """含み益率（%換算済み）。買値が未入力・0以下なら `None`（設計 R1）。
 
     `src.ai.facts` からも共有で使う（二重定義しない）。
     """
-    if snapshot.average_cost_cents is None or snapshot.average_cost_cents == 0:
+    if snapshot.entry_price_micros is None or snapshot.entry_price_micros <= 0:
         return None
     close = Decimal(snapshot.close_micros) / MICROS_PER_DOLLAR
-    cost = Decimal(snapshot.average_cost_cents) / CENTS_PER_DOLLAR
+    cost = Decimal(snapshot.entry_price_micros) / MICROS_PER_DOLLAR
     return (close / cost - 1) * HUNDRED
 
 
@@ -427,6 +430,7 @@ def build_rotation_detail(
             unjudged_text=UNJUDGED_TEXT,
             ai_opinions=ai_opinions,
             held_badge=held_badge(held_since),
+            entry_rows=detail_entry_rows(to_holding(instrument)),
         )
 
     evidence_raw = json.loads(snapshot.evidence)
@@ -455,7 +459,7 @@ def build_rotation_detail(
 
     evidence_view = EvidenceView(
         gain_text=(
-            fmt.signed_percent(ratio) if ratio is not None else "? 取得単価未入力"
+            fmt.signed_percent(ratio) if ratio is not None else "? 買値未入力"
         ),
         protection_stage_text=snapshot.protection_stage or "?",
         protection_stage_max_text=snapshot.protection_stage_max or "?",
@@ -507,5 +511,11 @@ def build_rotation_detail(
         financial_trends=financial_trends,
         ai_opinions=ai_opinions,
         held_badge=held_badge(held_since),
+        entry_rows=detail_entry_rows(
+            replace(
+                to_holding(instrument),
+                price=Decimal(snapshot.close_micros) / MICROS_PER_DOLLAR,
+            )
+        ),
         backfilled_text=BACKFILLED_TEXT if snapshot.backfilled else None,
     )

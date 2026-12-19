@@ -433,24 +433,16 @@ _THESIS = {
     "KO": ("安定した配当の候補（架空）。", "配当の継続。", "利益率の低下。"),
     "AVGO": ("成長と収益性の両方を見たい候補（架空）。", "売上の伸びが続く。", "利益率が崩れた。"),
 }
-# （id, ticker, 名前, 種類, 区分, 戦略, 状態, 数量, 平均取得単価〔セント〕）
+# （id, ticker, 名前, 種類, 区分, 戦略, 状態, 買った日, 1 株の買値〔マイクロドル〕, 買値の出どころ）。候補は 3 つとも None
 _INSTRUMENTS = (
-    (1, "SMPA", "サンプル製薬", "stock", "core", None, "holding", "120", 2850),
-    (2, "SMPE", "サンプル全米株式ETF", "etf", "core", None, "holding", "45", 26800),
-    (3, "SMPS", "サンプル半導体", "stock", "satellite", "rotation", "holding", "60", 18230),
-    (4, "ACME", "アクメ・ロボティクス（架空銘柄）", "stock", "satellite", "multibagger", "holding", "40", 4500),
-    (5, "KO", "コカ・コーラ", "stock", "core", None, "candidate", None, None),
-    (6, "AVGO", "ブロードコム", "stock", "satellite", "multibagger", "candidate", None, None),
-)
-# 受取（受取日, 銘柄, 銘柄名, 数量, 税引後の円）
-_DIVIDENDS = (
-    ("2025-12-15", "SMPA", "サンプル製薬", "120", "5480"),
-    ("2025-12-26", "SMPE", "サンプル全米株式ETF", "45", "4700"),
-    ("2026-03-10", "SMPA", "サンプル製薬", "120", "5560"),
-    ("2026-03-30", "SMPE", "サンプル全米株式ETF", "45", "4460"),
-    ("2026-06-12", "SMPA", "サンプル製薬", "120", "5560"),
-    ("2026-06-28", "SMPE", "サンプル全米株式ETF", "45", "4600"),
-)
+    (1, "SMPA", "サンプル製薬", "stock", "core", None, "holding", "2025-03-14", 28_500_000, "fill"),
+    (2, "SMPE", "サンプル全米株式ETF", "etf", "core", None, "holding", None, 268_000_000, "legacy_average"),
+    (3, "SMPS", "サンプル半導体", "stock", "satellite", "rotation", "holding", "2026-08-04", 182_300_000, "fill"),
+    (4, "ACME", "アクメ・ロボティクス（架空銘柄）", "stock", "satellite", "multibagger", "holding", "2026-02-20",
+     45_000_000, "fill"),
+    (5, "KO", "コカ・コーラ", "stock", "core", None, "candidate", None, None, None),
+    (6, "AVGO", "ブロードコム", "stock", "satellite", "multibagger", "candidate", None, None, None),
+)  # fmt: skip
 # 回答のあるプロンプト（id, 銘柄の id, ticker, 基準日, 回答[(社, 見立て, 要約)]）
 _PROMPTS = (
     (1, 3, "SMPS", "2026-10-20", (("claude", "steady", "需要の回復は続いているが、在庫を確かめたい（架空）。"),)),
@@ -478,8 +470,8 @@ def build_fake_personal(path: Path) -> None:
         _insert(
             conn,
             "instruments",
-            ("id", "ticker", "name", "kind", "classification", "strategy", "status", "quantity",
-             "average_cost_cents", "created_at", "updated_at", "thesis", "hold_conditions",
+            ("id", "ticker", "name", "kind", "classification", "strategy", "status", "entry_date",
+             "entry_price_micros", "entry_price_source", "created_at", "updated_at", "thesis", "hold_conditions",
              "review_conditions", "exit_reasons"),
             [
                 (*row, _TS, _TS, _THESIS[row[1]][0], _THESIS[row[1]][1], _THESIS[row[1]][2], None)
@@ -488,20 +480,10 @@ def build_fake_personal(path: Path) -> None:
         )  # fmt: skip
         _insert(
             conn,
-            "dividends",
-            ("received_on", "account", "product", "name", "ticker", "quantity", "amount_jpy", "dedup_key",
-             "source_file", "imported_at"),
-            [
-                (day, "特定", "米国株式", name, ticker, quantity, amount, f"fake-p1-{i}", "fake.csv", _TS)
-                for i, (day, ticker, name, quantity, amount) in enumerate(_DIVIDENDS)
-            ],
-        )  # fmt: skip
-        _insert(
-            conn,
             "app_settings",
-            ("id", "rotation_limit_cents", "multibagger_limit_cents", "max_holdings", "protection_ready_pct",
-             "protection_active_pct", "protection_trailing_pct", "earnings_risk_days", "updated_at"),
-            [(1, 3_000_000, 5_000_000, None, 10, 20, 30, 5, _TS)],
+            ("id", "protection_ready_pct", "protection_active_pct", "protection_trailing_pct",
+             "earnings_risk_days", "updated_at"),
+            [(1, 10, 20, 30, 5, _TS)],
         )  # fmt: skip
         # 株価の 4 表は personal には無い（prices.db。`build_fake_prices`）。判定履歴は銘柄と取引日で 1 件
         # （価格 run の番号の列は無い。p0003）
@@ -517,12 +499,12 @@ def build_fake_personal(path: Path) -> None:
         _insert(
             conn,
             "rotation_snapshots",
-            ("instrument_id", "symbol", "evaluation_date", "average_cost_cents", "close_micros",
+            ("instrument_id", "symbol", "evaluation_date", "entry_price_micros", "close_micros",
              "definition_version", "protection_stage", "protection_stage_max", "trend_stage", "trend_health",
              "stop_price_micros", "stop_basis", "event_risk", "earnings_date", "state", "reasons",
              "unevaluated", "evidence", "created_at"),
             [
-                (3, "SMPS", _RUN_DATE, 18_230, 198_200_000, "rotation-mvp-1", "NORMAL", "NORMAL", None, None,
+                (3, "SMPS", _RUN_DATE, 182_300_000, 198_200_000, "rotation-mvp-1", "NORMAL", "NORMAL", None, None,
                  None, None, None, "2027-01-27", "hold_condition_kept", "[]", "[]",
                  json.dumps(evidence, sort_keys=True), _TS)
             ],
@@ -563,7 +545,7 @@ def build_fake_personal(path: Path) -> None:
             conn,
             "rule_changes",
             ("occurred_at", "instrument_id", "symbol", "field", "old_value", "new_value", "reason"),
-            [(_TS, None, None, "rotation_limit", "2500000", "3000000", "架空の理由（上限の見直し）")],
+            [(_TS, None, None, "protection_ready_pct", "5", "10", "架空の理由（上限の見直し）")],
         )
         conn.commit()
         conn.execute("VACUUM")

@@ -5,9 +5,12 @@ dataclass の既定値（None）のままにする → 画面側が「? デー�
 Phase 3 で市場データが入るときは、この関数を拡張して渡す（接続点はここ1箇所）。
 """
 
+from decimal import Decimal
+
 from sqlalchemy.orm import Session
 
 from src.domain.clock import today_jst
+from src.domain.entry import MICROS_PER_DOLLAR
 from src.domain.labels import chip_label
 from src.domain.types import (
     Candidate,
@@ -16,7 +19,6 @@ from src.domain.types import (
     PortfolioSnapshot,
     ThesisNotes,
 )
-from src.storage.dividends_repo import list_receipts
 from src.storage.instruments_repo import StoredInstrument, list_instruments
 from src.storage.settings_repo import load_settings
 
@@ -33,7 +35,7 @@ def _thesis_notes(stored: StoredInstrument) -> ThesisNotes | None:
     return None if notes.is_empty else notes
 
 
-def _to_holding(stored: StoredInstrument) -> Holding:
+def to_holding(stored: StoredInstrument) -> Holding:
     return Holding(
         ticker=stored.ticker,
         name=stored.name,
@@ -41,8 +43,13 @@ def _to_holding(stored: StoredInstrument) -> Holding:
         kind=stored.kind,
         category_label=chip_label(stored.classification, stored.strategy),
         strategy=stored.strategy,
-        quantity=stored.quantity,
-        average_cost=stored.average_cost,
+        entry_date=stored.entry_date,
+        entry_price=(
+            Decimal(stored.entry_price_micros) / MICROS_PER_DOLLAR
+            if stored.entry_price_micros is not None
+            else None
+        ),
+        entry_price_source=stored.entry_price_source,
         thesis_notes=_thesis_notes(stored),
     )
 
@@ -65,7 +72,7 @@ def build_portfolio_snapshot(session: Session) -> PortfolioSnapshot:
     candidates: list[Candidate] = []
     for stored in list_instruments(session):
         if stored.status is InstrumentStatus.HOLDING:
-            holdings.append(_to_holding(stored))
+            holdings.append(to_holding(stored))
         else:
             candidates.append(_to_candidate(stored))
     return PortfolioSnapshot(
@@ -73,6 +80,5 @@ def build_portfolio_snapshot(session: Session) -> PortfolioSnapshot:
         candidates=tuple(candidates),
         settings=load_settings(session),
         is_sample=False,
-        dividend_receipts=list_receipts(session),
         today=today_jst(),
     )

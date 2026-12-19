@@ -35,7 +35,7 @@ from src.browser.runtime import (
 from src.storage import vault_split, vault_v2
 from src.storage.config import personal_db_path
 from src.storage.engine import build_session_factory
-from src.storage.schema_heads import EXPECTED_HEADS_ENV
+from src.storage.schema_heads import EXPECTED_HEADS_ENV, expected_from_env
 
 _stack: AsyncExitStack | None = None
 _app: Any = None
@@ -101,7 +101,6 @@ def configure(
     # 株価の DB。A 部では起動のたびに空から作る（端末に封じて置くのは B 部。P3 判断 2）。
     # 表は shared_engine を作るとき（起動の経路）に `ensure_prices_schema` が作る
     os.environ["PRICES_DB_PATH"] = f"{data_dir}/prices.db"
-    os.environ["IMPORTS_DIR"] = f"{data_dir}/imports"
     os.environ[RUNTIME_ENV] = "browser"
     for system, name in EXPECTED_HEADS_ENV.items():
         os.environ[name] = ",".join(expected_heads.get(system, []))
@@ -377,8 +376,40 @@ def _reusable(blob: bytes, slot: _KeySlot, key: bytes, plain_hash: str) -> bool:
         return False
 
 
+class PersonalVersionMismatch(Exception):
+    """メモリの DB の personal の版が、この一式の期待する版（`schema_heads.json`）と違う（確かめられないときを含む）。
+
+    古い一式を開いたままの端末が、新しい版の置き場へ保存しないための歯止め。文言は固定で、値を含めない。
+    """
+
+
+_PERSONAL_VERSION_MESSAGE = "個人データの版が、このアプリの版と合いません"
+
+
+def _require_expected_personal_head(db_bytes: bytes) -> None:
+    """DB の `alembic_version_personal` の版の集合が、期待する版（環境変数）と等しいことを確かめる。
+
+    違うとき・期待が空のとき・版の表を読めないときは `PersonalVersionMismatch`（確かめられないものは保存しない）。
+    """
+    expected = expected_from_env()["personal"]
+    if not expected:
+        raise PersonalVersionMismatch(_PERSONAL_VERSION_MESSAGE)
+    conn = sqlite3.connect(":memory:")
+    try:
+        conn.deserialize(db_bytes)
+        actual = {str(row[0]) for row in conn.execute("SELECT version_num FROM alembic_version_personal")}
+    except (sqlite3.Error, MemoryError):
+        raise PersonalVersionMismatch(_PERSONAL_VERSION_MESSAGE) from None
+    finally:
+        conn.close()
+    if actual != expected:
+        raise PersonalVersionMismatch(_PERSONAL_VERSION_MESSAGE)
+
+
 def build_version(seq: int, prev_hash_hex: str, previous_json: str) -> str:
     """今の `personal.db` を分けて封じ、次の版（main とチャンク）を作る。
+
+    封じる前に、DB の personal の版が一式の期待する版と同じかを確かめ、違えば `PersonalVersionMismatch`（何も封じない）。
 
     `previous_json` は前の版のチャンクの `{パス: {plain_hash, cipher_b64}}`（空文字は無し）。平文の sha256 が同じで、
     今の鍵の枠と同じ salt・kdf で封じたチャンクは、前の暗号文を使い回す（`unchanged`）。
@@ -392,7 +423,10 @@ def build_version(seq: int, prev_hash_hex: str, previous_json: str) -> str:
     parsed_previous = json.loads(previous_json) if previous_json else {}
     # 辞書でない（配列・null・数値・文字列）は前の版が無いのと同じ。使い回さず全部封じる
     previous: dict[str, Any] = parsed_previous if isinstance(parsed_previous, dict) else {}
-    split = vault_split.split_personal(personal_db_path().read_bytes(), today=datetime.now(UTC).date())
+    db_bytes = personal_db_path().read_bytes()
+    # 封じる DB と同じバイト列で版を確かめる（古い一式が、新しい版の置き場へ保存しないため）
+    _require_expected_personal_head(db_bytes)
+    split = vault_split.split_personal(db_bytes, today=datetime.now(UTC).date())
     changed: dict[str, str] = {}
     unchanged: list[str] = []
     cipher_hashes: dict[str, str] = {}

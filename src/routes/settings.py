@@ -9,7 +9,6 @@ from src.routes.common import templates
 from src.samples.scenarios import get_holdings_scenario
 from src.storage.ai_links_repo import load_ai_links, save_ai_links
 from src.storage.deps import get_db_session
-from src.storage.dividends_repo import count_dividends, last_imported_at
 from src.storage.instruments_repo import list_instruments
 from src.storage.portfolio import build_portfolio_snapshot
 from src.storage.price_runs_repo import latest_completed_price_as_of
@@ -20,7 +19,7 @@ from src.view.ai_links_form import (
     build_ai_links_edit_from_raw,
     parse_ai_links_form,
 )
-from src.view.settings import build_settings, parse_import_result_params
+from src.view.settings import build_settings
 from src.view.settings_form import (
     build_rules_edit,
     build_rules_edit_from_raw,
@@ -88,14 +87,7 @@ def settings(
                 instruments=list_instruments(session),
                 current_path="/settings",
                 notice=notice,
-                dividend_count=count_dividends(session),
-                dividend_last_import_at=last_imported_at(session),
                 price_as_of=latest_completed_price_as_of(session),
-                import_results=parse_import_result_params(
-                    ok=request.query_params.getlist("ok"),
-                    failed=request.query_params.getlist("failed"),
-                    none_found=request.query_params.get("imported") == "none",
-                ),
                 rule_changes=rule_changes,
                 ai_links=ai_links,
             )

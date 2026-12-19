@@ -468,6 +468,10 @@ function onWorkerMessage(source, message) {
       stopWorker();
       setNotice("新しい版があります。再読み込みしてください", [{ label: "再読み込み", onClick: () => location.reload() }]);
       break;
+    case "version-mismatch":
+      // 保存はしていない（Worker が止めた）。Worker は動かしたまま、新しい一式を読み込む再読み込みを促す
+      setNotice("新しい版のアプリがあります。再読み込みしてください", [{ label: "再読み込み", onClick: () => location.reload() }]);
+      break;
     case "network-error":
       stopWorker();
       setNotice("通信できません", [{ label: "再試行", onClick: () => restartWorker() }]);
@@ -600,6 +604,7 @@ const OP_FAILED_TEXT = {
   token: "トークンが無効です。登録し直してください",
   "no-local": "この端末の控えを開けないため、送り直せません。",
   corrupt: "置き場の最新を開けないため、受け入れられません。",
+  "version-mismatch": "新しい版のアプリがあります。再読み込みしてください",
 };
 
 const HALT_TEXT = {

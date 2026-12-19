@@ -1,8 +1,4 @@
-"""運用ルールの読み書き。cents との往復はこのモジュールと `src/domain/money.py` が担う。
-
-Decimal → cents（保存時の切り捨て）は `src.domain.money.to_cents` に寄せてある
-（`src/domain/rule_changes.py` の記録用変換と同じ関数を使うことで、丸め方向の
-食い違いを防ぐ）。cents → Decimal（読み出し時の逆変換）はこのモジュールだけが行う。
+"""運用ルールの読み書き。上限の金額と保有の数の上限は持たない（列も外した）。
 
 updated_at は naive UTC で統一する（SQLite はタイムゾーンを保存しないため、
 tz 付きのまま入れると読み戻しで比較が壊れる）。
@@ -10,18 +6,15 @@ tz 付きのまま入れると読み戻しで比較が壊れる）。
 
 import re
 from datetime import UTC, datetime
-from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from src.domain.money import to_cents
 from src.domain.rule_changes import settings_rule_changes
 from src.domain.types import Settings
 from src.storage.models import AppSettings
 from src.storage.rule_changes_repo import add_rule_changes
 
 _ROW_ID = 1
-_CENTS = Decimal("100")
 
 
 def load_settings(session: Session) -> Settings:
@@ -30,9 +23,6 @@ def load_settings(session: Session) -> Settings:
     if row is None:
         return Settings()
     return Settings(
-        rotation_limit_per_holding=Decimal(row.rotation_limit_cents) / _CENTS,
-        multibagger_limit_per_holding=Decimal(row.multibagger_limit_cents) / _CENTS,
-        max_holdings=row.max_holdings,
         protection_ready_pct=row.protection_ready_pct,
         protection_active_pct=row.protection_active_pct,
         protection_trailing_pct=row.protection_trailing_pct,
@@ -45,7 +35,7 @@ def save_settings(
 ) -> None:
     """id=1 に upsert する。now はテストが時刻を差し込むための口。
 
-    naive は UTC とみなす。上限が動いたら記録を積む（設計書 6-1）。
+    naive は UTC とみなす。閾値などが動いたら記録を積む（設計書 6-1）。
     """
     aware = now or datetime.now(UTC)
     if aware.tzinfo is None:
@@ -56,16 +46,11 @@ def save_settings(
     # 書き換えるより前に旧値を読む。行が無ければ既定値が旧値になる
     # （load_settings が既定値を返すので、ユーザーは既定で運用していた）
     before = load_settings(session)
-    rotation_cents = to_cents(settings.rotation_limit_per_holding)
-    multibagger_cents = to_cents(settings.multibagger_limit_per_holding)
     row = session.get(AppSettings, _ROW_ID)
     if row is None:
         session.add(
             AppSettings(
                 id=_ROW_ID,
-                rotation_limit_cents=rotation_cents,
-                multibagger_limit_cents=multibagger_cents,
-                max_holdings=settings.max_holdings,
                 protection_ready_pct=settings.protection_ready_pct,
                 protection_active_pct=settings.protection_active_pct,
                 protection_trailing_pct=settings.protection_trailing_pct,
@@ -74,9 +59,6 @@ def save_settings(
             )
         )
     else:
-        row.rotation_limit_cents = rotation_cents
-        row.multibagger_limit_cents = multibagger_cents
-        row.max_holdings = settings.max_holdings
         row.protection_ready_pct = settings.protection_ready_pct
         row.protection_active_pct = settings.protection_active_pct
         row.protection_trailing_pct = settings.protection_trailing_pct
@@ -127,9 +109,6 @@ def set_price_api_key(session: Session, key: str, now: datetime | None = None) -
         session.add(
             AppSettings(
                 id=_ROW_ID,
-                rotation_limit_cents=to_cents(defaults.rotation_limit_per_holding),
-                multibagger_limit_cents=to_cents(defaults.multibagger_limit_per_holding),
-                max_holdings=defaults.max_holdings,
                 protection_ready_pct=defaults.protection_ready_pct,
                 protection_active_pct=defaults.protection_active_pct,
                 protection_trailing_pct=defaults.protection_trailing_pct,

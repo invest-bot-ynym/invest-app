@@ -7,7 +7,6 @@
 from dataclasses import dataclass
 
 from src.view.badge import StatusBadge
-from src.view.dividend_history import DividendHistoryView
 from src.view.system_notice import SystemNotice, SystemState
 
 
@@ -21,19 +20,17 @@ class NavItem:
 
 
 @dataclass(frozen=True)
-class AmountView:
-    """金額や率の1つ分。
+class RowValueView:
+    """一覧の行・カードの中の1つの値。
 
-    値が無いときは text が「? データ不足」になり、金額を出さない。
-    内訳が一部欠けているときは badge に `! 一部除外` が入る。
-    暫定であることは金額の隣に記号つきで示す。注記だけでは気づかれない。
+    並べ替え中かどうか（emphasized）を持ち、バッジや注記を持たない。
+    値が無いときは text が「? データ不足」などの記号つきの文言になる。
     """
 
     text: str
     color_token: str
     screen_reader_label: str
-    badge: StatusBadge | None = None
-    note: str | None = None
+    emphasized: bool = False
 
 
 @dataclass(frozen=True)
@@ -71,60 +68,6 @@ class MissingCardView:
 
 
 @dataclass(frozen=True)
-class LegendItem:
-    """構成バーの1区分。width_percent は CSS の width にそのまま入れる。"""
-
-    color_token: str
-    label: str
-    amount_text: str
-    width_percent: str
-
-
-@dataclass(frozen=True)
-class AssetSummaryView:
-    total_value: AmountView
-    total_gain: AmountView
-    annual_dividend: AmountView
-    dividend_basis_note: str
-    core: LegendItem | None = None
-    satellite: LegendItem | None = None
-
-
-@dataclass(frozen=True)
-class CapacityView:
-    """サテライト余力。銘柄カード内の小さいバーにも同じ型を使う。"""
-
-    available: bool
-    ratio_text: str
-    usage_text: str | None
-    bar_color_token: str | None
-    bar_width_percent: str
-    remaining_text: str | None
-    warning: StatusBadge | None = None
-    note: str | None = None
-
-
-@dataclass(frozen=True)
-class HoldingsCountView:
-    """保有銘柄数の行。色だけで状態を示さない——バッジで記号を併記する。"""
-
-    count_text: str
-    warning: StatusBadge | None = None
-
-
-@dataclass(frozen=True)
-class CoreDividendView:
-    tickers_text: str
-    received: AmountView
-    forecast: AmountView
-    next_dividend_text: str | None = None
-    next_dividend_badge: StatusBadge | None = None
-    next_dividend_note: str | None = None
-    # 受取の推移（3d-2。設計 2026-09-24-3d-charts-design.md 4-5）。受取が未取込・コアの保有が無いときは None
-    history: DividendHistoryView | None = None
-
-
-@dataclass(frozen=True)
 class SummaryView:
     """本件の要点の中身。初期状態は必ず閉じる。"""
 
@@ -141,15 +84,14 @@ class HoldingCardView:
     name: str
     classification_token: str
     category_label: str
-    market_value_text: str
-    gain: AmountView
+    entry_date: RowValueView
+    entry_price: RowValueView
+    pct: RowValueView
     overall: StatusBadge
     alert_count_text: str
-    yield_text: str
     last_analyzed_text: str
     thesis_text: str | None = None
     summary: SummaryView | None = None
-    capacity: CapacityView | None = None
 
 
 @dataclass(frozen=True)
@@ -173,7 +115,6 @@ class ErrorCardView:
 @dataclass(frozen=True)
 class LastValuesView:
     as_of_text: str
-    total_value_text: str
 
 
 @dataclass(frozen=True)
@@ -188,21 +129,6 @@ class SourceFooterView:
 
 
 # --- 保有・候補画面（/holdings）------------------------------------------------
-
-
-@dataclass(frozen=True)
-class RowValueView:
-    """一覧の行の中の1つの値。
-
-    AmountView と分けてある。こちらは並べ替え中かどうか（emphasized）を持ち、
-    バッジや注記を持たない。ホームの AmountView に手を入れると、
-    既存のマクロと画面に影響が出る。
-    """
-
-    text: str
-    color_token: str
-    screen_reader_label: str
-    emphasized: bool = False
 
 
 @dataclass(frozen=True)
@@ -233,19 +159,21 @@ class SectionUnreadableView:
 
 @dataclass(frozen=True)
 class HoldingRowView:
-    """保有の行。3行に収める。"""
+    """保有の行。3行に収める（ui.list_row の 3行）。
+
+    1行目右＝買った日、2行目右＝1 株の買値、3行目右＝買値からの %。
+    """
 
     ticker: str
     name: str
     href: str
     classification_token: str
     category_label: str
-    market_value: RowValueView
-    gain: RowValueView
+    entry_date: RowValueView
+    entry_price: RowValueView
     overall: StatusBadge
-    # 3行目右は並べ替えの軸で差し替える（利回り or 上限使用率）
-    trailing_label: str
-    trailing: RowValueView
+    pct_label: str
+    pct: RowValueView
 
 
 @dataclass(frozen=True)
@@ -299,32 +227,10 @@ class RulesSectionView:
     消えたりする文言をテンプレートへ直書きすると、分岐ごと検証できない
     （BROKEN 混入事故の教訓。設定仕様 5章）。"""
 
-    rotation_limit_text: str
-    multibagger_limit_text: str
-    limit_note: str
-    count_limit_text: str
     holdings_rows: tuple[ClassificationRowView, ...] = ()
     candidates_rows: tuple[ClassificationRowView, ...] = ()
     holdings_empty_text: str | None = None
     candidates_empty_text: str | None = None
-
-
-@dataclass(frozen=True)
-class ImportFileResultView:
-    """取込直後の1ファイル分の結果表示。"""
-
-    text: str
-    is_error: bool
-
-
-@dataclass(frozen=True)
-class ImportsSectionView:
-    how_to_text: str  # 取り込み方法の説明
-    last_import_text: str  # 最後に取り込んだ日時（またはメッセージ）
-    stored_count_text: str  # 保存済みの配当明細の件数
-    results: tuple[ImportFileResultView, ...] = ()  # 取込直後だけ入る
-    # 完了した最新の価格 run の基準日（クラウド配置 設計 4章。cron が動いているかの合図）
-    price_as_of_text: str = "まだ取得がありません"
 
 
 @dataclass(frozen=True)

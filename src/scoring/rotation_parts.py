@@ -30,14 +30,14 @@ class ProtectionThresholds:
     trailing_pct: int
 
 
-def unrealized_gain(close: Fraction | None, average_cost: Fraction | None) -> Fraction | None:
-    """含み益率 = 現在値 ÷ 平均取得単価 − 1（2章 R1）。
+def unrealized_gain(close: Fraction | None, entry_price: Fraction | None) -> Fraction | None:
+    """買値からの率 = 現在値 ÷ 1 株の買値 − 1（2章 R1）。
 
-    平均取得単価が未入力・0以下、または現在値が無いときは `None`（`UNAVAILABLE`）。
+    買値が未入力・0以下、または現在値が無いときは `None`（`UNAVAILABLE`）。
     """
-    if close is None or average_cost is None or average_cost <= 0:
+    if close is None or entry_price is None or entry_price <= 0:
         return None
-    return close / average_cost - 1
+    return close / entry_price - 1
 
 
 def protection_stage(gain: Fraction | None, t: ProtectionThresholds) -> ProtectionStage | None:

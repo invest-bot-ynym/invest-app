@@ -161,7 +161,6 @@ PERSONAL_TABLES: frozenset[str] = frozenset(
         "analysis_prompts",
         "app_settings",
         "applied_operations",
-        "dividends",
         "earnings_dates",
         "instruments",
         "rotation_snapshots",

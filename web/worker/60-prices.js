@@ -272,6 +272,7 @@ function writeText(kind) {
     "not-saved": TEXT.notSaved,
     unsure: TEXT.unknown,
     "local-failed": TEXT.sealFailed,
+    "version-mismatch": TEXT.versionMismatch,
     halted: TEXT.halted,
     closed: TEXT.closed,
     "reopen-failed": TEXT.transient,
@@ -327,7 +328,7 @@ async function writeInternal({ kind, keyHashBefore = "", apply, latestHash = () 
       case "reapply-ended":
         return { ...done.outcome, reloaded: done.reloaded };
       default:
-        // local-failed・token・transient・halted・not-saved・conflict・busy・closed・reopen-failed
+        // local-failed・version-mismatch・token・transient・halted・not-saved・conflict・busy・closed・reopen-failed
         return { kind: done.kind, reloaded: done.reloaded };
     }
   } catch (error) {

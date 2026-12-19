@@ -324,13 +324,6 @@ function renderMeasure() {
       return p;
     }),
   );
-  const link = document.createElement("a");
-  link.href = `${BASE}data/fake-import.csv`;
-  // 保存名は取り込みが受け付ける形（DISTRIBUTION_*.csv。src/importer/service.py の FILE_PATTERN）にする。
-  // fake-import.csv のまま保存させると、取り込みの画面で名前の検査に断られる（2026-12-09 のスマホの計測で見つけた）
-  link.download = "DISTRIBUTION_20260101000000.csv";
-  link.textContent = "架空の CSV を保存";
-  measureEl.append(link);
 }
 
 // ---- 取り除き（画面に差し込む HTML）----

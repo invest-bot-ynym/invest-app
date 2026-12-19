@@ -262,10 +262,24 @@ const TEXT = {
   sealFailed: "暗号化できなかったため保存していません。もう一度送ってください",
   closed: "このタブは閉じられました。別のタブで開いています",
   halted: "置き場の確認で止まっています。開き直してください",
+  versionMismatch: "新しい版のアプリがあります。再読み込みしてください",
   rekeyed: "置き場の版が、この端末と別の合言葉で保存されています。開き直してください",
 };
 
 let blockText = ""; // state が "blocked" のときの文言
+
+// py2.build が出した例外が、Python の PersonalVersionMismatch（メモリの DB の personal の版が一式の期待と違う）か。
+// Pyodide の PythonError は type に Python の例外の名前を持つ（PC の中継の経路も同じ見え方にしてある）。
+// type が無い形でも、文面の最後が「種類: 文面」なので、名前が文面に入っているかも見る
+function isVersionMismatch(error) {
+  if (!error) return false;
+  return error.type === "PersonalVersionMismatch" || String(error.message || "").includes("PersonalVersionMismatch");
+}
+
+// 版の歯止めに当たった。殻へ知らせ（再読み込みのボタンつき）、Worker は動かしたまま（読むだけは続けられる）
+function postVersionMismatch() {
+  post({ type: "version-mismatch" });
+}
 
 // 変わったファイルを置き場に置き、commit を作る（ref はまだ動かさない）
 async function stageCommit({ parent, baseTree, built, files, message, uploadAll = false, extraRemoved = [] }) {
@@ -353,6 +367,7 @@ async function patchAndSettle(unsure, staged, expectCommit) {
 
 // 今の personal.db を次の版にして送る。戻り値の kind: ok・nonff・token・transient・missing・not-saved・unknown・
 // local-failed（封じる・確かめ中を書く、の段で失敗した。置き場の ref は動かしていない）・
+// version-mismatch（メモリの DB の版が、この一式の期待と違う。封じず、何も送っていない。再読み込みを促す）・
 // settle-failed（置き場には入ったが、控えを書けなかった。確かめ中のまま残す）
 async function sendVersion({ opId, label }) {
   const { record, files } = await readState();
@@ -361,6 +376,10 @@ async function sendVersion({ opId, label }) {
   try {
     built = py2.build(confirmed.seq + 1, confirmed.hash, previousChunks(files));
   } catch (error) {
+    if (isVersionMismatch(error)) {
+      console.error("個人データの版が、このアプリの版と合いません");
+      return { kind: "version-mismatch" };
+    }
     console.error("版を封じられません", error);
     return { kind: "local-failed" };
   }
@@ -495,7 +514,7 @@ const sendState = { snapshot: null };
 // - reapply(): 当て直す（読み直した最新の上で、反映をやり直す）。続けて送るなら null。続けられないなら
 //   {restore: 写しに戻すか, outcome: 呼ぶ側へ渡す値}（この関数が保存の状態を saved にして返す）
 // - beforeSend(): 送る前に毎回呼ぶ（試験の入口の止め所）
-// 戻り: {kind, reloaded, outcome?}。kind は ok・local-failed・settle-failed・unknown・token・transient・halted・not-saved・
+// 戻り: {kind, reloaded, outcome?}。kind は ok・local-failed・version-mismatch（版の歯止め。殻に version-mismatch を知らせ済み）・settle-failed・unknown・token・transient・halted・not-saved・
 // conflict・busy・closed・reopen-failed（outcome に afterReopenFailure の値）・reapply-ended（outcome は reapply の値）。
 // reloaded は最新を読み直した（メモリの DB が別の端末の変更を含む版に替わった）こと。
 // 想定していない例外は投げる（呼ぶ側が sendState.snapshot に戻す）
@@ -522,6 +541,12 @@ async function sendLoop({ opId, label, snapshot, decide, reapply, beforeSend = n
         py2.restoreDb(snapshot);
         await postSaveStatus("saved");
         return end("local-failed");
+      case "version-mismatch":
+        // 何も送っていない（W2）。この一式は置き場の版と合わない（古い一式を開いたままか、置き場のほうが新しい）
+        py2.restoreDb(snapshot);
+        await postSaveStatus("saved");
+        postVersionMismatch();
+        return end("version-mismatch");
       case "settle-failed":
       case "unknown":
         // settle-failed: 置き場に入ったか分からないまま控えを書けなかった（PATCH が拒まれた後に確かめ中を消せなかった場合もある）。
@@ -635,6 +660,8 @@ async function sendAndJudge({ described, opId, method, target, path, query, head
       return { response: result };
     case "local-failed":
       return keep("保存していません", TEXT.sealFailed, 500);
+    case "version-mismatch":
+      return keep("保存していません", TEXT.versionMismatch);
     case "settle-failed":
       return keep("保存を確かめられません", TEXT.unknown, 500);
     case "unknown":

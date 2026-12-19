@@ -23,7 +23,6 @@ from fractions import Fraction
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.domain.money import to_cents
 from src.domain.types import Classification, InstrumentStatus, SatelliteStrategy
 from src.market import us_market_calendar
 from src.market.technical_inputs import (
@@ -254,18 +253,18 @@ def evaluate_rotation_day(
         )
         trend = assess_trend_stage(bars, rs_1m=technical.rs_pp.get(1))
 
+        entry_price_micros: int | None = instrument.entry_price_micros
         cost: Fraction | None = (
-            Fraction(instrument.average_cost) if instrument.average_cost is not None else None
-        )
-        average_cost_cents: int | None = (
-            to_cents(instrument.average_cost) if instrument.average_cost is not None else None
+            Fraction(entry_price_micros, _MICROS_PER_DOLLAR)
+            if entry_price_micros is not None
+            else None
         )
         close = technical.close
 
         prev = previous_period_values(
             session,
             instrument_id=instrument.id,
-            average_cost_cents=average_cost_cents,
+            entry_price_micros=entry_price_micros,
             definition_version=DEFINITION_VERSION,
             before=evaluation_date,
         )
@@ -285,7 +284,7 @@ def evaluate_rotation_day(
         stop = stop_candidate(
             bars,
             stage=held if held is not None else ProtectionStage.NORMAL,
-            average_cost=cost,
+            entry_price=cost,
             previous_max=previous_max_stop_price,
         )
 
@@ -302,7 +301,7 @@ def evaluate_rotation_day(
             instrument_id=instrument.id,
             symbol=instrument.ticker,
             evaluation_date=evaluation_date,
-            average_cost_cents=average_cost_cents,
+            entry_price_micros=entry_price_micros,
             close_micros=_to_micros(close),
             definition_version=DEFINITION_VERSION,
             protection_stage=current_stage.name if current_stage is not None else None,

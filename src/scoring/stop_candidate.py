@@ -31,7 +31,7 @@ class StopCandidate:
     price: Fraction
     basis: str  # "swing_low_atr" / "support" / "sma50" / "sma20" / "previous"
     pct_from_close: Fraction  # price / close − 1（負）
-    pct_vs_cost: Fraction | None  # price / average_cost − 1
+    pct_vs_cost: Fraction | None  # price / entry_price − 1
 
 
 def _swing_low_atr_price(
@@ -58,7 +58,7 @@ def stop_candidate(
     bars: Sequence[DailyBar],
     *,
     stage: ProtectionStage,
-    average_cost: Fraction | None,
+    entry_price: Fraction | None,
     previous_max: Fraction | None,
 ) -> StopCandidate | None:
     """逆指値候補を選ぶ（2章 R4・9-5章）。
@@ -120,7 +120,7 @@ def stop_candidate(
 
     pct_from_close = price / close - 1
     pct_vs_cost = (
-        price / average_cost - 1 if average_cost is not None and average_cost > 0 else None
+        price / entry_price - 1 if entry_price is not None and entry_price > 0 else None
     )
     return StopCandidate(
         price=price, basis=basis, pct_from_close=pct_from_close, pct_vs_cost=pct_vs_cost

@@ -7,11 +7,10 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from types import MappingProxyType
 
 from src.ai.services import resolve_links
-from src.browser.runtime import is_browser
 from src.domain.labels import CLASSIFICATION_LABEL, chip_label
 from src.domain.list_state import ListState, resolve_list_state
 from src.domain.types import (
@@ -31,8 +30,6 @@ from src.view.sections import (
     AiLinksSectionView,
     ClassificationRowView,
     ErrorCardView,
-    ImportFileResultView,
-    ImportsSectionView,
     NavItem,
     RulesSectionView,
 )
@@ -75,7 +72,8 @@ class SettingsView:
     # テンプレートに基本状態の分岐をさせない（仕様 7-3 の踏襲）
     show_skeleton: bool = False
     rules: RulesSectionView | None = None
-    imports: ImportsSectionView | None = None
+    # 完了した最新の価格 run の基準日（クラウド配置 設計 4章。cron が動いているかの合図）
+    price_as_of_text: str = "まだ取得がありません"
     error: ErrorCardView | None = None
     saved_text: str | None = None
     changes: RuleChangesSectionView | None = None
@@ -97,9 +95,7 @@ def _instrument_row(stored: StoredInstrument) -> ClassificationRowView:
     )
 
 
-def _rules_section(
-    instruments: tuple[StoredInstrument, ...], stored: Settings
-) -> RulesSectionView:
+def _rules_section(instruments: tuple[StoredInstrument, ...]) -> RulesSectionView:
     holdings_rows = tuple(
         _instrument_row(i)
         for i in instruments
@@ -111,51 +107,11 @@ def _rules_section(
         if i.status is InstrumentStatus.CANDIDATE
     )
     return RulesSectionView(
-        # 上限2つは DB（stored）。分類一覧も DB（instruments 仕様 3-1）
-        rotation_limit_text=fmt.money(stored.rotation_limit_per_holding),
-        multibagger_limit_text=fmt.money(stored.multibagger_limit_per_holding),
-        limit_note="取得金額ベース",
-        count_limit_text=(
-            "設けていません"
-            if stored.max_holdings is None
-            else f"{stored.max_holdings} 銘柄"
-        ),
+        # 分類一覧は DB（instruments 仕様 3-1）
         holdings_rows=holdings_rows,
         candidates_rows=candidates_rows,
         holdings_empty_text=None if holdings_rows else "まだ保有銘柄がありません",
         candidates_empty_text=None if candidates_rows else "要調査銘柄がありません",
-    )
-
-
-def _imports_section(
-    dividend_count: int,
-    dividend_last_import_at: datetime | None,
-    results: tuple[ImportFileResultView, ...],
-    price_as_of: date | None,
-) -> ImportsSectionView:
-    # 最終取込日時は DB の max(imported_at) のみから導出する（仕様どおり）。
-    # 設定画面ルートは常にダミーシナリオの snapshot を渡すため、そちらへ
-    # フォールバックすると DB未取込時にダミー日時が出てしまう（最終レビュー指摘）
-    return ImportsSectionView(
-        # ブラウザでは PC の data/imports/ を読めないので、送る形だけを案内する（テンプレートもボタンを出さない）
-        how_to_text=(
-            "SBI証券からダウンロードした配当金・分配金履歴CSVを、下の「ファイルを選択」から送ります。"
-            if is_browser()
-            else (
-                "SBI証券からダウンロードした配当金・分配金履歴CSVを、下の「ファイルを選択」から送るか、"
-                "data/imports/ に置いて「配当CSVを取り込む」を押します。"
-            )
-        ),
-        last_import_text=(
-            fmt.ymd_hm(dividend_last_import_at)
-            if dividend_last_import_at
-            else "まだ取り込みがありません"
-        ),
-        stored_count_text=(
-            f"{dividend_count} 件" if dividend_count else "まだありません"
-        ),
-        results=results,
-        price_as_of_text=fmt.ymd(price_as_of) if price_as_of else "まだ取得がありません",
     )
 
 
@@ -194,56 +150,12 @@ def _ai_links_section(saved: Mapping[str, str] | None) -> AiLinksSectionView:
     return AiLinksSectionView(rows=rows)
 
 
-def parse_import_result_params(
-    ok: list[str], failed: list[str], none_found: bool
-) -> tuple[ImportFileResultView, ...]:
-    """クエリパラメータから取込結果の表示を組み立てる。
-
-    形式が崩れた値（手打ちURL等）は黙って無視する（落とさない）。
-    """
-    if none_found:
-        return (
-            ImportFileResultView(
-                text=(
-                    "取り込むCSVが見つかりません。SBI証券の配当金・分配金履歴CSV"
-                    "（DISTRIBUTION_*.csv）を data/imports/ に置いてください。"
-                ),
-                is_error=True,
-            ),
-        )
-    results: list[ImportFileResultView] = []
-    for item in ok:
-        parts = item.rsplit(":", 2)
-        if len(parts) != 3 or not (parts[1].isdigit() and parts[2].isdigit()):
-            continue
-        file_name, new_count, skipped = parts
-        if not file_name:
-            continue
-        results.append(
-            ImportFileResultView(
-                text=f"{file_name}: 新規{new_count}件・重複スキップ{skipped}件",
-                is_error=False,
-            )
-        )
-    for item in failed:
-        file_name, _, message = item.partition(":")
-        if not file_name or not message:
-            continue
-        results.append(
-            ImportFileResultView(text=f"{file_name}: {message}", is_error=True)
-        )
-    return tuple(results)
-
-
 def build_settings(
     snapshot: PortfolioSnapshot,
     stored: Settings,
     instruments: tuple[StoredInstrument, ...],
     current_path: str = PATH,
     notice: str | None = None,
-    dividend_count: int = 0,
-    dividend_last_import_at: datetime | None = None,
-    import_results: tuple[ImportFileResultView, ...] = (),
     rule_changes: tuple[StoredRuleChange, ...] | None = (),
     ai_links: Mapping[str, str] | None = _NO_SAVED_LINKS,
     price_as_of: date | None = None,
@@ -279,10 +191,8 @@ def build_settings(
     # EMPTY は通常表示。保有0件でもルール自体は存在する（仕様 2章）
     return SettingsView(
         **common,
-        rules=_rules_section(instruments, stored),
-        imports=_imports_section(
-            dividend_count, dividend_last_import_at, import_results, price_as_of
-        ),
+        rules=_rules_section(instruments),
+        price_as_of_text=fmt.ymd(price_as_of) if price_as_of else "まだ取得がありません",
         changes=_changes_section(rule_changes),
         ai_links=_ai_links_section(ai_links),
     )

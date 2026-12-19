@@ -21,7 +21,6 @@ from src.view import format as fmt
 from src.view.badge import Status, StatusBadge
 
 MICROS_PER_DOLLAR = Decimal(1_000_000)
-CENTS_PER_DOLLAR = Decimal(100)
 HUNDRED = Decimal(100)
 
 UNJUDGED_TEXT = "未判定（rotation 未実行）"
@@ -100,15 +99,15 @@ def held_badge(held_since: date | None) -> StatusBadge | None:
 
 
 def _gain_row(snapshot: RotationSnapshot) -> RotationRowView:
-    """含み益（close_micros と average_cost_cents から算出。設計6章）。
+    """含み益（close_micros と entry_price_micros から算出。設計6章）。
 
-    平均取得単価が未入力（または 0 で率が定義できない）ときだけ「? 取得単価未入力」にする。
+    買値が未入力（または 0 で率が定義できない）ときだけ「? 買値未入力」にする。
     それ以外の入力欠損はこの列には無い（close は必須列）ので、他の「算出不能」は起きない。
     """
-    if snapshot.average_cost_cents is None or snapshot.average_cost_cents == 0:
-        return RotationRowView("含み益", StatusBadge(Status.MISSING, "取得単価未入力"))
+    if snapshot.entry_price_micros is None or snapshot.entry_price_micros <= 0:
+        return RotationRowView("含み益", StatusBadge(Status.MISSING, "買値未入力"))
     close = Decimal(snapshot.close_micros) / MICROS_PER_DOLLAR
-    cost = Decimal(snapshot.average_cost_cents) / CENTS_PER_DOLLAR
+    cost = Decimal(snapshot.entry_price_micros) / MICROS_PER_DOLLAR
     ratio = (close / cost - 1) * HUNDRED
     if ratio > 0:
         status = Status.IMPROVED
@@ -139,13 +138,13 @@ def _trend_row(snapshot: RotationSnapshot) -> RotationRowView:
 
 
 def _stop_detail(evidence: object) -> str:
-    """逆指値候補の補足（推定確保 % または「取得単価未入力」）。"""
+    """逆指値候補の補足（推定確保 % または「買値未入力」）。"""
     stop_evidence = evidence.get("stop") if isinstance(evidence, dict) else None
     pct_vs_cost = (
         stop_evidence.get("pct_vs_cost") if isinstance(stop_evidence, dict) else None
     )
     if pct_vs_cost is None:
-        return "（取得単価未入力）"
+        return "（買値未入力）"
     pct = Decimal(str(pct_vs_cost)) * HUNDRED
     return f"（推定確保 {fmt.signed_percent(pct)}）"
 

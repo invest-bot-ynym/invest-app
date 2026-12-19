@@ -475,6 +475,19 @@
   font-weight: 700;
 }
 
+/* 1 段目の右は「買値から」の見出しの下に値を積む（右寄せ）。横に並べると
+   「買値から ? データ不足」の幅で銘柄名の欄が 360px 幅で 1 文字に押しつぶされた（2026-12-19） */
+.holding-card__value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.holding-card__value > .sub {
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .holding-card__top2 {
   display: flex;
   align-items: center;

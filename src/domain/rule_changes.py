@@ -8,15 +8,17 @@
 """
 
 from dataclasses import dataclass
-from decimal import Decimal
 from enum import StrEnum
 
-from src.domain.money import to_cents
 from src.domain.types import Classification, SatelliteStrategy, Settings
 
 
 class RuleField(StrEnum):
-    """記録する項目。内部名は英語（表示は view が日本語にする）。"""
+    """記録する項目。内部名は英語（表示は view が日本語にする）。
+
+    ROTATION_LIMIT・MULTIBAGGER_LIMIT・MAX_HOLDINGS は新しく書かない。
+    過去の行を読めるように名前だけ残す（設計 4-1）。
+    """
 
     CLASSIFICATION = "classification"
     STRATEGY = "strategy"
@@ -47,15 +49,6 @@ class RuleChange:
     instrument_id: int | None = None
     symbol: str | None = None
     reason: str | None = None
-
-
-def _cents_text(value: Decimal) -> str:
-    """金額はセント整数の10進表記で持つ（SQLite に float を置かない既存規約）。"""
-    return str(to_cents(value))
-
-
-def _int_text(value: int | None) -> str | None:
-    return None if value is None else str(value)
 
 
 def instrument_rule_changes(
@@ -98,36 +91,14 @@ def instrument_rule_changes(
 
 
 def settings_rule_changes(before: Settings, after: Settings) -> tuple[RuleChange, ...]:
-    """上限3項目の差分を返す。
+    """利益保護の閾値と決算接近の営業日数の差分を返す。
 
     設定フォームに理由欄は無いので reason は付かない。銘柄にも紐づかない
-    （全銘柄の上限が一斉に動く変更なので、特定の銘柄の記録ではない）。
+    （全銘柄に一斉に効く変更なので、特定の銘柄の記録ではない）。
+    上限の金額と保有の数の上限は外したので、その行は新しく書かない
+    （過去に書いた行は `RuleField` の名前を残して読めるようにしてある）。
     """
     changes: list[RuleChange] = []
-    if before.rotation_limit_per_holding != after.rotation_limit_per_holding:
-        changes.append(
-            RuleChange(
-                field=RuleField.ROTATION_LIMIT,
-                old_value=_cents_text(before.rotation_limit_per_holding),
-                new_value=_cents_text(after.rotation_limit_per_holding),
-            )
-        )
-    if before.multibagger_limit_per_holding != after.multibagger_limit_per_holding:
-        changes.append(
-            RuleChange(
-                field=RuleField.MULTIBAGGER_LIMIT,
-                old_value=_cents_text(before.multibagger_limit_per_holding),
-                new_value=_cents_text(after.multibagger_limit_per_holding),
-            )
-        )
-    if before.max_holdings != after.max_holdings:
-        changes.append(
-            RuleChange(
-                field=RuleField.MAX_HOLDINGS,
-                old_value=_int_text(before.max_holdings),
-                new_value=_int_text(after.max_holdings),
-            )
-        )
     if before.protection_ready_pct != after.protection_ready_pct:
         changes.append(
             RuleChange(

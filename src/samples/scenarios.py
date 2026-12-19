@@ -16,7 +16,7 @@ from src.domain.types import (
     Analysis,
     Candidate,
     Classification,
-    DividendReceipt,
+    EntryPriceSource,
     Holding,
     PortfolioSnapshot,
     PreviousValues,
@@ -34,17 +34,6 @@ _NEXT_AUTO_CHECK = datetime(2026, 7, 28, 7, 0)
 # 「今年」「直近12か月」の基準日（SAMPLE_DATA.md「長期保有の配当の実績」の基準日）
 _TODAY = date(2026, 7, 27)
 
-# 配当の受取（円・税引後・架空）。SAMPLE_DATA.md「長期保有の配当の実績」と同じ6件。
-# 今年（2026年）の合計 ¥20,180・2025年 ¥10,180（設計 2026-09-24-3d-charts-design.md 4-7）
-_DIVIDEND_RECEIPTS = (
-    DividendReceipt(date(2025, 12, 15), "SMPA", Decimal("5480")),
-    DividendReceipt(date(2025, 12, 26), "SMPE", Decimal("4700")),
-    DividendReceipt(date(2026, 3, 10), "SMPA", Decimal("5560")),
-    DividendReceipt(date(2026, 3, 30), "SMPE", Decimal("4460")),
-    DividendReceipt(date(2026, 6, 12), "SMPA", Decimal("5560")),
-    DividendReceipt(date(2026, 6, 28), "SMPE", Decimal("4600")),
-)
-
 
 def _pfe() -> Holding:
     return Holding(
@@ -53,8 +42,9 @@ def _pfe() -> Holding:
         classification=Classification.CORE,
         kind=SecurityKind.STOCK,
         category_label="長期保有・高配当個別株",
-        quantity=Decimal("120"),
-        average_cost=Decimal("28.50"),
+        entry_date=date(2024, 3, 12),
+        entry_price=Decimal("28.50"),
+        entry_price_source=EntryPriceSource.FILL,
         price=Decimal("26.80"),
         dividend_per_share_annual=Decimal("1.72"),
         dividend_yield=Decimal("6.4"),
@@ -88,8 +78,9 @@ def _vti() -> Holding:
         classification=Classification.CORE,
         kind=SecurityKind.ETF,
         category_label="長期保有・インデックスETF",
-        quantity=Decimal("45"),
-        average_cost=Decimal("268.00"),
+        entry_date=date(2023, 11, 2),
+        entry_price=Decimal("268.00"),
+        entry_price_source=EntryPriceSource.LEGACY_AVERAGE,
         price=Decimal("295.40"),
         dividend_per_share_annual=Decimal("3.85"),
         dividend_yield=Decimal("1.3"),
@@ -112,7 +103,7 @@ def _vti() -> Holding:
     )
 
 
-def _txn(quantity: Decimal = Decimal("60")) -> Holding:
+def _txn() -> Holding:
     return Holding(
         ticker="SMPS",
         name="サンプル半導体",
@@ -120,8 +111,9 @@ def _txn(quantity: Decimal = Decimal("60")) -> Holding:
         kind=SecurityKind.STOCK,
         category_label="乗換戦略",
         strategy=SatelliteStrategy.ROTATION,
-        quantity=quantity,
-        average_cost=Decimal("182.30"),
+        entry_date=date(2026, 5, 18),
+        entry_price=Decimal("182.30"),
+        entry_price_source=EntryPriceSource.FILL,
         price=Decimal("198.20"),
         dividend_per_share_annual=Decimal("5.44"),
         dividend_yield=Decimal("2.7"),
@@ -159,8 +151,9 @@ def _acme() -> Holding:
         kind=SecurityKind.STOCK,
         category_label="育成戦略・成長株",
         strategy=SatelliteStrategy.MULTIBAGGER,
-        quantity=Decimal("40"),
-        average_cost=Decimal("45.00"),
+        entry_date=date(2026, 2, 9),
+        entry_price=Decimal("45.00"),
+        entry_price_source=EntryPriceSource.FILL,
         price=Decimal("58.30"),
         dividend_per_share_annual=Decimal("0"),
         dividend_yield=Decimal("0"),
@@ -203,7 +196,6 @@ class _SnapshotOverrides(TypedDict, total=False):
     last_review_count: int | None
     error_unavailable_items: tuple[str, ...]
     is_sample: bool
-    dividend_receipts: tuple[DividendReceipt, ...] | None
     today: date | None
 
 
@@ -223,7 +215,6 @@ def _base(**kwargs: Unpack[_SnapshotOverrides]) -> PortfolioSnapshot:
         last_review_date=date(2026, 7, 24),
         last_review_count=3,
         is_sample=True,
-        dividend_receipts=_DIVIDEND_RECEIPTS,
         today=_TODAY,
     )
     return replace(defaults, **kwargs)
@@ -241,7 +232,7 @@ def _normal() -> PortfolioSnapshot:
 
 
 def _normal_missing() -> PortfolioSnapshot:
-    """SMPA の1株当たり配当が取れず、SMPS の取得単価が未登録。"""
+    """SMPA の1株当たり配当が取れず、SMPS の買った日と買値が未登録。"""
     return _base(
         holdings=(
             replace(
@@ -251,7 +242,9 @@ def _normal_missing() -> PortfolioSnapshot:
                 next_dividend_per_share=None,
             ),
             _vti(),
-            replace(_txn(), average_cost=None),
+            replace(
+                _txn(), entry_date=None, entry_price=None, entry_price_source=None
+            ),
         )
     )
 
@@ -275,11 +268,9 @@ def _error() -> PortfolioSnapshot:
     return _base(
         base_data_readable=False,
         holdings=(),
-        previous=PreviousValues(
-            as_of=datetime(2026, 7, 26, 7, 5), total_value=Decimal("28207.00")
-        ),
+        previous=PreviousValues(as_of=datetime(2026, 7, 26, 7, 5)),
         error_unavailable_items=(
-            "本日の株価・評価額",
+            "本日の株価",
             "要確認の判定",
             "配当の更新有無",
         ),
@@ -297,16 +288,6 @@ def _empty() -> PortfolioSnapshot:
 def _loading() -> PortfolioSnapshot:
     """読み込み中。骨組みだけを出し、数値は一切出さない。"""
     return _base(is_loading=True)
-
-
-def _limit_warning() -> PortfolioSnapshot:
-    """SMPS の取得金額を 80% 台にする（132株 × $182.30 = $24,063.60 → 80.2%）。"""
-    return _base(holdings=(_pfe(), _vti(), _txn(quantity=Decimal("132"))))
-
-
-def _limit_exceeded() -> PortfolioSnapshot:
-    """SMPS の取得金額を上限超過にする（170株 × $182.30 = $30,991.00 → 103.3%）。"""
-    return _base(holdings=(_pfe(), _vti(), _txn(quantity=Decimal("170"))))
 
 
 def _unjudged() -> PortfolioSnapshot:
@@ -329,8 +310,6 @@ SCENARIOS: dict[str, Callable[[], PortfolioSnapshot]] = {
     "error_no_previous": _error_no_previous,
     "empty": _empty,
     "loading": _loading,
-    "limit_warning": _limit_warning,
-    "limit_exceeded": _limit_exceeded,
     "unjudged": _unjudged,
 }
 
@@ -456,7 +435,7 @@ def _list_loading() -> PortfolioSnapshot:
 def _list_error() -> PortfolioSnapshot:
     return _list_base(
         base_data_readable=False,
-        error_unavailable_items=("保有銘柄の一覧", "保有数量", "取得単価"),
+        error_unavailable_items=("保有銘柄の一覧", "買った日", "買値"),
     )
 
 

@@ -98,8 +98,6 @@ DEFAULT_TWELVE_API = "https://api.twelvedata.com"
 _API_URL_RE = re.compile(r"^https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~-]+)*$")
 _BUILD_ARG_MARK_RE = re.compile(f"{GITHUB_API_MARK}|{TWELVE_API_MARK}|{TEST_HOOKS_MARK}")
 
-FAKE_CSV_SOURCE = REPO / "tests" / "fixtures" / "DISTRIBUTION_20260101000000.csv"
-
 # ---- メモリのスナップショット（スナップショットの設計 4-4・4-8。計画 Task 9）----
 ASM_NAME = "pyodide.asm.mjs"
 # 復元は「線形メモリへの書き戻し」1 行。書き戻す前に、足りなければメモリを広げる（P0 の snapshot_site から移した）
@@ -602,7 +600,7 @@ def copy_static(dest: Path) -> int:
 
 
 def make_data(dest: Path, work: Path, args: BuildArgs) -> None:
-    """`b/<build_id>/data/` の `fake-import.csv` を作る。`market.db` も個人データ（`personal.enc`）も作らない。
+    """`b/<build_id>/data/` の空のフォルダを作る（確認用の DB は `add_snapshot_parts` が入れる）。`market.db` も個人データ（`personal.enc`）も作らない。
 
     公開データは一式の根の `data/` に置く（`place_public_data`。P3 判断 16）。個人データは置き場②から来る（P2 判断 13）。
     `args.fake_rows`（架空の personal.db の行数）は、置き場②に載せる個人データを作る側（`fake_data`）の役目になり、
@@ -610,7 +608,6 @@ def make_data(dest: Path, work: Path, args: BuildArgs) -> None:
     """
     dest.mkdir(parents=True)
     work.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(FAKE_CSV_SOURCE, dest / "fake-import.csv")
 
 
 def write_schema_heads(target: Path) -> None:
@@ -696,7 +693,7 @@ def snapshot_inputs(stage1: Path, web_dir: Path, *, test_hooks: bool = False) ->
 
     入れる: `app.zip`・`schema_heads.json`・`pyodide/` の全部（修正した本体・標準ライブラリ・部品の wheel・lock）・
     `so/` の全部・確認用の DB 2 つ・殻と Worker の起動の台本（`web/` の原本）。
-    入れない: 公開データ（一式の根の `data/`）・個人データの暗号文・取り込みの試験の CSV・`static/`
+    入れない: 公開データ（一式の根の `data/`）・個人データの暗号文・`static/`
     （どれも作る回の Python のメモリに入らない）。
     """
     rows: list[tuple[str, str]] = [("app.zip", sha256_file(stage1 / "app.zip"))]

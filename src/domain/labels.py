@@ -4,7 +4,7 @@
 （設計書 6-1）。内部名（enum 値・CSS トークン名）は英語のまま変えない。
 """
 
-from src.domain.types import Classification, SatelliteStrategy
+from src.domain.types import Classification, EntryPriceSource, SatelliteStrategy
 
 CLASSIFICATION_LABEL: dict[Classification, str] = {
     Classification.CORE: "長期保有",
@@ -14,6 +14,14 @@ CLASSIFICATION_LABEL: dict[Classification, str] = {
 STRATEGY_LABEL: dict[SatelliteStrategy, str] = {
     SatelliteStrategy.ROTATION: "乗換戦略",
     SatelliteStrategy.MULTIBAGGER: "育成戦略",
+}
+
+# 買値の出どころの表示名。約定以外は「参考」の印を付け、実際に買った値段と見分けられるようにする
+ENTRY_PRICE_SOURCE_LABEL: dict[EntryPriceSource, str] = {
+    EntryPriceSource.FILL: "約定",
+    EntryPriceSource.LEGACY_AVERAGE: "旧平均単価（参考）",
+    EntryPriceSource.CLOSE_REFERENCE: "終値（参考）",
+    EntryPriceSource.UNKNOWN: "不明（参考）",
 }
 
 # 明朝の見出し（`.screen-head__title`）に出る文言。

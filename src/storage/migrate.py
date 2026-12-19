@@ -119,7 +119,7 @@ def upgrade_all(
     allow_legacy_sibling: bool = False,
     prices_path: Path | None = None,
     ensure_prices: bool = True,
-    personal_revision: str = "head",
+    personal_target: str = "head",
 ) -> None:
     """market・personal の順に head まで上げ、そのあと prices.db の表を作る（`ensure_prices_schema`）。
 
@@ -127,7 +127,7 @@ def upgrade_all(
     split_db が app.db の隣に新しい DB を作るときだけ使う）。
     prices_path 省略時は PRICES_DB_PATH（無ければ data/private/prices.db）。
     ensure_prices=False なら prices.db に触れない（split_db は株価の表を作らない）。
-    personal_revision は personal を上げる先の版（既定は head。P0 の測定道具が旧い形の DB を作るときだけ変える）。
+    personal_target は personal を上げる先の版（既定は head。旧い形の DB を作る道具〔P0 の測定・split_db〕だけが変える）。
     ⚠ alembic の 2 系統は prices.db を扱わない（env.py は prices を空のメモリ DB として付けるだけ）。
     """
     command.upgrade(
@@ -136,7 +136,7 @@ def upgrade_all(
     )
     command.upgrade(
         _config("personal", market_url, personal_path, allow_legacy_sibling=allow_legacy_sibling),
-        personal_revision,
+        personal_target,
     )
     if not ensure_prices:
         return

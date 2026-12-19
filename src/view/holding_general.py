@@ -10,10 +10,12 @@ from dataclasses import dataclass
 from src.domain.labels import CLASSIFICATION_LABEL, STRATEGY_LABEL
 from src.domain.types import Classification, SecurityKind
 from src.storage.instruments_repo import StoredInstrument
+from src.storage.portfolio import to_holding
 from src.view.ai_opinions import AiOpinionsView
+from src.view.entry_values import detail_entry_rows
 from src.view.financial_trends import FinancialTrendsView
 from src.view.nav import build_nav
-from src.view.sections import NavItem
+from src.view.sections import NavItem, RowValueView
 from src.view.thesis_section import THESIS_EMPTY_TEXT, thesis_rows
 
 MATERIALS_NOTE = "判断材料（要約・注意点など）はまだありません。"
@@ -39,6 +41,8 @@ class GeneralDetailView:
     thesis_empty_text: str | None
     prompt_href: str
     ai_opinions: AiOpinionsView | None = None
+    # 買った日・1株の買値・買値から（見出しと値）。値の作り方は一覧と同じ（entry_values）
+    entry_rows: tuple[tuple[str, RowValueView], ...] = ()
 
 
 def classification_text(instrument: StoredInstrument) -> str:
@@ -68,4 +72,6 @@ def build_general_detail(
         thesis_empty_text=None if rows else THESIS_EMPTY_TEXT,
         prompt_href=f"/holdings/{instrument.ticker}/prompt",
         ai_opinions=ai_opinions,
+        # この画面には株価が無いので、買値からの % は「データ不足」になる
+        entry_rows=detail_entry_rows(to_holding(instrument)),
     )

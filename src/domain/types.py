@@ -56,6 +56,15 @@ class InstrumentStatus(StrEnum):
     CANDIDATE = "candidate"
 
 
+class EntryPriceSource(StrEnum):
+    """持っている銘柄の買値（1 株）の出どころ。画面の表示名は `src/domain/labels.py` に置く。"""
+
+    FILL = "fill"  # 約定（実際に買った値段）
+    LEGACY_AVERAGE = "legacy_average"  # 旧の平均取得単価から写した値
+    CLOSE_REFERENCE = "close_reference"  # 終値を参考に置いた値
+    UNKNOWN = "unknown"  # 不明
+
+
 class AlertSeverity(IntEnum):
     """要確認の重要度。数が大きいほど重い（2026-09-09 新設）。
 
@@ -206,10 +215,9 @@ def _check_strategy(
 class Holding:
     """保有銘柄1件。
 
-    quantity と average_cost は「基礎データ」。読み出せない場合は
-    PortfolioSnapshot.base_data_readable が偽になり、画面全体が error になる。
-    ここが None なのは「ユーザーがまだ登録していない」場合だけで、
-    そのときは欠損フラグの扱いになる（HOME_SCREEN.md 112-126行）。
+    entry_date（買った日）・entry_price（1 株の買値）・entry_price_source（買値の出どころ）は
+    任意。None なのは「ユーザーがまだ登録していない」場合だけ。
+    数量・平均取得単価は持たない（分析特化への作り直し）。
     """
 
     ticker: str
@@ -219,8 +227,9 @@ class Holding:
     category_label: str
     # サテライトのときだけ値を持つ。コアには戦略が無い（上限も無い）
     strategy: SatelliteStrategy | None = None
-    quantity: Decimal | None = None
-    average_cost: Decimal | None = None
+    entry_date: date | None = None
+    entry_price: Decimal | None = None
+    entry_price_source: EntryPriceSource | None = None
     price: Decimal | None = None
     dividend_per_share_annual: Decimal | None = None
     dividend_yield: Decimal | None = None
@@ -270,13 +279,9 @@ class Candidate:
 class Settings:
     """ユーザーが変更する運用ルール。コードへ直接書かない（CLAUDE.md）。
 
-    上限は戦略ごとに持つ。既定値は初期候補であって固定値ではない。
+    1 銘柄あたりの上限の金額と保有の数の上限は持たない（分析特化への作り直し）。
     """
 
-    rotation_limit_per_holding: Decimal = Decimal("30000")
-    multibagger_limit_per_holding: Decimal = Decimal("50000")
-    # None は「上限を設けない」という決定であって未設定ではない（設定仕様 3-1）
-    max_holdings: int | None = None
     # 利益保護の閾値（%）。Rotation R1（設計 9-4）。3値は
     # ready < active < trailing でなければならない
     protection_ready_pct: int = 20
@@ -300,38 +305,15 @@ class Settings:
                 f"決算接近の営業日数は1以上: {self.earnings_risk_days}"
             )
 
-    def limit_for(self, strategy: SatelliteStrategy) -> Decimal:
-        """戦略に対応する1銘柄あたり上限を返す。
-
-        戦略が増えたときに黙って既定へ落ちないよう、全メンバーを明示的に見る。
-        上限を取り違えると上限超過の判定がすり抜けるため、静かに間違うより落とす。
-        """
-        if strategy is SatelliteStrategy.ROTATION:
-            return self.rotation_limit_per_holding
-        if strategy is SatelliteStrategy.MULTIBAGGER:
-            return self.multibagger_limit_per_holding
-        raise ValueError(f"未知の戦略: {strategy!r}")
-
 
 @dataclass(frozen=True)
 class PreviousValues:
-    """error のときに出す前回値。取得日時が分からないなら作らない。"""
+    """error のときに出す前回値。取得日時が分からないなら作らない。
 
-    as_of: datetime
-    total_value: Decimal
-
-
-@dataclass(frozen=True)
-class DividendReceipt:
-    """配当・分配金の受取1件（SBI の配当CSV由来）。単位は円・税引後。
-
-    集計（年・月・対象銘柄の切り方）は画面の都合なので、ここでは持たせず
-    view 側で行う（3d-2 K1）。
+    評価額の合計は持たない（金額を外した）。前回の正常なデータの時点だけを持つ。
     """
 
-    received_on: date
-    ticker: str | None
-    amount_jpy: Decimal
+    as_of: datetime
 
 
 @dataclass(frozen=True)
@@ -357,7 +339,5 @@ class PortfolioSnapshot:
     last_review_count: int | None = None
     error_unavailable_items: tuple[str, ...] = ()
     is_sample: bool = True
-    # SBI の配当CSVの受取1件ずつ（税引後・円）。CSV 未取込なら None（K3）
-    dividend_receipts: tuple[DividendReceipt, ...] | None = None
     # 画面を組み立てた日（JST）。「今年」「直近12か月」の基準にする（K2）
     today: date | None = None

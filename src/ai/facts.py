@@ -5,7 +5,7 @@ Python が既に確定させた値だけを集める（**計算し直さない**
 そのまま使い、ラベル表を `src/ai/` へ二重管理しない（監督裁定 K1）。
 
 節の順序: スコア → 株価とテクニカル → 含み損益（乗換だけ）→ Rotation の判定
-（乗換だけ）→ 財務（FY）→ 配当（CORE だけ）。
+（乗換だけ）→ 財務（FY）。
 """
 
 from datetime import datetime
@@ -27,7 +27,6 @@ from src.market.price_metric_inputs import (
 from src.scoring.strategy_spec import ScoreKind, ScoreStatus
 from src.scoring.values import Available
 from src.storage.analysis_repo import answers_for, latest_answered_prompt
-from src.storage.dividends_repo import list_receipts
 from src.storage.instruments_repo import StoredInstrument
 from src.storage.models import RotationSnapshot
 from src.storage.rotation_snapshots_repo import latest_snapshot, previous_snapshot
@@ -63,7 +62,6 @@ _PRICE_METRIC_META: dict[str, tuple[str, str]] = {
     "pbr": ("PBR", "times"),
 }
 
-_DIVIDEND_YEARS = 5
 
 # B7: 回答が貼られているのに評価が切り出せなかったときの表示（未貼付とは別扱い）
 _UNREADABLE = "読み取れなかった"
@@ -161,7 +159,7 @@ def _price_section(snapshot: PriceMetricSnapshot, row: StoredScore | None) -> Fa
 
 
 def _gain_section(latest: RotationSnapshot | None) -> FactSection:
-    """K4 訂正版: 乗換の保有だけ。平均取得単価が無ければ DATA_MISSING。"""
+    """K4 訂正版: 乗換の保有だけ。買値が無ければ DATA_MISSING。"""
     ratio = gain_ratio(latest) if latest is not None else None
     value_text = fmt.signed_percent(ratio) if ratio is not None else DATA_MISSING
     as_of = fmt.ymd(latest.evaluation_date) if latest is not None else None
@@ -204,41 +202,6 @@ def _financial_section(session: Session, instrument: StoredInstrument, now: date
     return FactSection("財務（FY）", lines)
 
 
-def _dividend_section(session: Session, instrument: StoredInstrument, now: datetime) -> FactSection:
-    """K5 訂正版: CORE だけ。暦年ごとの回数・受取合計の前年比 %。額は載せない。"""
-    receipts = list_receipts(session)
-    if receipts is None:
-        return FactSection("配当（受取の推移）", ())
-    by_year: dict[int, list[Decimal]] = {}
-    for receipt in receipts:
-        if receipt.ticker != instrument.ticker:
-            continue
-        by_year.setdefault(receipt.received_on.year, []).append(receipt.amount_jpy)
-    if not by_year:
-        return FactSection("配当（受取の推移）", ())
-
-    current_year = now.year
-    years = sorted(by_year, reverse=True)[:_DIVIDEND_YEARS]
-    lines = []
-    for year in years:
-        amounts = by_year[year]
-        count = len(amounts)
-        if year == current_year:
-            lines.append(FactLine(f"{year}年（途中）", f"回数: {count}回", None))
-            continue
-        prev_amounts = by_year.get(year - 1)
-        if not prev_amounts:
-            ratio_text = "－"
-        else:
-            total = sum(amounts)
-            prev_total = sum(prev_amounts)
-            ratio_text = (
-                "－" if prev_total == 0 else fmt.signed_percent((total / prev_total - 1) * 100)
-            )
-        lines.append(FactLine(f"{year}年", f"回数: {count}回 / 前年比: {ratio_text}", None))
-    return FactSection("配当（受取の推移）", tuple(lines))
-
-
 def _evaluation_text(evaluation: str | None) -> str:
     if evaluation is None:
         return _UNREADABLE
@@ -279,7 +242,6 @@ def collect_prompt_facts(
     session: Session, instrument: StoredInstrument, *, now: datetime
 ) -> PromptFacts:
     """プロンプト本文に渡す事実一式を集める（純粋に読み出すだけ。例外は握らない）。"""
-    is_core = instrument.classification is Classification.CORE
     is_rotation = (
         instrument.classification is Classification.SATELLITE
         and instrument.strategy is SatelliteStrategy.ROTATION
@@ -310,9 +272,6 @@ def collect_prompt_facts(
         sections.append(_rotation_section(instrument, latest, previous))
 
     sections.append(_financial_section(session, instrument, now))
-
-    if is_core:
-        sections.append(_dividend_section(session, instrument, now))
 
     basis_date = (
         fmt.ymd(price_snapshot.evaluation_date)

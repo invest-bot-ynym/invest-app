@@ -1,7 +1,7 @@
 """登録銘柄の読み書き。Decimal 文字列・セント整数・naive UTC の変換はここだけ。"""
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import delete, select
@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from src.domain.rule_changes import InstrumentRuleState, instrument_rule_changes
 from src.domain.types import (
     Classification,
+    EntryPriceSource,
     InstrumentStatus,
     SatelliteStrategy,
     SecurityKind,
@@ -23,7 +24,7 @@ from src.storage.models import (
 )
 from src.storage.rule_changes_repo import add_rule_changes
 
-_CENTS = Decimal("100")
+_MICROS = Decimal("1000000")
 
 
 @dataclass(frozen=True)
@@ -39,8 +40,10 @@ class StoredInstrument:
     # サテライトのときだけ値を持つ。CHECK 制約が DB 側でも守っている
     strategy: SatelliteStrategy | None
     status: InstrumentStatus
-    quantity: Decimal | None
-    average_cost: Decimal | None
+    # 買った日・1 株の買値（マイクロ単位の整数）・買値の出どころ。候補は 3 つとも None
+    entry_date: date | None
+    entry_price_micros: int | None
+    entry_price_source: EntryPriceSource | None
     # 投資理由・継続条件・見直し条件・売却理由（自由文・任意。4a）。空文字は無く、
     # 未記入は None（リポジトリが空文字を None に正規化して保存する）
     thesis: str | None = None
@@ -68,10 +71,11 @@ def _to_stored(row: Instrument) -> StoredInstrument:
             SatelliteStrategy(row.strategy) if row.strategy is not None else None
         ),
         status=InstrumentStatus(row.status),
-        quantity=Decimal(row.quantity) if row.quantity is not None else None,
-        average_cost=(
-            Decimal(row.average_cost_cents) / _CENTS
-            if row.average_cost_cents is not None
+        entry_date=row.entry_date,
+        entry_price_micros=row.entry_price_micros,
+        entry_price_source=(
+            EntryPriceSource(row.entry_price_source)
+            if row.entry_price_source is not None
             else None
         ),
         thesis=row.thesis,
@@ -92,28 +96,31 @@ def _normalize_note(value: str | None) -> str | None:
     return value
 
 
-def _amount_columns(
+def _entry_columns(
     status: InstrumentStatus,
-    quantity: Decimal | None,
-    average_cost: Decimal | None,
-) -> tuple[str | None, int | None]:
-    # 候補は数量・単価を持たない（仕様 2章）。渡されても保存しない
+    entry_date: date | None,
+    entry_price: Decimal | None,
+    entry_price_source: EntryPriceSource | None,
+) -> tuple[date | None, int | None, str | None]:
+    # 候補は買った日・買値を持たない。渡されても保存しない
     if status is InstrumentStatus.CANDIDATE:
-        return None, None
-    if average_cost is not None:
-        # セント未満は黙って切り捨てない。呼び出し側（フォーム検証）の責務だが、
-        # 保存層単体でも不変条件として拒否する（前回最終レビューの裁定）
-        if not average_cost.is_finite():
-            # ⚠ 有限性を先に見る。Decimal("NaN").as_tuple().exponent は int ではなく
-            # "n" を返すため、桁数の判定を先に置くと TypeError で落ちて「拒否」にならない
-            raise ValueError(f"平均取得単価が有限の数値ではありません: {average_cost}")
-        # is_finite() 済みなので exponent は必ず int（型チェッカーは追えないので明示する）
-        if -int(average_cost.as_tuple().exponent) > 2:
-            raise ValueError(f"平均取得単価はセント単位まで: {average_cost}")
-    return (
-        str(quantity) if quantity is not None else None,
-        int(average_cost * _CENTS) if average_cost is not None else None,
-    )
+        return None, None, None
+    if entry_price is None:
+        # 買値の無い行は出どころも持たない（CHECK: 買値と出どころは両方あるか両方 NULL）
+        return entry_date, None, None
+    if entry_price_source is None:
+        raise ValueError("買値には出どころ（entry_price_source）が要る")
+    # ⚠ 有限性を先に見る。Decimal("NaN").as_tuple().exponent は int ではなく
+    # "n" を返すため、桁数の判定を先に置くと TypeError で落ちて「拒否」にならない
+    if not entry_price.is_finite():
+        raise ValueError(f"買値が有限の数値ではありません: {entry_price}")
+    # マイクロ未満は黙って切り捨てない（is_finite() 済みなので exponent は int）
+    if -int(entry_price.as_tuple().exponent) > 6:
+        raise ValueError(f"買値は小数第 6 位まで: {entry_price}")
+    micros = int(entry_price * _MICROS)
+    if micros <= 0:
+        raise ValueError(f"買値は正の数: {entry_price}")
+    return entry_date, micros, entry_price_source.value
 
 
 def list_instruments(session: Session) -> tuple[StoredInstrument, ...]:
@@ -146,15 +153,18 @@ def create_instrument(
     classification: Classification,
     status: InstrumentStatus,
     strategy: SatelliteStrategy | None = None,
-    quantity: Decimal | None = None,
-    average_cost: Decimal | None = None,
+    entry_date: date | None = None,
+    entry_price: Decimal | None = None,
+    entry_price_source: EntryPriceSource | None = None,
     thesis: str | None = None,
     hold_conditions: str | None = None,
     review_conditions: str | None = None,
     exit_reasons: str | None = None,
     now: datetime | None = None,
 ) -> int:
-    quantity_text, cost_cents = _amount_columns(status, quantity, average_cost)
+    entry_date_value, entry_micros, entry_source = _entry_columns(
+        status, entry_date, entry_price, entry_price_source
+    )
     stamp = _now_naive_utc(now)
     row = Instrument(
         ticker=ticker,
@@ -163,8 +173,9 @@ def create_instrument(
         classification=classification.value,
         strategy=strategy.value if strategy is not None else None,
         status=status.value,
-        quantity=quantity_text,
-        average_cost_cents=cost_cents,
+        entry_date=entry_date_value,
+        entry_price_micros=entry_micros,
+        entry_price_source=entry_source,
         created_at=stamp,
         updated_at=stamp,
         thesis=_normalize_note(thesis),
@@ -186,8 +197,9 @@ def update_instrument(
     kind: SecurityKind,
     classification: Classification,
     strategy: SatelliteStrategy | None = None,
-    quantity: Decimal | None = None,
-    average_cost: Decimal | None = None,
+    entry_date: date | None = None,
+    entry_price: Decimal | None = None,
+    entry_price_source: EntryPriceSource | None = None,
     thesis: str | None = None,
     hold_conditions: str | None = None,
     review_conditions: str | None = None,
@@ -206,8 +218,8 @@ def update_instrument(
     row = session.get(Instrument, instrument_id)
     if row is None:
         raise ValueError(f"instrument {instrument_id} は存在しない")
-    quantity_text, cost_cents = _amount_columns(
-        InstrumentStatus(row.status), quantity, average_cost
+    entry_date_value, entry_micros, entry_source = _entry_columns(
+        InstrumentStatus(row.status), entry_date, entry_price, entry_price_source
     )
     # 代入より前に旧値を控える。row は生きた ORM オブジェクトなので、
     # 代入した後では旧値が取れず、差分が黙って0件になる（設計書 6-1）
@@ -223,8 +235,9 @@ def update_instrument(
     row.kind = kind.value
     row.classification = classification.value
     row.strategy = strategy.value if strategy is not None else None
-    row.quantity = quantity_text
-    row.average_cost_cents = cost_cents
+    row.entry_date = entry_date_value
+    row.entry_price_micros = entry_micros
+    row.entry_price_source = entry_source
     row.thesis = _normalize_note(thesis)
     row.hold_conditions = _normalize_note(hold_conditions)
     row.review_conditions = _normalize_note(review_conditions)

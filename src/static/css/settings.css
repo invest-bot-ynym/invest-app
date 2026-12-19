@@ -170,11 +170,6 @@
   margin-top: 8px;
 }
 
-/* 取り込みの2つのフォームの間（C1） */
-.imports-run {
-  margin-top: 8px;
-}
-
 /* 登録フォームのラジオと削除リンク（instruments 仕様 3-2〜3-4） */
 .form-choice {
   border: 0;

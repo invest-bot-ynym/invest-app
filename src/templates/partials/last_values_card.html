@@ -3,11 +3,11 @@
   分かるときだけ出る（無ければ error_card 側に「前回の正常なデータが
   ありません」が出る）。基準日時はカードの先頭に1回だけ書き、値ごとには付けない。
   neutral で薄く表示し、当日の値と誤読させない。
+  金額の合計は持たない（金額を外した）ので、前回の正常なデータの時点だけを出す。
 #}
 <section class="section last-values" data-section="last_values_card">
   <div class="card last-values__card">
     <p class="note">最終更新 {{ view.last_values.as_of_text }} 時点</p>
-    <p class="sub">評価額（合計）</p>
-    <p class="last-values__value num">{{ view.last_values.total_value_text }}</p>
+    <p class="sub">前回の正常なデータの時点です。今の値ではありません。</p>
   </div>
 </section>

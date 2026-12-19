@@ -8,48 +8,6 @@
 <form class="rules-form" method="post" action="/settings/rules/edit">
   <div class="card">
     <div class="form-field">
-      <label class="form-field__label" for="rotation_limit">乗換戦略の1銘柄上限（USD）</label>
-      <input
-        class="form-field__input num"
-        id="rotation_limit"
-        name="rotation_limit"
-        inputmode="decimal"
-        value="{{ view.rotation_value }}"
-      />
-      <p class="form-field__note sub">取得金額ベース</p>
-      {% if view.rotation_error %}
-      <p class="form-field__error" data-section="rotation_limit_error"><span aria-hidden="true">!</span> {{ view.rotation_error }}</p>
-      {% endif %}
-    </div>
-    <div class="form-field">
-      <label class="form-field__label" for="multibagger_limit">育成戦略の1銘柄上限（USD）</label>
-      <input
-        class="form-field__input num"
-        id="multibagger_limit"
-        name="multibagger_limit"
-        inputmode="decimal"
-        value="{{ view.multibagger_value }}"
-      />
-      <p class="form-field__note sub">取得金額ベース</p>
-      {% if view.multibagger_error %}
-      <p class="form-field__error" data-section="multibagger_limit_error"><span aria-hidden="true">!</span> {{ view.multibagger_error }}</p>
-      {% endif %}
-    </div>
-    <div class="form-field">
-      <label class="form-field__label" for="max_holdings">保有銘柄数の上限</label>
-      <input
-        class="form-field__input num"
-        id="max_holdings"
-        name="max_holdings"
-        inputmode="numeric"
-        value="{{ view.count_value }}"
-      />
-      <p class="form-field__note sub">空欄にすると上限を設けません</p>
-      {% if view.count_error %}
-      <p class="form-field__error" data-section="count_error"><span aria-hidden="true">!</span> {{ view.count_error }}</p>
-      {% endif %}
-    </div>
-    <div class="form-field">
       <label class="form-field__label" for="protection_ready_pct">利益保護（準備）の閾値（%）</label>
       <input
         class="form-field__input num"

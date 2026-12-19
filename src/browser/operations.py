@@ -4,7 +4,7 @@
 別の端末が先に書いていて送れなかったとき、最新を読み直した DB に対して `decide` で
 「当て直す／もう入っている／当てない」を決める。判定はその書き込みの中の 1 回だけで、後でやり直さない。
 
-- 追記だけの書き込み（`append`。決算日の手入力・配当 CSV の取り込み）は判定せずに当て直す。
+- 追記だけの書き込み（`append`。決算日の手入力）は判定せずに当て直す。
   二重は操作の番号（`applied_operations`）で防ぐ。
 - 編集・削除は、最新の対象が反映の前（`base_hash`）と同じときだけ当て直す。
 - 新しく足す操作は、最新に対象が無ければ当て直し、同じ中身が既にあれば保存済みとする。
@@ -50,7 +50,8 @@ ABSENT = "absent"
 PROMPT_GET_ROUTE = "GET /holdings/{ticker}/prompt"
 
 # ブラウザでは扱わない書き込み（Worker が 405 の画面「この操作はブラウザでは使えません」を返す）
-EXCLUDED_WRITES: frozenset[str] = frozenset({"POST /settings/imports/run"})
+# （CSV の取り込みを外したので、今は空）
+EXCLUDED_WRITES: frozenset[str] = frozenset()
 
 _FORM_CONTENT_TYPE = "application/x-www-form-urlencoded"
 _UNKNOWN_INSTRUMENT_KEY = ("instrument", "")
@@ -76,7 +77,6 @@ def _spec(template: str, policy: Policy, kind: str) -> tuple[str, RouteSpec]:
 ROUTES: dict[str, RouteSpec] = dict(
     (
         _spec("POST /holdings/{ticker}/earnings", "append", "earnings"),
-        _spec("POST /settings/imports/upload", "append", "dividends"),
         _spec("POST /settings/instruments/new/holding", "guarded", "new_holding"),
         _spec("POST /settings/instruments/new/candidate", "guarded", "new_candidate"),
         _spec("POST /settings/instruments/{instrument_id}/edit", "guarded", "edit_instrument"),
@@ -194,7 +194,7 @@ def target_hash(session: Session, target_key: str) -> str:
 
     ハッシュに入れるもの: 銘柄は `id`・`created_at`・`updated_at` を除く列／回答は `raw_text` だけ／
     運用ルールは `app_settings` の全行（主キーの順。API キーの列は除く）／3 社のリンクは `ai_service_links` の全行（主キーの順）。
-    追記だけの対象（決算日・配当）は判定に使わないので、ハッシュを持たず `"absent"` を返す。
+    追記だけの対象（決算日）は判定に使わないので、ハッシュを持たず `"absent"` を返す。
     """
     parts = json.loads(target_key)
     match parts:
@@ -210,7 +210,7 @@ def target_hash(session: Session, target_key: str) -> str:
         case ["settings", "ai-links"]:
             links = session.scalars(select(AiServiceLink).order_by(AiServiceLink.service)).all()
             return _canonical_hash([_row_values(r) for r in links]) if links else ABSENT
-        case ["earnings", _] | ["dividends"]:
+        case ["earnings", _]:
             return ABSENT
     raise ValueError(f"知らない対象: {target_key}")
 
@@ -306,8 +306,6 @@ def describe(
             return Described(
                 f"決算日の入力 {ticker}", spec.policy, "create", _key_text("earnings", ticker), ABSENT, {}
             )
-        case "dividends":
-            return Described("配当 CSV の取り込み", spec.policy, "create", _key_text("dividends"), ABSENT, {})
         case "new_holding" | "new_candidate":
             ticker = _ticker_from_new_form(spec.kind, content_type, body)
             head = "保有の登録" if spec.kind == "new_holding" else "候補の登録"

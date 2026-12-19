@@ -12,7 +12,7 @@
 //   {type: "set-price-key", id, key}（Twelve Data の API キーを登録する。結果は op-result {ok, reason, text}。P3 Task 9）/
 //   {type: "test", op, ...}（一式が test_hooks で、`boot` に test: true があるときだけ。?test=1 の試験の入口）
 // Worker → 殻: progress・ready・unlocked {mode}・unlock-failed {reason}・response {keepInput?}・asset-missing・
-//   network-error・fatal、P2 の save-status・halted・confirm-latest・need-new-passphrase・unsure-resolved・
+//   network-error・fatal、P2 の version-mismatch（メモリの DB の版が一式の期待と違う。保存せずに知らせる）・save-status・halted・confirm-latest・need-new-passphrase・unsure-resolved・
 //   taken-over・reopened・op-result・export-result、diag（外への通信の件数）・test-result・test-point、
 //   スナップショットの snapshot-reading・snapshot-verified（読み戻しの確かめが通った。P3）・snapshot-failed・snapshot-status（P1 の計画 Task 10）、
 //   P3 の data-missing（公開データが 1 つも使えない。起動を止める）・data-updated（公開データを替えた・上書きを当てた・判定を保存した）・

@@ -7,10 +7,17 @@
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from decimal import Decimal, InvalidOperation
+from datetime import date
+from decimal import Decimal
 
-from src.domain.labels import STRATEGY_LABEL
-from src.domain.types import Classification, SatelliteStrategy, SecurityKind
+from src.domain.clock import today_jst
+from src.domain.labels import ENTRY_PRICE_SOURCE_LABEL, STRATEGY_LABEL
+from src.domain.types import (
+    Classification,
+    EntryPriceSource,
+    SatelliteStrategy,
+    SecurityKind,
+)
 from src.storage.instruments_repo import StoredInstrument
 from src.view.nav import build_nav
 from src.view.sections import NavItem
@@ -20,8 +27,8 @@ NAME_FIELD = "name"
 KIND_FIELD = "kind"
 CLASSIFICATION_FIELD = "classification"
 STRATEGY_FIELD = "strategy"
-QUANTITY_FIELD = "quantity"
-COST_FIELD = "average_cost"
+ENTRY_DATE_FIELD = "entry_date"
+ENTRY_PRICE_FIELD = "entry_price"
 REASON_FIELD = "reason"
 THESIS_FIELD = "thesis"
 HOLD_FIELD = "hold_conditions"
@@ -30,11 +37,31 @@ EXIT_FIELD = "exit_reasons"
 
 _TICKER_RE = re.compile(r"^[A-Z0-9.]{1,10}$")
 _NAME_MAX = 100
-_AMOUNT_MAX = Decimal("1000000")
 _REASON_MAX = 200
 _NOTE_MAX = 2000
 
-_PAIR_ERROR = "数量と取得単価は両方入力するか、両方空にしてください"
+# 1 ドル = 1,000,000 マイクロ（`entry_price_micros` の単位）
+_MICROS = 1_000_000
+_MICROS_DECIMAL = Decimal(_MICROS)
+_ENTRY_PRICE_MAX = Decimal("1000000")
+_ENTRY_PRICE_MAX_SCALE = 4  # SBI の米国株の約定は小数 4 桁まで。4 桁ならマイクロに誤差なく入る
+_ENTRY_DATE_MIN = date(1990, 1, 1)
+
+# ⚠ どちらも ASCII だけを通す。`Decimal("１２３")` や `date.fromisoformat("20261219")` は
+# 全角の数字や別の書き方を黙って読んでしまい、入力の揺れが保存まで届くため。
+_ENTRY_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+_ENTRY_PRICE_RE = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)", re.ASCII)
+
+_DATE_REQUIRED = "買った日を入れてください"
+_DATE_FORMAT = "買った日を YYYY-MM-DD の形で入力してください"
+_DATE_FUTURE = "買った日は今日以前にしてください"
+_DATE_OLD = f"買った日は {_ENTRY_DATE_MIN.isoformat()} 以降にしてください"
+_PRICE_REQUIRED = "1株の買値を入れてください"
+_PRICE_NOT_NUMBER = "数値で入力してください"
+_PRICE_NOT_HALFWIDTH = "半角の数字で入力してください"
+_PRICE_ZERO = "0 より大きい金額を入力してください"
+_PRICE_MAX = "1,000,000 未満で入力してください"
+_PRICE_SCALE = "小数は4桁までです"
 
 
 @dataclass(frozen=True)
@@ -46,8 +73,10 @@ class InstrumentInput:
     kind: SecurityKind
     classification: Classification
     strategy: SatelliteStrategy | None = None
-    quantity: Decimal | None = None
-    average_cost: Decimal | None = None
+    # 買った日・1 株の買値（マイクロ単位の整数）・買値の出どころ。候補フォームでは 3 つとも None
+    entry_date: date | None = None
+    entry_price_micros: int | None = None
+    entry_price_source: EntryPriceSource | None = None
     # 区分・戦略を変えた理由。任意入力なので空を許す（設計書 2章）
     reason: str | None = None
     # 投資理由・継続条件・見直し条件・売却理由（自由文・任意。4a）
@@ -55,6 +84,13 @@ class InstrumentInput:
     hold_conditions: str | None = None
     review_conditions: str | None = None
     exit_reasons: str | None = None
+
+    @property
+    def entry_price(self) -> Decimal | None:
+        """リポジトリへ渡すドルの値（マイクロの整数からの正確な換算）。"""
+        if self.entry_price_micros is None:
+            return None
+        return Decimal(self.entry_price_micros) / _MICROS_DECIMAL
 
 
 def _parse_ticker(raw_value: str, errors: dict[str, str]) -> str | None:
@@ -149,39 +185,64 @@ def _parse_note(raw_value: str, field: str, errors: dict[str, str]) -> str | Non
     return text
 
 
-def _parse_amount(
-    raw_value: str,
-    field: str,
-    errors: dict[str, str],
-    *,
-    max_scale: int,
-    zero_error: str,
-    max_error: str,
-    scale_error: str,
-) -> Decimal | None:
-    """空欄は None（正常）。数量と単価では桁ルールと文言だけが違う。"""
+def _parse_entry_date(
+    raw_value: str, today: date, errors: dict[str, str]
+) -> date | None:
+    """買った日。空欄は None（正常。必須かどうかは呼び出し側が戦略で決める）。
+
+    `<input type="date">` が送る `YYYY-MM-DD` だけを読む。`1990-01-01` 以降・今日以前。
+    """
+    text = raw_value.strip()
+    if not text:
+        return None
+    if _ENTRY_DATE_RE.fullmatch(text) is None:
+        errors[ENTRY_DATE_FIELD] = _DATE_FORMAT
+        return None
+    try:
+        value = date(int(text[0:4]), int(text[5:7]), int(text[8:10]))
+    except ValueError:  # 2026-02-30・2026-13-01・0000-01-01 など
+        errors[ENTRY_DATE_FIELD] = _DATE_FORMAT
+        return None
+    if value < _ENTRY_DATE_MIN:
+        errors[ENTRY_DATE_FIELD] = _DATE_OLD
+        return None
+    if value > today:
+        errors[ENTRY_DATE_FIELD] = _DATE_FUTURE
+        return None
+    return value
+
+
+def _parse_entry_price(
+    raw_value: str, unchanged_micros: int | None, errors: dict[str, str]
+) -> int | None:
+    """1 株の買値（ドル）をマイクロの整数にする。空欄は None（正常）。
+
+    `0` より大きく `1,000,000` 未満・小数 4 桁まで。桁区切りのカンマは外して読む。
+    `unchanged_micros` は編集で今保存されている買値。同じ値のまま送られたときは、
+    4 桁より細かい値（参考値）でも拒まずに通す（触らない欄が保存を止めないように）。
+    """
     text = raw_value.strip().replace(",", "")
     if not text:
         return None
-    try:
-        value = Decimal(text)
-    except InvalidOperation:
-        errors[field] = "数値で入力してください"
+    if _ENTRY_PRICE_RE.fullmatch(text) is None:
+        errors[ENTRY_PRICE_FIELD] = (
+            _PRICE_NOT_NUMBER if text.isascii() else _PRICE_NOT_HALFWIDTH
+        )
         return None
-    if not value.is_finite():
-        errors[field] = "数値で入力してください"
-        return None
+    value = Decimal(text)
     if value <= 0:
-        errors[field] = zero_error
+        errors[ENTRY_PRICE_FIELD] = _PRICE_ZERO
         return None
-    if value >= _AMOUNT_MAX:
-        errors[field] = max_error
+    if value >= _ENTRY_PRICE_MAX:
+        errors[ENTRY_PRICE_FIELD] = _PRICE_MAX
         return None
-    # is_finite() 済みなので exponent は必ず int（型チェッカーは追えないので明示する）
-    if -int(value.as_tuple().exponent) > max_scale:
-        errors[field] = scale_error
+    if unchanged_micros is not None and value * _MICROS_DECIMAL == unchanged_micros:
+        return unchanged_micros
+    # 正規表現を通した有限の値なので exponent は必ず int（型チェッカーは追えないので明示する）
+    if -int(value.as_tuple().exponent) > _ENTRY_PRICE_MAX_SCALE:
+        errors[ENTRY_PRICE_FIELD] = _PRICE_SCALE
         return None
-    return value
+    return int(value * _MICROS_DECIMAL)
 
 
 @dataclass(frozen=True)
@@ -236,36 +297,81 @@ def _parse_common(
     )
 
 
+def _check_entry_required(
+    strategy: SatelliteStrategy | None,
+    entry_date: date | None,
+    entry_price_micros: int | None,
+    existing: StoredInstrument | None,
+    errors: dict[str, str],
+) -> None:
+    """戦略ごとの必須（判断 4・5）。値が入っていて誤りだった欄には重ねて言わない。
+
+    新規: 乗換戦略は買った日と買値、育成戦略は買った日、長期保有はどちらも任意。
+    編集: 買った日は空のまま保存できる（移行した銘柄のため）。乗換戦略の買値は、今買値のある銘柄では
+    空にできず、ほかの枠から付け替えるときは要る。今空の乗換戦略の銘柄は、空のまま保存できる。
+    """
+    if strategy is None:
+        return
+    if existing is None and entry_date is None and ENTRY_DATE_FIELD not in errors:
+        errors[ENTRY_DATE_FIELD] = _DATE_REQUIRED
+    if (
+        strategy is not SatelliteStrategy.ROTATION
+        or entry_price_micros is not None
+        or ENTRY_PRICE_FIELD in errors
+    ):
+        return
+    price_may_stay_empty = (
+        existing is not None
+        and existing.strategy is SatelliteStrategy.ROTATION
+        and existing.entry_price_micros is None
+    )
+    if not price_may_stay_empty:
+        errors[ENTRY_PRICE_FIELD] = _PRICE_REQUIRED
+
+
+def _entry_price_source(
+    entry_price_micros: int | None, existing: StoredInstrument | None
+) -> EntryPriceSource | None:
+    """買値を変えたら約定、変えなければ今の出どころのまま（判断 5）。"""
+    if entry_price_micros is None:
+        return None
+    if (
+        existing is not None
+        and existing.entry_price_micros == entry_price_micros
+        and existing.entry_price_source is not None
+    ):
+        return existing.entry_price_source
+    return EntryPriceSource.FILL
+
+
 def parse_holding_form(
     raw: Mapping[str, str],
+    *,
+    existing: StoredInstrument | None = None,
+    today: date | None = None,
 ) -> tuple[InstrumentInput | None, dict[str, str]]:
-    """保有フォーム。数量・単価は「両方入れるか両方空」（仕様 4章）。"""
+    """保有フォーム。買った日と 1 株の買値は戦略ごとに必須かどうかが違う（判断 4〜6）。
+
+    `existing` は編集のときの今の保存値（新規は None）。移行した銘柄は買った日が空のこと
+    があるので、編集では必須の当て方が変わる。`today` は試験で時計を固定するための引数。
+    """
     errors: dict[str, str] = {}
     common = _parse_common(raw, errors)
-    quantity = _parse_amount(
-        raw.get(QUANTITY_FIELD, ""),
-        QUANTITY_FIELD,
-        errors,
-        max_scale=4,
-        zero_error="0 より大きい数量を入力してください",
-        max_error="1,000,000 未満で入力してください",
-        scale_error="小数は4桁までです",
+    entry_date = _parse_entry_date(
+        raw.get(ENTRY_DATE_FIELD, ""), today or today_jst(), errors
     )
-    average_cost = _parse_amount(
-        raw.get(COST_FIELD, ""),
-        COST_FIELD,
+    entry_price_micros = _parse_entry_price(
+        raw.get(ENTRY_PRICE_FIELD, ""),
+        existing.entry_price_micros if existing is not None else None,
         errors,
-        max_scale=2,
-        zero_error="0 より大きい金額を入力してください",
-        max_error="1,000,000.00 未満で入力してください",
-        scale_error="小数は2桁までです",
     )
-    if (
-        (quantity is None) != (average_cost is None)
-        and QUANTITY_FIELD not in errors
-        and COST_FIELD not in errors
-    ):
-        errors[QUANTITY_FIELD] = _PAIR_ERROR
+    _check_entry_required(
+        common.strategy if common is not None else None,
+        entry_date,
+        entry_price_micros,
+        existing,
+        errors,
+    )
     if errors or common is None:
         return None, errors
     return (
@@ -275,8 +381,9 @@ def parse_holding_form(
             kind=common.kind,
             classification=common.classification,
             strategy=common.strategy,
-            quantity=quantity,
-            average_cost=average_cost,
+            entry_date=entry_date,
+            entry_price_micros=entry_price_micros,
+            entry_price_source=_entry_price_source(entry_price_micros, existing),
             reason=common.reason,
             thesis=common.thesis,
             hold_conditions=common.hold_conditions,
@@ -290,7 +397,7 @@ def parse_holding_form(
 def parse_candidate_form(
     raw: Mapping[str, str],
 ) -> tuple[InstrumentInput | None, dict[str, str]]:
-    """候補フォーム。数量・単価の欄は無い（仕様 3-2）。"""
+    """候補フォーム。買った日・買値の欄は無い（仕様 3-2）。"""
     errors: dict[str, str] = {}
     common = _parse_common(raw, errors)
     if errors or common is None:
@@ -330,6 +437,16 @@ STRATEGY_OPTIONS: tuple[StrategyOption, ...] = (
 )
 
 
+# 買った日・買値の補足（登録は必須の決まり、編集は移行した銘柄が空のまま保存できる決まり）
+ENTRY_DATE_NOTE_NEW = "乗換戦略と育成戦略では必須。長期保有は空でも保存できます"
+ENTRY_DATE_NOTE_EDIT = "空のままでも保存できます（乗換戦略と育成戦略は、分かれば入れてください）"
+ENTRY_PRICE_NOTE_NEW = "乗換戦略では必須。小数は4桁まで。SBI 証券の約定の値を入れます"
+ENTRY_PRICE_NOTE_EDIT = (
+    "乗換戦略で買値が入っている銘柄は空にできません（空だった銘柄は空のまま保存できます）。"
+    "小数は4桁まで。SBI 証券の約定の値を入れます"
+)
+
+
 @dataclass(frozen=True)
 class InstrumentFormView:
     """登録・編集フォーム1枚分。値は文字列のまま持つ（再表示で入力を保持）。"""
@@ -337,7 +454,7 @@ class InstrumentFormView:
     nav: tuple[NavItem, ...]
     title: str
     action: str
-    show_amounts: bool
+    show_entry: bool
     classification_label: str
     ticker_value: str = ""
     name_value: str = ""
@@ -345,8 +462,10 @@ class InstrumentFormView:
     classification_value: str = ""
     strategy_value: str = ""
     strategy_options: tuple[StrategyOption, ...] = STRATEGY_OPTIONS
-    quantity_value: str = ""
-    cost_value: str = ""
+    entry_date_value: str = ""
+    entry_price_value: str = ""
+    # 買値の出どころの表示名。約定でない（参考の）ときだけ入れる。約定・買値なしは None
+    entry_source_label: str | None = None
     reason_value: str = ""
     # 投資理由・継続条件・見直し条件・売却理由（自由文・任意。4a）。
     # reason と違い新規登録でも常に出す
@@ -358,34 +477,46 @@ class InstrumentFormView:
     show_reason: bool = False
     errors: Mapping[str, str] = field(default_factory=dict)
     delete_path: str | None = None
+    # 買った日・買値の補足。登録と編集で必須の当て方が違うので文も分ける
+    entry_date_note: str = ENTRY_DATE_NOTE_NEW
+    entry_price_note: str = ENTRY_PRICE_NOTE_NEW
 
 
 def build_instrument_form(
     *,
     title: str,
     action: str,
-    show_amounts: bool,
+    show_entry: bool,
     classification_label: str,
     values: Mapping[str, str],
     errors: Mapping[str, str] | None = None,
     delete_path: str | None = None,
     current_path: str = "/settings",
     show_reason: bool = False,
+    entry_price_source: EntryPriceSource | None = None,
 ) -> InstrumentFormView:
-    """GET（values=現在値 or 空）と POST 再表示（values=生入力）の両方を担う。"""
+    """GET（values=現在値 or 空）と POST 再表示（values=生入力）の両方を担う。
+
+    `entry_price_source` は編集のときの今の出どころ（新規は None）。約定でなければ表示名を添える。
+    """
     return InstrumentFormView(
         nav=build_nav(current_path),
         title=title,
         action=action,
-        show_amounts=show_amounts,
+        show_entry=show_entry,
         classification_label=classification_label,
         ticker_value=values.get(TICKER_FIELD, ""),
         name_value=values.get(NAME_FIELD, ""),
         kind_value=values.get(KIND_FIELD, ""),
         classification_value=values.get(CLASSIFICATION_FIELD, ""),
         strategy_value=values.get(STRATEGY_FIELD, ""),
-        quantity_value=values.get(QUANTITY_FIELD, ""),
-        cost_value=values.get(COST_FIELD, ""),
+        entry_date_value=values.get(ENTRY_DATE_FIELD, ""),
+        entry_price_value=values.get(ENTRY_PRICE_FIELD, ""),
+        entry_source_label=(
+            ENTRY_PRICE_SOURCE_LABEL[entry_price_source]
+            if entry_price_source not in (None, EntryPriceSource.FILL)
+            else None
+        ),
         reason_value=values.get(REASON_FIELD, ""),
         thesis_value=values.get(THESIS_FIELD, ""),
         hold_value=values.get(HOLD_FIELD, ""),
@@ -394,7 +525,22 @@ def build_instrument_form(
         show_reason=show_reason,
         errors=dict(errors) if errors else {},
         delete_path=delete_path,
+        # 理由欄を出すのは編集のときだけ（上の show_reason のコメント）
+        entry_date_note=ENTRY_DATE_NOTE_EDIT if show_reason else ENTRY_DATE_NOTE_NEW,
+        entry_price_note=ENTRY_PRICE_NOTE_EDIT if show_reason else ENTRY_PRICE_NOTE_NEW,
     )
+
+
+def _format_entry_price(micros: int) -> str:
+    """買値のプリフィル。普通は小数 2 桁（100.50）、細かい値は丸めずにそのまま（123.4567）。
+
+    ⚠ 丸めると、保存のたびに買値が黙って変わる。
+    """
+    value = Decimal(micros) / _MICROS_DECIMAL
+    two_places = value.quantize(Decimal("0.01"))
+    if two_places == value:
+        return f"{two_places:.2f}"
+    return format(value.normalize(), "f")
 
 
 def values_from_stored(stored: StoredInstrument) -> dict[str, str]:
@@ -405,9 +551,13 @@ def values_from_stored(stored: StoredInstrument) -> dict[str, str]:
         KIND_FIELD: stored.kind.value,
         CLASSIFICATION_FIELD: stored.classification.value,
         STRATEGY_FIELD: stored.strategy.value if stored.strategy is not None else "",
-        QUANTITY_FIELD: str(stored.quantity) if stored.quantity is not None else "",
-        COST_FIELD: (
-            f"{stored.average_cost:.2f}" if stored.average_cost is not None else ""
+        ENTRY_DATE_FIELD: (
+            stored.entry_date.isoformat() if stored.entry_date is not None else ""
+        ),
+        ENTRY_PRICE_FIELD: (
+            _format_entry_price(stored.entry_price_micros)
+            if stored.entry_price_micros is not None
+            else ""
         ),
         THESIS_FIELD: stored.thesis if stored.thesis is not None else "",
         HOLD_FIELD: stored.hold_conditions if stored.hold_conditions is not None else "",

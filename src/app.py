@@ -29,7 +29,6 @@ from src.routes import (
     history,
     holdings,
     home,
-    imports,
     instruments,
     prompts,
     screening,
@@ -269,7 +268,6 @@ app.include_router(home.router)
 app.include_router(holdings.router)
 app.include_router(prompts.router)
 app.include_router(settings.router)
-app.include_router(imports.router)
 app.include_router(instruments.router)
 app.include_router(screening.router)
 app.include_router(history.router)

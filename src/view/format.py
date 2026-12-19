@@ -34,6 +34,23 @@ def money(value: Decimal) -> str:
     return f"{sign}${abs(amount):,.2f}"
 
 
+_UNIT_PRICE_MAX = Decimal("0.0001")
+
+
+def unit_price(value: Decimal) -> str:
+    """1 株の値段。$270.00 / $270.1234。ふつうは小数 2 桁、細かい値は 4 桁まで（末尾の 0 は落とす）。
+
+    SBI の米国株の約定は小数 4 桁まで出る。2 桁に丸めると、SBI と同じ値を入れたのに違う値に見える
+    （999999.9999 が「$1,000,000.00」になる）。編集の欄のプリフィル（`instruments_form._format_entry_price`）と同じ桁。
+    """
+    amount = value.quantize(_UNIT_PRICE_MAX, rounding=ROUND_HALF_UP)
+    sign = MINUS if amount < 0 else ""
+    amount = abs(amount)
+    if amount == amount.quantize(_CENT):
+        return f"{sign}${amount:,.2f}"
+    return f"{sign}${amount.normalize():,f}"
+
+
 def signed_money(value: Decimal) -> str:
     """+$1,983.00 / −$204.00。符号を必ず付ける。"""
     amount = _to_cents(value)

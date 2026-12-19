@@ -2,10 +2,12 @@
 
 「どの順に並ぶか」は表示の都合ではなく規則を持つ計算なので、ドメインに置く。
 
-規則は3つだけ。
+規則は2つだけ。
 1. 欠損は常に末尾（昇順でも降順でも）
 2. 同値はティッカーの昇順（読み込むたびに並びが入れ替わらないようにする）
-3. 上限使用率はサテライトにしか無い（コアは値が出ないので末尾）
+
+保有の軸は「既定の並び（ティッカー順）」と「買値からの %」の2つ。金額・上限・
+配当利回りの軸は外した（分析特化への作り直し）。
 
 向きは軸ごとに固定し、昇降の切り替えを作らない。どの軸にも役に立つ向きが
 1つしかなく、切り替えを付けるとURLの状態とテストの組み合わせが倍になるだけ。
@@ -18,19 +20,15 @@ from decimal import Decimal
 from enum import StrEnum
 
 from src.domain.candidate import buy_price_gap
-from src.domain.satellite import satellite_usage
-from src.domain.screen_state import satellite_cost_basis
-from src.domain.types import Candidate, Holding, Settings
-from src.domain.valuation import value_holding
+from src.domain.entry import holding_pct_from_entry
+from src.domain.types import Candidate, Holding
 
 
 class HoldingSort(StrEnum):
     """保有節の並べ替えの軸。値がそのまま URL のクエリに入る。"""
 
-    VALUE = "value"
-    GAIN_RATIO = "gain_ratio"
-    YIELD = "yield"
-    USAGE = "usage"
+    DEFAULT = "default"
+    GAIN_RATIO = "gain_ratio"  # 買値からの %
 
 
 class CandidateSort(StrEnum):
@@ -40,14 +38,12 @@ class CandidateSort(StrEnum):
     YIELD = "yield"
 
 
-HOLDING_SORT_DEFAULT = HoldingSort.VALUE
+HOLDING_SORT_DEFAULT = HoldingSort.DEFAULT
 CANDIDATE_SORT_DEFAULT = CandidateSort.GAP
 
 HOLDING_SORT_LABEL: dict[HoldingSort, str] = {
-    HoldingSort.VALUE: "評価額",
-    HoldingSort.GAIN_RATIO: "損益率",
-    HoldingSort.YIELD: "利回り",
-    HoldingSort.USAGE: "上限",
+    HoldingSort.DEFAULT: "既定の並び",
+    HoldingSort.GAIN_RATIO: "買値からの %",
 }
 
 CANDIDATE_SORT_LABEL: dict[CandidateSort, str] = {
@@ -76,21 +72,11 @@ def parse_candidate_sort(value: str | None) -> CandidateSort:
         return CANDIDATE_SORT_DEFAULT
 
 
-def _holding_value(
-    holding: Holding, key: HoldingSort, settings: Settings
-) -> Decimal | None:
-    valuation = value_holding(holding)
-    if key is HoldingSort.VALUE:
-        return valuation.market_value
+def _holding_value(holding: Holding, key: HoldingSort) -> Decimal | None:
+    # DEFAULT は値で並べない（全員が同値になり、ティッカー順だけが効く）
     if key is HoldingSort.GAIN_RATIO:
-        return valuation.gain_ratio
-    if key is HoldingSort.YIELD:
-        return holding.dividend_yield
-    # USAGE。コア銘柄は strategy が None なので値が出ず、末尾へ行く
-    if holding.strategy is None:
-        return None
-    limit = settings.limit_for(holding.strategy)
-    return satellite_usage(satellite_cost_basis(holding), limit).ratio
+        return holding_pct_from_entry(holding)
+    return Decimal("0")
 
 
 def _candidate_value(candidate: Candidate, key: CandidateSort) -> Decimal | None:
@@ -125,18 +111,13 @@ def _ordered[T](
     return tuple(sorted(items, key=sort_key))
 
 
-def sort_holdings(
-    holdings: Sequence[Holding], key: HoldingSort, settings: Settings
-) -> tuple[Holding, ...]:
-    """保有節の並べ替え。上限は銘柄の戦略ごとに引く（設計書 4-5）。
-
-    使用率は % なので、上限が違う銘柄同士でも比較できる。
-    """
+def sort_holdings(holdings: Sequence[Holding], key: HoldingSort) -> tuple[Holding, ...]:
+    """保有節の並べ替え。既定はティッカー順、買値からの % は大きいほうが上。"""
     return _ordered(
         holdings,
-        lambda h: _holding_value(h, key, settings),
+        lambda h: _holding_value(h, key),
         lambda h: h.ticker,
-        ascending=False,  # 保有側に昇順の軸は無い（どれも「大きいほうが上」）
+        ascending=False,  # 保有側に昇順の軸は無い（「大きいほうが上」）
     )
 
 

@@ -17,6 +17,9 @@
   <p><a class="prompt-link" href="{{ view.prompt_href }}">AI に聞く ▸</a></p>
   <p class="value-row"><span class="sub">種類</span><span class="num">{{ view.kind_text }}</span></p>
   <p class="value-row"><span class="sub">区分</span><span class="num">{{ view.classification_text }}</span></p>
+  {% for label, value in view.entry_rows %}
+  <p class="value-row"><span class="sub">{{ label }}</span>{{ ui.row_value(value) }}</p>
+  {% endfor %}
 </header>
 
 {% if quarantine_text %}

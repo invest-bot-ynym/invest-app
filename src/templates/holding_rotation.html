@@ -15,6 +15,9 @@
   <h1 class="screen-head__title">{{ view.ticker }}</h1>
   <p class="sub">{{ view.name }}</p>
   <p><a class="prompt-link" href="{{ view.prompt_href }}">AI に聞く ▸</a></p>
+  {% for label, value in view.entry_rows %}
+  <p class="value-row"><span class="sub">{{ label }}</span>{{ ui.row_value(value) }}</p>
+  {% endfor %}
 </header>
 
 {% if quarantine_text %}
@@ -260,7 +263,7 @@
   <p class="value-row"><span class="sub">逆指値候補</span><span class="num">{{ view.evidence.stop_price_text }}</span></p>
   <p class="note">根拠: {{ view.evidence.stop_basis_text }}</p>
   <p class="value-row"><span class="sub">現在値からの率</span><span class="num">{{ view.evidence.stop_pct_from_close_text }}</span></p>
-  <p class="value-row"><span class="sub">取得単価比</span><span class="num">{{ view.evidence.stop_pct_vs_cost_text }}</span></p>
+  <p class="value-row"><span class="sub">買値比</span><span class="num">{{ view.evidence.stop_pct_vs_cost_text }}</span></p>
 
   <p class="value-row"><span class="sub">決算日</span><span class="num">{{ view.evidence.earnings_date_text }}</span></p>
   <p class="value-row"><span class="sub">決算までの営業日数</span><span class="num">{{ view.evidence.earnings_days_text }}</span></p>

@@ -287,6 +287,13 @@ body {
   margin: 4px 0;
 }
 
+/* 判定の保留の知らせは 1 文まるごとのバッジ（`? 2026-12-02 から判定を保留しています（日足が取れていません）`）。
+   home.css の `.value-row .badge` の nowrap（短い語のバッジ向け）が掛かると、360px 幅で 15px 横にはみ出した
+   （2026-12-19）。この行だけ折り返しを許す（詳細度を上げて home.css の指定に勝たせる） */
+.value-row[data-section="rotation_held"] .badge {
+  white-space: normal;
+}
+
 /* バー。幅と色は Python が決めた値をそのまま使う。地は surface-alt */
 .bar {
   overflow: hidden;
