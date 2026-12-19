@@ -1,0 +1,291 @@
+{
+ "info": {
+  "abi_version": "2026_0",
+  "arch": "wasm32",
+  "platform": "emscripten_5_0_3",
+  "python": "3.14.2"
+ },
+ "packages": {
+  "annotated-doc": {
+   "depends": [],
+   "file_name": "annotated_doc-0.0.4-py3-none-any.whl",
+   "imports": [
+    "annotated_doc"
+   ],
+   "install_dir": "site",
+   "name": "annotated-doc",
+   "package_type": "package",
+   "sha256": "bd8a65589ba73f155b4a9a837deadf93a4d63c109c9153abdd607cd4efce856c",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "0.0.4"
+  },
+  "annotated-types": {
+   "depends": [],
+   "file_name": "annotated_types-0.8.0-py3-none-any.whl",
+   "imports": [
+    "annotated_types"
+   ],
+   "install_dir": "site",
+   "name": "annotated-types",
+   "package_type": "package",
+   "sha256": "7b7a2709e6e43ad07772e45e97ac8ae60d7e31d35b6b04837921428787c8e06e",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "0.8.0"
+  },
+  "anyio": {
+   "depends": [
+    "idna"
+   ],
+   "file_name": "anyio-4.14.2-py3-none-any.whl",
+   "imports": [
+    "anyio"
+   ],
+   "install_dir": "site",
+   "name": "anyio",
+   "package_type": "package",
+   "sha256": "7694a0efed529524c4768edfed1fb4b0e1118b59205a3e92848689bed0e21ac7",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "4.14.2"
+  },
+  "cffi": {
+   "depends": [
+    "pycparser"
+   ],
+   "file_name": "cffi-2.0.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+   "imports": [
+    "cffi"
+   ],
+   "install_dir": "site",
+   "name": "cffi",
+   "package_type": "package",
+   "sha256": "755b9b3fecb0fa0d2e431fb9fbd9cd6b43d4b72651fbe716dfada3d04af30144",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "2.0.0"
+  },
+  "cryptography": {
+   "depends": [
+    "cffi"
+   ],
+   "file_name": "cryptography-47.0.0-cp314-abi3-pyemscripten_2026_0_wasm32.whl",
+   "imports": [
+    "cryptography"
+   ],
+   "install_dir": "site",
+   "name": "cryptography",
+   "package_type": "package",
+   "sha256": "6d34fae95439e96d4c9c1659e39b81cf2765059a2990a9e7d27685ab56413202",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "47.0.0"
+  },
+  "fastapi": {
+   "depends": [
+    "annotated-doc",
+    "pydantic",
+    "starlette",
+    "typing-extensions",
+    "typing-inspection"
+   ],
+   "file_name": "fastapi-0.140.7-py3-none-any.whl",
+   "imports": [
+    "fastapi"
+   ],
+   "install_dir": "site",
+   "name": "fastapi",
+   "package_type": "package",
+   "sha256": "ee05acf939e212bef7fe5eb7307ca71baba3846ea485da3782f9561db1bf8916",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "0.140.7"
+  },
+  "idna": {
+   "depends": [],
+   "file_name": "idna-3.18-py3-none-any.whl",
+   "imports": [
+    "idna"
+   ],
+   "install_dir": "site",
+   "name": "idna",
+   "package_type": "package",
+   "sha256": "c67f3b8c857eedf8fd511cf5a9ac98d77042fdb359d187f76963ab56d7191832",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "3.18"
+  },
+  "jinja2": {
+   "depends": [
+    "markupsafe"
+   ],
+   "file_name": "jinja2-3.1.6-py3-none-any.whl",
+   "imports": [
+    "jinja2"
+   ],
+   "install_dir": "site",
+   "name": "jinja2",
+   "package_type": "package",
+   "sha256": "16cb7b1846bf6ad8636e717b0d2895ffdb2a1778d0eafc0b06bbcf4370aacc3d",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "3.1.6"
+  },
+  "markupsafe": {
+   "depends": [],
+   "file_name": "markupsafe-3.0.3-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+   "imports": [
+    "markupsafe"
+   ],
+   "install_dir": "site",
+   "name": "MarkupSafe",
+   "package_type": "package",
+   "sha256": "e6421676af249f8d324dba89c92036aec3ddbc9c9aa9d49a591e05687b12fee7",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "3.0.3"
+  },
+  "pycparser": {
+   "depends": [],
+   "file_name": "pycparser-3.12-py3-none-any.whl",
+   "imports": [
+    "pycparser"
+   ],
+   "install_dir": "site",
+   "name": "pycparser",
+   "package_type": "package",
+   "sha256": "a6691b88ccc8a13a398ab9ecd556aaef73bb85d03377d030eceb4a151962a67b",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "3.12"
+  },
+  "pydantic": {
+   "depends": [
+    "annotated-types",
+    "pydantic-core",
+    "typing-extensions",
+    "typing-inspection"
+   ],
+   "file_name": "pydantic-2.12.5-py3-none-any.whl",
+   "imports": [
+    "pydantic"
+   ],
+   "install_dir": "site",
+   "name": "pydantic",
+   "package_type": "package",
+   "sha256": "ca11fb37ed0ec55cc7d77cba6a449044aededc3ee7d6fc285ad6cdeb896106b8",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "2.12.5"
+  },
+  "pydantic-core": {
+   "depends": [
+    "typing-extensions"
+   ],
+   "file_name": "pydantic_core-2.41.5-cp314-cp314-pyemscripten_2026_0_wasm32.whl",
+   "imports": [
+    "pydantic_core"
+   ],
+   "install_dir": "site",
+   "name": "pydantic_core",
+   "package_type": "package",
+   "sha256": "01f8c137cab55d648094614dd78792b42935baf9e9bccdda8940025b67436f75",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "2.41.5"
+  },
+  "python-multipart": {
+   "depends": [],
+   "file_name": "python_multipart-0.0.32-py3-none-any.whl",
+   "imports": [
+    "multipart",
+    "python_multipart"
+   ],
+   "install_dir": "site",
+   "name": "python-multipart",
+   "package_type": "package",
+   "sha256": "5fa4e7bf3baef42dc7b7acd1cf44ff8612fa0bfe698164846119d29493bb04f9",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "0.0.32"
+  },
+  "sqlalchemy": {
+   "depends": [
+    "typing-extensions"
+   ],
+   "file_name": "sqlalchemy-2.0.59-py3-none-any.whl",
+   "imports": [
+    "sqlalchemy"
+   ],
+   "install_dir": "site",
+   "name": "sqlalchemy",
+   "package_type": "package",
+   "sha256": "9130bbff038864e1f6ac14bb0c876344316e481d46984f8be283f4ec150944f0",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "2.0.59"
+  },
+  "starlette": {
+   "depends": [
+    "anyio"
+   ],
+   "file_name": "starlette-1.3.1-py3-none-any.whl",
+   "imports": [
+    "starlette"
+   ],
+   "install_dir": "site",
+   "name": "starlette",
+   "package_type": "package",
+   "sha256": "f331c19413c5a73c311fa7797ef9dcf8b8e22ba2286819e5b3eb4e066c5d9184",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "1.3.1"
+  },
+  "typing-extensions": {
+   "depends": [],
+   "file_name": "typing_extensions-4.16.0-py3-none-any.whl",
+   "imports": [
+    "typing_extensions"
+   ],
+   "install_dir": "site",
+   "name": "typing-extensions",
+   "package_type": "package",
+   "sha256": "c25dd870d7afda4a1958f76264cc4e708553dc8a0936715ba841af8a622d640f",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "4.16.0"
+  },
+  "typing-inspection": {
+   "depends": [
+    "typing-extensions"
+   ],
+   "file_name": "typing_inspection-0.4.2-py3-none-any.whl",
+   "imports": [
+    "typing_inspection"
+   ],
+   "install_dir": "site",
+   "name": "typing-inspection",
+   "package_type": "package",
+   "sha256": "2152402de601f44b5574efca7609b71891d2b3527f579676e794853e7bfb4c56",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "0.4.2"
+  },
+  "tzdata": {
+   "depends": [],
+   "file_name": "tzdata-2026.3-py2.py3-none-any.whl",
+   "imports": [
+    "tzdata"
+   ],
+   "install_dir": "site",
+   "name": "tzdata",
+   "package_type": "package",
+   "sha256": "410b3baebd363f999b4abc87af545d12490e35a57098b847f9be446b31ce0232",
+   "tool": {},
+   "unvendored_tests": false,
+   "version": "2026.3"
+  }
+ },
+ "tool": {}
+}

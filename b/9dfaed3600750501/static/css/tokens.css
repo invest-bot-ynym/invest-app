@@ -1,0 +1,148 @@
+/* デザイントークン。色はこのファイルにだけ書く。
+   他の CSS に生の色値を書かないこと（tests/test_css_tokens.py が落ちる）。
+   値の出所は docs/design/DESIGN_TOKENS.md。 */
+
+/* 数値の桁揃えを保証するため、等幅フォントを同梱する。
+   外部から読み込むと、通信できない環境で別の書体に置き換わり桁が崩れる。
+   ライセンスは SIL OFL 1.1（fonts/OFL.txt）。 */
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../fonts/JetBrainsMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../fonts/JetBrainsMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+
+/* 見出し用の明朝。逆転裁判6 は明朝を主体に、書道系をアクセントに使っている
+   （平成明朝体・極太明朝体・隷書体・龍門石碑体）。宋朝寄りの古い骨格を持つ
+   Zen Old Mincho が、その系統でいちばん近い。
+
+   **見出しに出る文字だけを抜き出して同梱している**（丸ごとだと 5.3MB ある）。
+   文字の集め方と作り直しの手順は tools/subset_font.py。
+   **新しい見出し文言を足したら作り直すこと**（忘れても tests/test_heading_font.py が落ちる）。
+   ライセンスは SIL OFL 1.1（fonts/OFL-ZenOldMincho.txt）。
+
+   **同梱するのは 900（Black）だけ**。700 は 11px のナビ・チップで使っていたが、
+   暗い地で横画が飛ぶためゴシックへ移した（2026-08-13）。
+
+   font-display: swap にしているのは、読み込み前でもシステムの明朝で
+   読めるようにするため。数値と違って桁揃えを担わないので、
+   一瞬入れ替わっても実害がない（等幅は block のままにしてある）。 */
+@font-face {
+  font-family: "Zen Old Mincho";
+  src: url("../fonts/ZenOldMincho-Black-subset.woff2") format("woff2");
+  font-weight: 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* 背景の3層。影は使わず、明るさの差だけで階層を表す（法廷ネイビー）。
+     2026-08-13 に一段沈めた。地が暗くなるぶん、全色の比は上がっている */
+  --background: #05080f;
+  --surface: #0a1020;
+  --surface-alt: #0f1730;
+
+  /* 文字 */
+  --text-primary: #f4efe0;
+  --text-secondary: #9aa3b2;
+
+  /* 真鍮。押せるかどうかは色ではなく形で決まる（DESIGN_TOKENS.md「金の使い分け」） */
+  --gold: #d4af37;
+  --gold-dim: rgba(212, 175, 55, 0.45);
+
+  /* 罫。濃さは2段階だけにする。3段階にすると格子が濁る
+     （docs/specs/2026-08-13-court-record-subtraction-design.md 4章）。
+     --gold-dim（0.45）は罫には使わない。試作で採ったのは 0.34 で、
+     0.45 では格子が強すぎた */
+  --gold-rule: rgba(212, 175, 55, 0.34); /* 節の横罫・トンボ・四隅の鉤 */
+  --gold-line: rgba(212, 175, 55, 0.16); /* 画面を縦に貫く罫 */
+  --divider: rgba(244, 239, 224, 0.08); /* 行と行の区切り */
+
+  /* 地の布目。色を増やさず、金と象牙の極薄の斜線を2枚重ねる。
+     **生の色値を書けるのは tokens.css だけ**なので、グラデーションごと
+     トークンにしてここへ置く（tests/test_css_tokens.py が他の CSS の
+     rgba() を一律で違反にするため）。実機で強すぎたら不透明度を下げる */
+  --weave:
+    repeating-linear-gradient(
+      45deg,
+      rgba(212, 175, 55, 0.016) 0 2px,
+      transparent 2px 5px
+    ),
+    repeating-linear-gradient(
+      -45deg,
+      rgba(244, 239, 224, 0.012) 0 3px,
+      transparent 3px 7px
+    );
+
+  /* 運用区分は「暗い塗り」。CORE＝御剣ワインレッド、SATELLITE＝成歩堂ブルー。
+     損益も赤と青を使うので、色相ではなく層（塗り／文字）と明度で分ける
+     （docs/specs/2026-08-11-court-record-world-first-design.md 2章）。
+     **金の細枠を添えるのは凡例のチップだけ**（2026-08-13）。バーと背表紙は
+     枠を外した——4px のバーに 1px の枠は入らず、背表紙は枠で囲わない方針のため。
+     区分の必守経路は「位置」と「文字」なので、枠が無くても情報は落ちない。 */
+  --core: #721d28;
+  --satellite: #1d3c72;
+
+  /* 損益は日本式（利益が赤、損失が青）。向きは SBI証券アプリに合わせ、
+     色味は法廷の対決構図から起こす。利益＝御剣の緋、損失＝成歩堂の青 */
+  --gain: #df6877;
+  --loss: #5e91d9;
+
+  --warning: #e0793e; /* 注意・人の確認が必要。システムエラーには使わない（? / neutral） */
+  --neutral: #8291a6;
+
+  /* 塗りの上に置く文字。前景と背景が入れ替わるので暗色になる */
+  --on-fill: #231a05; /* gold / warning の塗りの上 */
+  --on-segment: #f4efe0; /* core / satellite の暗い塗りの上に置く文字（象牙） */
+
+  /* 書体は3つの役割で分ける。
+     読む文字はシステムのゴシック、数値は同梱の等幅、見出しは同梱の明朝。
+     **銘柄名を明朝にしないこと。** 長いカタカナ（サンプル・セミコンダクター・ホールディングス）が
+     読みにくくなる。世界観は見出しで作り、情報は読みやすさを優先する */
+  --font-sans: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI",
+    Meiryo, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono",
+    Consolas, Menlo, monospace;
+  /* 見出し・ナビ・区分チップ。同梱が届く前はシステムの明朝で代替する */
+  --font-serif: "Zen Old Mincho", "Hiragino Mincho ProN", "Yu Mincho", "YuMincho",
+    "Noto Serif JP", serif;
+
+  /* 余白・寸法。節の間隔は実測の中央値（52px）。左右は縦罫の内側に
+     余白を作るため 26px（罫は --rule-inset = 11px の位置） */
+  --gutter: 26px;
+  --gap-card: 12px;
+  --pad-card: 16px;
+  --gap-section: 52px;
+  --nav-height: 76px;
+  --content-bottom: 100px;
+  /* バーは塗りではなく線に近づける。4px に金の縁（1px）は入らない */
+  --bar-height: 4px;
+  --bar-height-sm: 3px;
+  --tap-min: 44px;
+  --rule-inset: 11px;
+
+  /* グラフ（3d・サーバー側 SVG）。新しい色値は作らず、既存の色を役割の名前で参照するだけ
+     （`docs/specs/2026-09-24-3d-charts-design.md` 2-4）。塗りは chart.css がクラスで付ける */
+  --chart-grid: var(--gold-rule);
+  --chart-axis-text: var(--text-secondary);
+  --chart-close: var(--text-primary);
+  --chart-sma50: var(--gold);
+  --chart-sma200: var(--neutral);
+  --chart-volume: var(--neutral);
+  --chart-stop: var(--loss);
+  --chart-marker: var(--text-secondary);
+  --chart-score: var(--gold);
+  --chart-bar: var(--gold);
+  --chart-bar-negative: var(--loss);
+}

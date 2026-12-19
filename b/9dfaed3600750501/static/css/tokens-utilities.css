@@ -1,0 +1,221 @@
+/* トークン名のクラス。テンプレートの style="color: var(--…)" の置き換え。
+   ブラウザ版の CSP（style-src 'self'）ではインラインの style 属性が効かないため、
+   色・高さをクラスで当てる。値は tokens.css の変数を指すだけで、色値は書かない。
+
+   !important は、元のインラインの style が、どの CSS の規則よりも強かったのと
+   同じ強さにするために付ける（見た目を 1px も変えないため）。
+   このファイルは base.html で、ほかの CSS より後に読む。
+
+   区分色（core / satellite）は塗り専用なので .fg- は作らない
+   （tests/test_css_tokens.py の test_segment_colors_are_never_used_as_text）。
+   名前の一覧と網羅は tests/test_templates_no_inline_style.py が確かめる。 */
+
+/* --- 文字色 -------------------------------------------------------------- */
+
+.fg-text-primary {
+  color: var(--text-primary) !important;
+}
+.fg-text-secondary {
+  color: var(--text-secondary) !important;
+}
+.fg-gold {
+  color: var(--gold) !important;
+}
+.fg-gain {
+  color: var(--gain) !important;
+}
+.fg-loss {
+  color: var(--loss) !important;
+}
+.fg-warning {
+  color: var(--warning) !important;
+}
+.fg-neutral {
+  color: var(--neutral) !important;
+}
+.fg-on-fill {
+  color: var(--on-fill) !important;
+}
+.fg-on-segment {
+  color: var(--on-segment) !important;
+}
+
+/* --- 背景（background の一括指定。凡例のチップ） -------------------------- */
+
+.bg-background {
+  background: var(--background) !important;
+}
+.bg-surface {
+  background: var(--surface) !important;
+}
+.bg-surface-alt {
+  background: var(--surface-alt) !important;
+}
+.bg-text-primary {
+  background: var(--text-primary) !important;
+}
+.bg-text-secondary {
+  background: var(--text-secondary) !important;
+}
+.bg-gold {
+  background: var(--gold) !important;
+}
+.bg-gain {
+  background: var(--gain) !important;
+}
+.bg-loss {
+  background: var(--loss) !important;
+}
+.bg-warning {
+  background: var(--warning) !important;
+}
+.bg-neutral {
+  background: var(--neutral) !important;
+}
+.bg-on-fill {
+  background: var(--on-fill) !important;
+}
+.bg-on-segment {
+  background: var(--on-segment) !important;
+}
+.bg-core {
+  background: var(--core) !important;
+}
+.bg-satellite {
+  background: var(--satellite) !important;
+}
+.bg-gold-rule {
+  background: var(--gold-rule) !important;
+}
+.bg-gold-line {
+  background: var(--gold-line) !important;
+}
+.bg-divider {
+  background: var(--divider) !important;
+}
+.bg-gold-dim {
+  background: var(--gold-dim) !important;
+}
+
+/* --- 背景色（background-color だけ。区分チップ） -------------------------- */
+
+.bgc-background {
+  background-color: var(--background) !important;
+}
+.bgc-surface {
+  background-color: var(--surface) !important;
+}
+.bgc-surface-alt {
+  background-color: var(--surface-alt) !important;
+}
+.bgc-text-primary {
+  background-color: var(--text-primary) !important;
+}
+.bgc-text-secondary {
+  background-color: var(--text-secondary) !important;
+}
+.bgc-gold {
+  background-color: var(--gold) !important;
+}
+.bgc-gain {
+  background-color: var(--gain) !important;
+}
+.bgc-loss {
+  background-color: var(--loss) !important;
+}
+.bgc-warning {
+  background-color: var(--warning) !important;
+}
+.bgc-neutral {
+  background-color: var(--neutral) !important;
+}
+.bgc-on-fill {
+  background-color: var(--on-fill) !important;
+}
+.bgc-on-segment {
+  background-color: var(--on-segment) !important;
+}
+.bgc-core {
+  background-color: var(--core) !important;
+}
+.bgc-satellite {
+  background-color: var(--satellite) !important;
+}
+.bgc-gold-rule {
+  background-color: var(--gold-rule) !important;
+}
+.bgc-gold-line {
+  background-color: var(--gold-line) !important;
+}
+.bgc-divider {
+  background-color: var(--divider) !important;
+}
+.bgc-gold-dim {
+  background-color: var(--gold-dim) !important;
+}
+
+/* --- SVG の帯の塗り（幅は SVG の rect の属性が持つ） ---------------------- */
+
+.fill-background {
+  fill: var(--background);
+}
+.fill-surface {
+  fill: var(--surface);
+}
+.fill-surface-alt {
+  fill: var(--surface-alt);
+}
+.fill-text-primary {
+  fill: var(--text-primary);
+}
+.fill-text-secondary {
+  fill: var(--text-secondary);
+}
+.fill-gold {
+  fill: var(--gold);
+}
+.fill-gain {
+  fill: var(--gain);
+}
+.fill-loss {
+  fill: var(--loss);
+}
+.fill-warning {
+  fill: var(--warning);
+}
+.fill-neutral {
+  fill: var(--neutral);
+}
+.fill-on-fill {
+  fill: var(--on-fill);
+}
+.fill-on-segment {
+  fill: var(--on-segment);
+}
+.fill-core {
+  fill: var(--core);
+}
+.fill-satellite {
+  fill: var(--satellite);
+}
+.fill-gold-rule {
+  fill: var(--gold-rule);
+}
+.fill-gold-line {
+  fill: var(--gold-line);
+}
+.fill-divider {
+  fill: var(--divider);
+}
+.fill-gold-dim {
+  fill: var(--gold-dim);
+}
+
+/* --- 高さ（ui.bar の height_var の取りうる値） ---------------------------- */
+
+.h-bar-height {
+  height: var(--bar-height) !important;
+}
+.h-bar-height-sm {
+  height: var(--bar-height-sm) !important;
+}

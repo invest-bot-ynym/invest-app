@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- 法廷ネイビーの角丸地に、真鍮の上向き折れ線。色はトークンと同値
+       （surface #0a1020 / gold #d4af37 / text-primary #f4efe0）。
+       SVG は CSS 変数を favicon 文脈で解決できないため実値で書く。
+       トークンを差し替えたらここも直すこと。
+       tests/test_css_tokens.py が色値を見張っており、tokens.css に無い色を
+       書くと落ちる。6桁16進以外（短縮形・アルファ付き・色の関数記法）も落ちる。
+       この網はコメントの中も見る。説明文へ色を書くときも実在の値にすること。 -->
+  <rect width="32" height="32" fill="#0a1020" />
+  <polyline
+    points="6,22 13,15 18,19 26,9"
+    fill="none"
+    stroke="#d4af37"
+    stroke-width="3"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="26" cy="9" r="2.5" fill="#f4efe0" />
+</svg>

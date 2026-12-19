@@ -1,0 +1,244 @@
+/* スクリーニング画面。色は必ず var(--…) で参照する。 */
+
+/* --- 結果行（details） --------------------------------------------------- */
+
+.result-row {
+  margin-bottom: 8px;
+}
+
+.result-row__summary {
+  display: block;
+  cursor: pointer;
+  list-style: none;
+}
+
+.result-row__summary::-webkit-details-marker {
+  display: none;
+}
+
+.result-row__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.result-row__head {
+  min-width: 0;
+}
+
+.result-row__ticker {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.result-row__name {
+  margin-left: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.result-row__score {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.result-row__reason,
+.result-row__caution {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.result-row__change {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.result-row__toggle {
+  color: var(--text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.result-row__toggle-open {
+  display: none;
+}
+
+.result-row[open] .result-row__toggle-closed {
+  display: none;
+}
+
+.result-row[open] .result-row__toggle-open {
+  display: inline;
+}
+
+/* --- スコア内訳（横棒。グラフライブラリは使わない） ----------------------- */
+
+.result-row__breakdown {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+
+.breakdown-axis {
+  display: grid;
+  grid-template-columns: 6.5em 3.5em 1fr;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+}
+
+.breakdown-axis__label {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.breakdown-axis__value {
+  font-size: 13px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 欠損は棒が無いぶん、値欄を行末まで広げて文言を収める */
+.breakdown-axis__value--missing {
+  grid-column: 2 / 4;
+  color: var(--text-secondary);
+}
+
+.breakdown-axis__track {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  background: var(--surface-alt);
+}
+
+.breakdown-axis__bar {
+  display: block;
+  height: 100%;
+}
+
+/* --- その他 --------------------------------------------------------------- */
+
+.jp-notice {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.result-empty {
+  margin: 0 0 8px;
+}
+
+/* --- データ不足の一覧（仕様 3-5-b） --------------------------------------- */
+
+/* 通常ランキングの下に置く。順位もスコアも無いので、結果行のような
+   大きな数字は持たせない。畳んだ状態を既定にして本文を短く保つ。 */
+.shortage {
+  margin-top: 8px;
+}
+
+.shortage__summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  min-height: 24px;
+}
+
+.shortage__summary::-webkit-details-marker {
+  display: none;
+}
+
+/* 見出しの下に内訳を積む。畳んだ状態が既定なので、取得失敗の件数を
+   開かずに読めるようにする（scoring 3-2章） */
+.shortage__head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.shortage__breakdown {
+  font-size: 12px;
+}
+
+.shortage__toggle {
+  color: var(--text-secondary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.shortage__toggle-open {
+  display: none;
+}
+
+.shortage[open] .shortage__toggle-closed {
+  display: none;
+}
+
+.shortage[open] .shortage__toggle-open {
+  display: inline;
+}
+
+.shortage__note {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--divider);
+}
+
+.shortage__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* ⚠ 軸名は最大5つ並ぶ（データが1つも取れていない新規銘柄）。1行に収めようと
+   すると 390px の画面からはみ出すので、折り返しを前提に縦へ積む。
+   実測（390px）で軸5つのときスパンだけで 372px あり、nowrap ではページ全体が
+   横スクロールした */
+.shortage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 8px;
+  min-height: 28px;
+  padding: 4px 0;
+}
+
+.shortage-row__head {
+  min-width: 0;
+}
+
+.shortage-row__ticker {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.shortage-row__name {
+  margin-left: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* 状態ごとの行をまとめる箱。1状態しか無いときは従来どおり右端の1要素に見える。
+   ⚠ align-items を flex-end にしない。中の行が左へはみ出すようになり、
+   はみ出しの検査（scrollWidth）に掛からなくなる（2026-09-17 に実測） */
+.shortage-row__states {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+/* ⚠ nowrap にしない。軸名が5つ並ぶと縮まず、ページごと横に溢れる */
+.shortage-row__axes {
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}

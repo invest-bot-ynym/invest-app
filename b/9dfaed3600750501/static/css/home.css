@@ -1,0 +1,850 @@
+/* ホーム画面のセクション。色は必ず var(--…) で参照する。 */
+
+/* --- ヘッダー ----------------------------------------------------------- */
+
+.screen-head {
+  padding: 16px 0 12px;
+}
+
+.screen-head__title {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 34px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  line-height: 1.1;
+}
+
+.screen-head__updated {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* ダミーデータで動かしている間だけ出る。実データに切り替えたら消す */
+.screen-head__sample {
+  display: inline-block;
+  margin: 8px 0 0;
+  padding: 2px 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  border: 1px solid var(--gold-dim);
+}
+
+/* --- 共通 --------------------------------------------------------------- */
+
+.badge {
+  font-size: 13px;
+}
+
+.badge--inline {
+  margin-left: 6px;
+  font-size: 12px;
+}
+
+.amount {
+  font-weight: 700;
+}
+
+/* 2列の中に置く主数値。30px は列（約161px）に入らないので 22px で止める
+   （$50,240.00 は等幅30pxで約180px ある） */
+.amount--lg {
+  font-size: 22px;
+  letter-spacing: 0.02em;
+}
+
+/* AmountView を1行として扱うための行ラッパ。金額・記号つきバッジ・注記が
+   同じ行の中でひとかたまりになる（HOME_SCREEN.md「暫定値は金額の隣に示す」）。 */
+.value-row {
+  margin: 2px 0;
+}
+
+/* 件数バッジ。色は呼び出し側が style="color: var(--…)" で渡し、
+   枠線は currentColor で追従させる（色を二重に書かないため）。 */
+.count-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  border: 1px solid currentColor;
+}
+
+/* 行末の遷移矢印。本日の要確認・長期の配当の次回配当予定などで共通に使う */
+.chevron {
+  color: var(--neutral);
+  font-size: 20px;
+  line-height: 1;
+}
+
+/* 本件の要点の中の投資仮説・注意度タグ。surface-alt の中なので text-secondary 固定 */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  border: 1px solid var(--gold-dim);
+}
+
+/* ボタン共通。操作UIは区分にかかわらず常に gold（DESIGN_TOKENS.md「金の使い分け」） */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap-min);
+  padding: 0 16px;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* 主ボタンだけは金の塗りを許す（設計書 4.4章の例外・2026-08-08 裁定）。
+   銘板見出しとは角丸・高さ44px・動詞ラベルで形が分かれる */
+.btn--primary {
+  background: var(--gold);
+  color: var(--on-fill);
+  border: none;
+}
+
+.btn--outline {
+  background: transparent;
+  color: var(--gold);
+  border: 1px solid var(--gold);
+}
+
+.btn--block {
+  display: flex;
+  width: 100%;
+}
+
+/* --- 今日の要確認 / 0件（4章） ------------------------------------------- */
+
+.alerts__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.alerts__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.alerts__criteria {
+  margin: 0;
+}
+
+/* 要確認カードは左端に warning の縦帯を立てる。カードの枠が無くなったので、
+   border ではなく背表紙と同じ「帯」で示す（塗りは他と同じく地を変えない） */
+.alerts__card {
+  padding-left: 14px;
+  border-left: 3px solid var(--warning);
+}
+
+.alerts__rows {
+  margin-top: 8px;
+}
+
+.alerts__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 56px;
+  padding: 10px 0;
+  border-top: 1px solid var(--divider);
+}
+
+.alerts__row:first-child {
+  border-top: none;
+}
+
+.alerts__row .sym {
+  padding-top: 2px;
+  font-size: 16px;
+}
+
+.alerts__row-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.alerts__row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+}
+
+.alerts__kind {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.alerts__ticker {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.alerts__row-desc {
+  margin: 0;
+  font-size: 15px;
+}
+
+.alerts__row--unjudged {
+  align-items: center;
+}
+
+/* 0件カードの本文。status_badge() の記号を使うが、長文なので通常の本文サイズに広げる */
+.zero__message {
+  margin: 8px 0 0;
+}
+
+.zero__message-badge {
+  font-size: 15px;
+}
+
+.zero__last-review {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+
+/* --- 不足しているデータ（2-2） -------------------------------------------- */
+
+.missing__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.missing__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.missing__list {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.missing__item {
+  margin-bottom: 6px;
+}
+
+.missing__item:last-child {
+  margin-bottom: 0;
+}
+
+/* --- 資産サマリー（5章） -------------------------------------------------- */
+
+.assets__row {
+  display: flex;
+  gap: 16px;
+}
+
+.assets__col {
+  flex: 1;
+  min-width: 0;
+}
+
+.assets__composition {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
+}
+
+.assets__composition-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.assets__composition-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* 構成バー。区分色の塗りを 4px の帯で並べる。
+   金の細枠は落とした（4px に 1px の枠を入れると塗りが 2px になる）。
+   区分の手掛かりは下の凡例の文字が担う */
+.composition-bar {
+  display: flex;
+  gap: 2px;
+  height: var(--bar-height);
+  overflow: hidden;
+  background: var(--surface-alt);
+}
+
+.composition-bar__seg {
+  display: block;
+  height: 100%;
+}
+
+.composition-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.composition-legend__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.composition-legend__chip {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  /* 区分色の暗い塗りは地に沈むため、金の細枠で境界を作る */
+  border: 1px solid var(--gold-dim);
+}
+
+.composition-legend__label {
+  flex: 1;
+  font-size: 13px;
+}
+
+.composition-legend__amount {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+/* --- サテライト余力（6章） ------------------------------------------------ */
+
+.capacity__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.capacity__ratio {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.05;
+}
+
+.capacity__warning {
+  margin: 8px 0 0;
+}
+
+.capacity__remaining {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 10px;
+}
+
+.capacity__remaining-label {
+  font-size: 15px;
+}
+
+.capacity__remaining-amount {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.capacity__count {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.capacity__count-label {
+  font-size: 15px;
+  color: var(--text-secondary);
+}
+
+.capacity__count-value {
+  margin-left: auto;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.capacity__note {
+  margin-top: 10px;
+}
+
+/* --- コア配当（7章） ------------------------------------------------------ */
+
+.dividend__cols {
+  display: flex;
+}
+
+.dividend__col {
+  flex: 1;
+  padding-right: 16px;
+}
+
+.dividend__col--right {
+  padding-right: 0;
+  padding-left: 16px;
+  border-left: 1px solid var(--divider);
+}
+
+.dividend__next {
+  justify-content: space-between;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+
+/* 受取の推移（3d-2）。ホームではグラフを主役にしないので、カードの末尾に折りたたむ */
+.dividend__history {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+
+.dividend__history summary {
+  min-height: var(--tap-min);
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+
+.dividend__next-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dividend__next-text {
+  font-size: 13px;
+}
+
+/* --- 保有銘柄カード（8章） -------------------------------------------------- */
+
+/* 背表紙のぶん左に余白を作る。枠が無くなったので 24px から詰める。
+   holdings.css の .list-row にも対になる余白指定がある。変えるときは両方合わせる */
+.holding-card {
+  padding: 18px 0 18px 14px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.holding-card:last-child {
+  border-bottom: 0;
+}
+
+/* 区分チップ。塗りは残す（「区分＝塗り／損益＝文字」の層分けは必守）。
+   角丸ゼロ・枠なし・字間広め。金の細枠は「枠で囲わない」方針で落とした */
+.segment-chip {
+  display: inline-block;
+  padding: 3px 8px;
+  color: var(--on-segment);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+
+.holding-card__top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.holding-card__ticker {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.holding-card__name {
+  margin-left: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.holding-card__value {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+/* 1 段目の右は「買値から」の見出しの下に値を積む（右寄せ）。横に並べると
+   「買値から ? データ不足」の幅で銘柄名の欄が 360px 幅で 1 文字に押しつぶされた（2026-12-19） */
+.holding-card__value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.holding-card__value > .sub {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.holding-card__top2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.holding-card__gain {
+  font-size: 15px;
+}
+
+.holding-card__row2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+
+.holding-card__row3 {
+  margin: 8px 0 0;
+}
+
+/* サテライト銘柄だけの上限バー再掲。コア銘柄には出さない（capacity が null） */
+.holding-card__capacity {
+  margin-top: 10px;
+}
+
+.holding-card__capacity-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+/* 本件の要点の開閉。初期状態は details に open を付けず必ず閉じる */
+.holding-card__toggle-wrap {
+  margin-top: 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--divider);
+}
+
+.holding-card__toggle-wrap summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.holding-card__toggle-wrap summary::-webkit-details-marker {
+  display: none;
+}
+
+.holding-card__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* 本件の要点を見る。サテライト銘柄のカードでも操作UIは常に gold */
+.holding-card__toggle-label {
+  color: var(--gold);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.holding-card__toggle-icon {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--gold);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+/* 開閉記号は記号文字を書かず、CSSの三角形で描く */
+.holding-card__toggle-arrow {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-top: 6px solid var(--gold);
+  border-right: 5px solid transparent;
+  border-left: 5px solid transparent;
+}
+
+/* 回転の動きは no-preference の側だけに書く（layout.css と同じ書き方）。
+   reduce では transition 自体が存在しないため、matrix() 経由の一発切り替えになる。 */
+@media (prefers-reduced-motion: no-preference) {
+  .holding-card__toggle-arrow {
+    transition: transform 0.15s ease;
+  }
+}
+
+.holding-card__toggle-close-label {
+  display: none;
+}
+
+.holding-card__toggle-wrap[open] .holding-card__toggle-arrow {
+  transform: rotate(180deg);
+}
+
+.holding-card__toggle-wrap[open] .holding-card__toggle-close-label {
+  display: inline;
+}
+
+/* 開いた中身は surface-alt。3層のうち最も明るいので、色の制限はここで一番きつい。
+   新しいパレットでは全トークンが surface-alt 上で 5.0:1 以上あるため、
+   通常文字に使えない色はもう無い（DESIGN_TOKENS.md「使える場所の制限」）。
+   .note の上書きは、制限ではなく読みやすさの都合でそのまま残す */
+.holding-card__body {
+  margin-top: 10px;
+  padding: 14px;
+  background: var(--surface-alt);
+}
+
+.holding-card__body .note {
+  color: var(--text-secondary);
+}
+
+.holding-card__summary-text {
+  margin: 0 0 10px;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+.holding-card__summary-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.holding-card__actions {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.holding-card__actions .btn {
+  flex: 1;
+}
+
+.holding-card__reanalyze {
+  margin: 0 0 10px;
+}
+
+/* --- データ出所フッタ（9章） ------------------------------------------------ */
+
+/* 枠線のみのカード。塗りつぶさない */
+.footer-card__body {
+  background: transparent;
+}
+
+.footer-card__line {
+  margin: 0 0 4px;
+}
+
+.footer-card__line:last-child {
+  margin-bottom: 0;
+}
+
+/* --- エラーカード／前回値カード（2-4） -------------------------------------- */
+
+.error__message {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.error__items {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.error__items li {
+  margin-bottom: 4px;
+}
+
+.last-values__card p {
+  margin: 0 0 6px;
+}
+
+.last-values__card p:last-child {
+  margin-bottom: 0;
+}
+
+/* 前回値は「古い値」であることを薄さで示す。当日の値と誤読させない
+   （HOME_SCREEN.md 2-4）。状態ではないので状態記号は付けない。
+   テンプレートに直書きしないのは、状態色の直書き禁止の検査に揃えるため */
+.last-values__value {
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--neutral);
+}
+
+/* --- 登録案内カード（2-8） -------------------------------------------------- */
+
+.empty__card {
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.empty__message {
+  margin: 0 0 20px;
+  font-size: 15px;
+}
+
+/* --- 骨組み（loading） ------------------------------------------------------ */
+
+/* 骨組みだけだと「中身が無い画面」と見分けがつかないので、必ず文言を添える。
+   動き（shimmer）は reduced-motion で止まるため、そこに頼らせない。 */
+.skeleton__label {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.skeleton__block {
+  height: 64px;
+  background: linear-gradient(
+    90deg,
+    var(--surface) 25%,
+    var(--surface-alt) 37%,
+    var(--surface) 63%
+  );
+  background-size: 400% 100%;
+  animation: skeleton-shimmer 1.4s ease infinite;
+}
+
+.skeleton__block--tall {
+  height: 160px;
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0 50%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton__block {
+    animation: none;
+  }
+}
+
+/* --- 390px で折り返しが壊れる箇所の手当て -------------------------------- */
+
+/* 「? データ不足」が右上で語の途中から折り返していた。
+   金額とデータ不足表示は1語として扱い、銘柄名の側を縮める。 */
+.holding-card__value,
+.holding-card__gain {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.holding-card__top > div:first-child {
+  min-width: 0;
+}
+
+.holding-card__name {
+  overflow-wrap: anywhere;
+}
+
+/* 暫定値の注記は金額と同じ行に押し込まず、次の行へ落とす。
+   記号つきバッジ（`! 一部除外`）は金額の隣に残す
+   ＝「暫定であることは金額の隣に記号で示す」を保ったまま読みやすくする。 */
+.value-row .note {
+  display: block;
+  margin-top: 2px;
+}
+
+/* 金額そのものは折り返させる。2列レイアウトの列幅（約155px）に
+   `▲ +$1,983.00 (+7.5%)` は入りきらず、nowrap にすると隣の列の
+   注記へ重なる。2行に折れても読めるので、折り返しを許す。
+   銘柄カードの `? データ不足` は .holding-card__value 側で別に手当てしている。 */
+
+/* バッジ全体に nowrap を掛けてはいけない。0件カードのように
+   1文まるごとが label になるバッジがあり、折り返せないと横へはみ出す。
+   nowrap は「短い語のバッジ」に限って掛ける（下の .value-row .badge）。 */
+
+/* 狭い2列レイアウトの中では、バッジを金額の真下の行に置く。
+   nowrap のまま同じ行に並べると列からはみ出し、横スクロールが出る。 */
+.value-row .badge {
+  display: block;
+  margin-top: 2px;
+  margin-left: 0;
+  /* `! 一部除外` のような短い語なので、記号と語の間で折らない */
+  white-space: nowrap;
+}
+
+/* 組の見出し。銘板ではなく細い区切り（金の塗りを1カード2つまでに保つため） */
+.holding-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 8px;
+}
+
+.holding-group__label {
+  /* 区分色（core / satellite）は暗い塗り専用で、カード地の上では 1.5:1 しか
+     出ず文字に使うと読めない。「コア」「サテライト」という文字そのものが
+     どちらの組かを示す手掛かりなので、色は他の見出し文字と同じ text-primary
+     にする（2026-08-11、Task 4b）。 */
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+
+.holding-group__count,
+.holding-group__note {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 組の見出しの罫。節の横罫と同じ濃さ・太さに揃える
+   （半透明の罫は --gold-rule と --gold-line の2段階だけ） */
+.holding-group__rule {
+  flex: 1;
+  height: 0;
+  border-top: 1px solid var(--gold-rule);
+}
+
+/* 主要ブロックの四隅の鉤。**1画面に1〜2箇所だけ**（設計書6章）。
+   全ブロックに付けたら元の木阿弥になる。
+   試作（tools/theme-preview.html）は4隅に span を4つ置いていたが、
+   実装では対角2隅を擬似要素で描く。**読み上げの邪魔になる要素を
+   増やさないため**（鋲を ::before で描いていたのと同じ理由）。 */
+.card--framed {
+  /* --pad-card は「四隅の鉤を付けたブロック」の内側余白として残してある
+     （設計書5章）。鉤の内側にだけ使い、素のカードへは戻さないこと */
+  padding: var(--pad-card) 14px;
+}
+
+.card--framed::before,
+.card--framed::after {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  pointer-events: none;
+}
+
+.card--framed::before {
+  top: 0;
+  left: 0;
+  border-top: 1px solid var(--gold-rule);
+  border-left: 1px solid var(--gold-rule);
+}
+
+.card--framed::after {
+  right: 0;
+  bottom: 0;
+  border-right: 1px solid var(--gold-rule);
+  border-bottom: 1px solid var(--gold-rule);
+}

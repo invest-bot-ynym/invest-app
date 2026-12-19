@@ -1,0 +1,102 @@
+/* プロンプト画面（4a Task 6）。色は必ず var(--…) で参照する。
+   `--caution` は tokens.css に無い（実際にあるのは「注意」を表す --warning）ので、
+   K8 の「--gain / --caution」は --gain / --warning に読み替える。 */
+
+.prompt-back {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.prompt-steps {
+  margin: 0;
+  padding-left: 1.25em;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.prompt-steps li + li {
+  margin-top: 8px;
+}
+
+.prompt-copy__result {
+  min-height: 1.4em;
+}
+
+.prompt-copy__result--ok {
+  color: var(--gain);
+}
+
+.prompt-copy__result--ng {
+  color: var(--warning);
+}
+
+.prompt-services {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.prompt-services li {
+  display: flex;
+}
+
+.prompt-services a {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-min);
+}
+
+.prompt-text {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 8px;
+  padding: var(--pad-card);
+  color: var(--text-primary);
+  background: var(--surface);
+  border: none;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.prompt-split {
+  margin: 12px 0 0;
+}
+
+.prompt-answer {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--divider);
+}
+
+.prompt-answer:first-of-type {
+  margin-top: 12px;
+  padding-top: 0;
+  border-top: none;
+}
+
+.prompt-answer__title {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.prompt-answer__textarea {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 8px;
+  padding: var(--pad-card);
+  color: var(--text-primary);
+  background: var(--surface);
+  border: none;
+  font-size: 14px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.prompt-answer .btn {
+  margin-top: 8px;
+}
