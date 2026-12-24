@@ -1,0 +1,11 @@
+{
+ "build_seq": 1797718245,
+ "format": 1,
+ "health_paths": [
+  "/?scenario=normal",
+  "/holdings?scenario=normal",
+  "/history?scenario=normal",
+  "/screening"
+ ],
+ "identifier": "423f84cbf145b305401294c7689c776f99dd7ccef46ea56dc3a8e02f74d17423"
+}

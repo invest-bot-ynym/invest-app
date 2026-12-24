@@ -1,0 +1,85 @@
+/* 解錠ページ（/unlock）。意匠は docs/design/UNLOCK_SCREEN.md。
+   既存の部品（.seal・.section__*・.form-field*・.btn・.sym・.sub・.num）をそのまま使い、
+   ここにはこの画面だけの余白と字の差分だけを書く。色はトークンのみ。 */
+
+/* 上の余白 72px。縦罫（.scroll-area の ::before / ::after）は画面を貫いたまま */
+.unlock {
+  min-height: 100vh; /* 縦罫を画面の下まで通す（内容が短くても途中で切れない） */
+  padding-top: 72px;
+}
+
+/* 角印の字は明朝 26px 900。漢字 1 字を等幅で組むと細く見えるため。下 28px */
+.unlock__seal {
+  margin-bottom: 28px;
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 900;
+}
+
+/* 一本罫の下 32px（.section__head の既定 16px を、この画面だけ広げる）。
+   状態の行があるときは、罫 → 状態の行 24px → ラベル 24px にする */
+.unlock__head {
+  margin-bottom: 32px;
+}
+
+.unlock__head--status {
+  margin-bottom: 24px;
+}
+
+/* 状態の行は罫の直後（ボタンより上）。下 24px でラベルへ。複数なら縦に並べて 8px 間隔。
+   「!」は .sym（等幅 700）、文と並べる。折り返しても文の左端が揃うよう flex にする */
+.unlock__status {
+  margin-bottom: 24px;
+}
+
+/* 失敗の理由の行（主）。15px・700 */
+.unlock__message {
+  display: flex;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.unlock__message + .unlock__message {
+  margin-top: 8px;
+}
+
+/* 「未送信の変更があります」（従）。13px・400。「!」も同じ大きさ・太さにそろえる */
+.unlock__message--note,
+.unlock__message--note .sym {
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* .sym は中央寄せなので、左端を他の要素に揃えるため左寄せにする */
+.unlock__message .sym {
+  flex: none;
+  width: 20px;
+  text-align: left;
+}
+
+/* 入力欄の下はボタンとの間隔 16px だけにする（.form-field の下余白を打ち消す） */
+.unlock__form .form-field {
+  margin-bottom: 0;
+}
+
+.unlock__form .btn {
+  margin-top: 16px;
+}
+
+/* 入力欄は autofocus で開く。ブラウザ既定の白い輪をやめ、枠の内側に金の細い線を 1 本入れる
+   （角印の二重線と同じ文法。外形の幅はボタンと同じまま） */
+.unlock__form .form-field__input:focus-visible {
+  outline: 1px solid var(--gold);
+  outline-offset: -4px;
+}
+
+/* 最後の保存の行。ボタンの下 24px。日時と通し番号の数字は .num（等幅）。
+   狭い幅では「（通し番号 N）」を括弧ごと次の行へ送る（2 つのまとまりは途中で折らない） */
+.unlock__saved {
+  margin: 24px 0 0;
+}
+
+.unlock__nowrap {
+  white-space: nowrap;
+}

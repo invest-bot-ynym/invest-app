@@ -1,0 +1,421 @@
+/* 骨格。390 × 844px を基準にしたスマートフォン優先の1列レイアウト。
+   色は必ず var(--…) で参照する。生の色値を書かないこと
+   （tests/test_css_tokens.py が落ちる）。 */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  /* スクロールバーは非表示（DESIGN_TOKENS.md「スマートフォン優先のルール」） */
+  scrollbar-width: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
+}
+
+body {
+  /* background のショートハンドを使わないこと。background-image が none に
+     戻り、布目が消える（.card で同じ事故を踏んでいる） */
+  background-color: var(--background);
+  background-image: var(--weave);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  line-height: 1.6;
+  /* 横スクロールは発生させない */
+  overflow-x: hidden;
+}
+
+/* --- 保存の仕組みが未適用のときの帯 -------------------------------------
+   ⚠ 全画面の最上部に出す。スクロール領域の「外」に置くので、
+   スクロールしても常に見えるわけではない——読ませたいのは最初の一目なので、
+   固定はせず、内容を押し下げる形にする（固定するとカードを隠し続ける）。
+   ⚠ 色は warning（琥珀）。記号 ! はマクロ側が出すので、ここでは塗らない
+   （CLAUDE.md「色だけで状態を示さない」）。 */
+
+.migration-banner {
+  margin: 0;
+  padding: 10px var(--gutter);
+  background: var(--surface-alt);
+  border-bottom: 1px solid var(--warning);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 1.5;
+  /* 長いコマンドが横スクロールを作らないよう折り返す */
+  overflow-wrap: anywhere;
+}
+
+/* スクロール領域はボトムナビの下へ潜り込ませる。ナビは常に最前面。
+   下padding は 76px のナビより大きく取る。ここを削ると最後のカードが隠れる。
+   position: relative は縦罫（::before / ::after）の基準 */
+.scroll-area {
+  position: relative;
+  padding: 0 var(--gutter) var(--content-bottom);
+}
+
+/* 画面を縦に貫く2本の罫。カードを囲むのではなく、画面に定規を当てる。
+   節の横罫はこの位置まで届き、交点にトンボが立つ（設計書6章） */
+.scroll-area::before,
+.scroll-area::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--gold-line);
+  pointer-events: none;
+}
+
+.scroll-area::before {
+  left: var(--rule-inset);
+}
+
+.scroll-area::after {
+  right: var(--rule-inset);
+}
+
+/* --- ボトムナビ ---------------------------------------------------------
+   全状態で表示し、操作できるようにする。取得に失敗したときこそ
+   「データ・設定」へ行きたい場面なので、ここを無効化してはいけない。 */
+
+.bottom-nav {
+  position: fixed;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: 10;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  height: var(--nav-height);
+  padding-bottom: 8px;
+  background: var(--surface);
+  border-top: 1px solid var(--gold-rule);
+}
+
+.bottom-nav__item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  padding: 0 2px;
+  color: var(--text-secondary);
+  /* 11px の明朝は暗い地で横画が飛ぶ。ゴシック12px は実測で「保有・候補」が
+     55.2px（枠 74px）に収まり、約物が全角になる最悪条件でも 61.2px で収まる */
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+}
+
+/* 選択中は上端の金のバー＋太字。色だけで現在地を示さない（設計書4.4章）。
+   移動記号（›）は付けない。「今いる場所」と意味が食い違うため */
+.bottom-nav__item.is-current {
+  position: relative;
+  color: var(--gold);
+  font-weight: 700;
+}
+
+/* 選択中タブの目印。角を落とした帯にする（角丸ゼロ。設計書3章の規則1） */
+.bottom-nav__item.is-current::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 14%;
+  left: 14%;
+  height: 2px;
+  background: var(--gold);
+}
+
+/* キーボードで順に移動でき、フォーカス位置が目で見て分かること */
+.bottom-nav__item:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -3px;
+}
+
+/* --- 共通の部品 --------------------------------------------------------- */
+
+/* 数値は必ず等幅。桁が揃わないと金額の大小を目で比べられない */
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 1件のまとまり。**枠で囲わない。** 区切りは節の罫と余白が作る
+   （設計書3章の規則2）。地も塗らない——地を塗ると「カード」に戻る。
+   position: relative は背表紙（.holding-card__spine）の基準として残す */
+.card {
+  position: relative;
+  margin-bottom: var(--gap-card);
+}
+
+/* 背表紙。1件の左端に立てる3pxの帯。色と形の両方で区分を示す。
+   保有カードと一覧行の両方で使う共通形なので、セレクタをまとめて食い違いを防ぐ。
+   金のリングは廃止した（枠で囲わない方針。区分の必守経路は「位置」と「文字」） */
+.holding-card__spine,
+.list-row__spine {
+  position: absolute;
+  top: 20px;
+  bottom: 20px;
+  left: 0;
+  width: 3px;
+}
+
+/* 長期保有は一本の実線 */
+.holding-card--core .holding-card__spine,
+.list-row--core .list-row__spine {
+  background-color: var(--core);
+}
+
+/* 戦略運用は破線。色覚に依存しない手掛かりを形で作る。
+   帯が縦なので、縞も縦に刻む（8px 塗り／4px 空き） */
+.holding-card--satellite .holding-card__spine,
+.list-row--satellite .list-row__spine {
+  background-image: linear-gradient(
+    180deg,
+    var(--satellite) 0 8px,
+    transparent 8px 12px
+  );
+  background-size: 100% 12px;
+}
+
+.section {
+  margin-bottom: var(--gap-section);
+}
+
+/* 節見出し。銘板（金のグラデ帯）をやめ、英字ラベル＋明朝＋一本罫にする。
+   金は面ではなく線で使う（設計書3章の規則3）。押せない要素なので、
+   移動記号（›）を付けないこと */
+.section__head {
+  margin-bottom: 16px;
+}
+
+/* 英字ラベル。等幅・字間広め・金。読み上げでは重複するので隠す */
+.section__label {
+  margin: 0;
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.3em;
+}
+
+.section__titles {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 3px;
+}
+
+.section__title {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-serif);
+  font-size: 21px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+}
+
+.section__count {
+  flex: none;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+/* 一本罫。左18%だけ不透明の金、残りは細い罫。
+   **左右の縦罫まで届かせる**（届かないと格子にならない）ので、
+   本文の左右余白（--gutter）から縦罫の位置（--rule-inset）まで負のマージンで戻す */
+.section__rule {
+  position: relative;
+  height: 1px;
+  margin: 12px calc(var(--rule-inset) - var(--gutter)) 0;
+  background: linear-gradient(
+    90deg,
+    var(--gold) 0 18%,
+    var(--gold-rule) 18% 100%
+  );
+}
+
+/* 縦罫との交点に置く十字のトンボ */
+.section__rule::before,
+.section__rule::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  width: 1px;
+  height: 9px;
+  background: var(--gold-rule);
+}
+
+.section__rule::before {
+  left: 0;
+}
+
+.section__rule::after {
+  right: 0;
+}
+
+.note {
+  color: var(--neutral);
+  font-size: 12px;
+}
+
+.sub {
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+/* ラベルと値の1行（Rotation のカードと詳細）。3c-6 で使い始めたが、ホームの .value-row
+   （home.css。金額の下へ注記を積む行）とは形が違い、Rotation 側には定義が無かったため
+   「含み益-11.1%」のようにラベルと値が詰まって表示されていた（2026-09-24 の実行確認で発見）。
+   ⚠ .value-row 全体へ掛けるとホームの金額の行が崩れるので、Rotation の節だけに絞る */
+[data-section^="rotation"] .value-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  margin: 4px 0;
+}
+
+/* 判定の保留の知らせは 1 文まるごとのバッジ（`? 2026-12-02 から判定を保留しています（日足が取れていません）`）。
+   home.css の `.value-row .badge` の nowrap（短い語のバッジ向け）が掛かると、360px 幅で 15px 横にはみ出した
+   （2026-12-19）。この行だけ折り返しを許す（詳細度を上げて home.css の指定に勝たせる） */
+.value-row[data-section="rotation_held"] .badge {
+  white-space: normal;
+}
+
+/* バー。幅と色は Python が決めた値をそのまま使う。地は surface-alt */
+.bar {
+  overflow: hidden;
+  width: 100%;
+  background: var(--surface-alt);
+}
+
+/* 塗りは SVG（viewBox 0 0 100 1）。rect の width が百分率の数値を持つ。
+   CSP の style-src 'self' でインラインの style 属性が効かないため、div の幅ではなく SVG で描く */
+.bar-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 記号は装飾として扱い、読み上げには状態名を含む別のテキストを使う
+   （HOME_SCREEN.md 644-659行） */
+.sr-only {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 状態記号は幅を揃えて中央に置く。行の先頭に1個だけ */
+.sym {
+  display: inline-block;
+  width: 22px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  text-align: center;
+}
+
+.tap-row {
+  display: flex;
+  align-items: center;
+  min-height: var(--tap-min);
+}
+
+/* 印章。金の二重丸をやめ、角印にする（角丸ゼロ。設計書3章の規則1）。
+   丸を例外にすると「曲線を使わない」が判定基準でなくなるため。
+   押せない要素（DESIGN_TOKENS.md「金の使い分け」） */
+.seal {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  background: var(--background);
+  border: 3px solid var(--gold);
+  color: var(--gold);
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.seal::before {
+  content: "";
+  position: absolute;
+  inset: 3px;
+  border: 1px solid var(--gold-dim);
+}
+
+.seal--lg {
+  width: 62px;
+  height: 62px;
+  font-size: 24px;
+}
+
+/* 動き。線が引かれ、数値が浮かぶ。派手さ（回転・拡大・振動）は足さない。
+   **prefers-reduced-motion: reduce では全部止まる**（no-preference の側だけに
+   書いているため、止める指定を別に書く必要がない）。これは必守 */
+@media (prefers-reduced-motion: no-preference) {
+  .section__rule {
+    transform-origin: left;
+    animation: rule-draw 0.5s ease-out both;
+  }
+
+  .section > .card {
+    animation: emerge 0.4s 0.12s ease-out both;
+  }
+
+  /* 帯は塗り（rect）の左端から伸ばす。元の div の塗りと同じ動き */
+  .bar > .bar-svg rect {
+    transform-box: fill-box;
+    transform-origin: left;
+    animation: bar-draw 0.6s 0.3s ease-out both;
+  }
+}
+
+@keyframes rule-draw {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes emerge {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bar-draw {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: none;
+  }
+}

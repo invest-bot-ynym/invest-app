@@ -1,0 +1,171 @@
+/* 保有・候補画面。色は必ず var(--…) で参照する。 */
+
+/* --- 並べ替えのチップ ---------------------------------------------------- */
+
+.sort-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.sort-chips__label {
+  width: 100%;
+}
+
+/* タップ領域は最小 44 × 44px。ラベルが短くても縮めない */
+.sort-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: var(--tap-min);
+  padding: 0 14px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  text-decoration: none;
+  background: var(--surface);
+  border: 1px solid var(--gold-dim);
+}
+
+/* 選択中は色だけで示さない。記号（✓）はテンプレート側で必ず併記する */
+.sort-chip.is-current {
+  color: var(--text-primary);
+  background: var(--surface-alt);
+  border-color: var(--gold);
+}
+
+/* --- 一覧の行 ------------------------------------------------------------ */
+
+/* 背表紙のぶん左に余白を作る。home.css の .holding-card にも対になる
+   余白指定がある。変えるときは両方合わせる */
+.list-row {
+  display: block;
+  padding: 18px 0 18px 14px;
+  color: var(--text-primary);
+  text-decoration: none;
+  border-bottom: 1px solid var(--divider);
+}
+
+.list-row:last-child {
+  border-bottom: 0;
+}
+
+.list-row__line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.list-row__line:last-child {
+  margin-bottom: 0;
+}
+
+.list-row__head {
+  min-width: 0;
+}
+
+.list-row__ticker {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.list-row__name {
+  margin-left: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.list-row__classification {
+  font-size: 13px;
+}
+
+.list-row__trailing {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+/* 値は途中で折り返さない。「? データ不足」が「? データ不」+「足」に
+   割れるのを防ぐ。幅が足りないときは銘柄名側（min-width: 0）が折り返す */
+.row-value {
+  white-space: nowrap;
+}
+
+/* 並べ替え中の軸の値。太字だけで示し、色は使わない
+   （既存の状態色と衝突させないため） */
+.row-value.is-sorted {
+  font-weight: 700;
+}
+
+/* --- 節の空・読込失敗 ---------------------------------------------------- */
+
+.section-empty__message,
+.section-unreadable__message {
+  margin: 0 0 12px;
+}
+
+.section-unreadable__message {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+/* 投資理由と条件（4a。partials/thesis_section.html）。本文の改行を保つ */
+.thesis-notes {
+  margin: 8px 0 0;
+}
+.thesis-notes dt {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.thesis-notes dd {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* 銘柄詳細の見出し下の「AI に聞く ▸」。タップしやすい高さを取る */
+.prompt-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+}
+
+/* AI の見立て（4b。partials/ai_opinions_block.html）。AI の意見は原文の改行を保つ */
+.ai-opinions__split {
+  margin: 8px 0 0;
+}
+.ai-opinions__meta {
+  margin: 4px 0 0;
+  font-size: 13px;
+}
+.ai-opinions__list {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ai-opinions__item + .ai-opinions__item {
+  margin-top: 12px;
+}
+.ai-opinions__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+}
+.ai-opinions__label {
+  font-weight: 700;
+}
+.ai-opinions__sub {
+  margin: 12px 0 0;
+  font-size: 13px;
+}
+.ai-opinions__text {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

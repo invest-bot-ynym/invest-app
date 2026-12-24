@@ -1,0 +1,198 @@
+/* データ・設定画面。色は必ず var(--…) で参照する。 */
+
+.section__subtitle {
+  margin: 16px 0 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+/* 設定値の1行（ラベル + 値） */
+.rule-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--tap-min);
+}
+
+.rule-item__label {
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.rule-item__value {
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.rule-item__note {
+  margin: -8px 0 8px;
+}
+
+/* 分類一覧の1行 */
+.rule-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.rule-row__head {
+  min-width: 0;
+}
+
+.rule-row__ticker {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.rule-row__name {
+  margin-left: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.rule-row__classification {
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.rule-empty {
+  margin: 0 0 8px;
+}
+
+.rule-unreadable {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.rule-howto {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.rule-phase2 {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+/* 運用ルールの編集リンクと保存通知（設定編集仕様 2-1） */
+.rule-edit-link {
+  display: inline-block;
+  margin-top: 8px;
+  min-height: var(--tap-min);
+  color: var(--gold);
+}
+
+.saved-note {
+  margin-top: 8px;
+  color: var(--text-secondary);
+}
+
+/* 編集フォーム（設定編集仕様 2-2）。検証エラーは warning。
+   赤は損益専用なので、エラー全般が warning に一本化された（DESIGN_TOKENS.md） */
+.form-field {
+  margin-bottom: var(--gap-card);
+}
+
+.form-field__label {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.form-field__input {
+  width: 100%;
+  /* 実測で 40〜42px しかなく、DESIGN_TOKENS.md の「タップ領域 最小 44 × 44px」を
+     満たしていなかった。同じファイルの他の操作要素は --tap-min を使っている */
+  min-height: var(--tap-min);
+  padding: 10px;
+  border: 1px solid var(--gold);
+  background: var(--surface-alt);
+  color: var(--text-primary);
+  font-size: 16px; /* スマホのフォーカス時ズームを避ける下限 */
+}
+
+.form-field__note {
+  margin-top: 4px;
+}
+
+.form-field__error {
+  margin-top: 4px;
+  color: var(--warning);
+}
+
+/* 公開データの状態の知らせ・銘柄の検疫の知らせ（P3 Task 10）。未送信の知らせと同じ置き方で、
+   長い文言は折り返す（はみ出さない・切らない）。2 つ以上重なったら縦に並ぶ */
+.data-notice {
+  margin: 12px 0;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--warning);
+}
+
+/* 色は先頭の記号で決める（DESIGN_TOKENS.md）: ! は warning、? は neutral */
+.data-notice[data-kind="neutral"] {
+  color: var(--neutral);
+}
+
+.rules-form__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--pad-card);
+  margin-top: var(--gap-section);
+}
+
+.rules-form__cancel {
+  min-height: var(--tap-min);
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-secondary);
+}
+
+/* 分類一覧の編集リンクと登録ボタン（instruments 仕様 3-1） */
+.rule-row__edit {
+  min-height: var(--tap-min);
+  display: inline-flex;
+  align-items: center;
+  color: var(--gold);
+  flex-shrink: 0;
+}
+
+.register-candidate {
+  margin-top: 8px;
+}
+
+/* 登録フォームのラジオと削除リンク（instruments 仕様 3-2〜3-4） */
+.form-choice {
+  border: 0;
+  padding: 0;
+  margin: 0 0 var(--gap-card);
+}
+
+.form-choice__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--tap-min);
+  margin-right: var(--pad-card);
+  color: var(--text-primary);
+}
+
+.instrument-delete {
+  margin-top: var(--gap-section);
+}
+
+.instrument-delete__link {
+  min-height: var(--tap-min);
+  display: inline-flex;
+  align-items: center;
+  color: var(--warning);
+}

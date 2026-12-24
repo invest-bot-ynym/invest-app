@@ -1,0 +1,134 @@
+/* グラフ（3d・サーバー側 SVG）の塗り。
+   SVG 側は色の値を持たず、クラスだけを付ける（計画 `docs/plans/2026-09-24-3d1-price-chart.md` Task 1）。
+   ここに無いクラス名を src/charts/ で作らない。色は tokens.css の --chart-* だけを使う */
+
+.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.chart__grid {
+  stroke: var(--chart-grid);
+  stroke-width: 0.5;
+}
+
+.chart__axis-text {
+  fill: var(--chart-axis-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.chart__line {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart__line--close {
+  stroke: var(--chart-close);
+  stroke-width: 1.5;
+}
+
+/* 50日線は破線、200日線は点線。色だけで系列を区別しない */
+.chart__line--sma50 {
+  stroke: var(--chart-sma50);
+  stroke-width: 1;
+  stroke-dasharray: 6 4;
+}
+
+.chart__line--sma200 {
+  stroke: var(--chart-sma200);
+  stroke-width: 1.2;
+  stroke-dasharray: 1.5 3;
+}
+
+.chart__line--score {
+  stroke: var(--chart-score);
+  stroke-width: 1.5;
+}
+
+.chart__ref--stop {
+  stroke: var(--chart-stop);
+  stroke-width: 1;
+  stroke-dasharray: 6 4;
+}
+
+.chart__marker {
+  stroke: var(--chart-marker);
+  stroke-width: 1;
+  stroke-dasharray: 1.5 3;
+}
+
+.chart__bar--volume {
+  fill: var(--chart-volume);
+  opacity: 0.6;
+}
+
+.chart__bar--dividend {
+  fill: var(--chart-bar);
+}
+
+.chart__bar--financial {
+  fill: var(--chart-bar);
+}
+
+.chart__bar--negative {
+  fill: var(--chart-bar-negative);
+}
+
+.chart__zero {
+  stroke: var(--chart-marker);
+  stroke-width: 1;
+}
+
+.chart__dot--score {
+  fill: var(--chart-score);
+}
+
+/* グラフの下の数値表（details 要素の中）。列が多い表は枠の中だけで横に送り、
+   ページ全体に横スクロールを出さない */
+.chart-table-wrap {
+  overflow-x: auto;
+}
+
+.chart-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.chart-table th,
+.chart-table td {
+  padding: 4px 6px;
+  text-align: right;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--chart-grid);
+}
+
+.chart-table th {
+  color: var(--text-secondary);
+  font-weight: normal;
+}
+
+.chart-table td {
+  font-family: var(--font-mono);
+}
+
+.chart-table th:first-child,
+.chart-table td:first-child {
+  text-align: left;
+}
+
+/* 凡例は SVG の外の文字（計画 H3） */
+.chart-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 12px;
+  color: var(--text-secondary);
+}

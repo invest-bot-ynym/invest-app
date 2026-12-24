@@ -1,0 +1,202 @@
+/* 殻だけが持つ部品（起動の進み具合・画面の端の知らせ・?measure=1 の計測の表示）。
+   画面そのものの意匠は src/static/css の既存の部品を使う。色は tokens.css の変数だけ。 */
+
+/* 起動の進み具合。文字が変わっても、下の要素が動かないよう 1 行分の高さを確保する */
+.shell-progress {
+  min-height: 1.6em;
+}
+
+/* 画面の端の知らせ。ボトムナビの上に重ねる。操作の邪魔にならないよう幅いっぱいで 1 かたまり */
+.shell-overlay {
+  position: fixed;
+  inset-inline: 0;
+  bottom: var(--nav-height);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+
+/* 知らせが出ている間、画面の最後の要素（送信のボタンなど）が知らせの下に隠れて押せなくならないよう、
+   知らせの高さのぶん下に余白を足す（高さは殻が --shell-overlay-height に書く） */
+body {
+  padding-bottom: var(--shell-overlay-height, 0px);
+}
+
+.shell-notice {
+  margin: 0 var(--gutter);
+  padding: 8px 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--warning);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  pointer-events: auto;
+}
+
+.shell-notice[hidden] {
+  display: none;
+}
+
+.shell-notice__text {
+  margin: 0;
+}
+
+.shell-notice__button {
+  margin-top: 8px;
+}
+
+/* オフライン用の保存の状態。ボトムナビのすぐ上に細かい文字で 1 行。
+   本文がこの下を通るので、文字どうしが重ならないようボトムナビと同じ地の色の帯にする（2026-12-08 の実物の確認） */
+/* オフライン用の保存の状態と、速い起動を使えていないときの 1 行（どちらも画面の端の小さな 1 行） */
+.shell-offline,
+.shell-snapshot {
+  margin: 0;
+  padding: 3px var(--gutter);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.shell-offline[hidden],
+.shell-snapshot[hidden] {
+  display: none;
+}
+
+/* 個人データの保存の状態（P2）。オフライン用の保存の行と同じ小さな 1 行。状態は先頭の記号（✓ ↑ ? !）で示し、
+   色は人の操作が要るトークンの無効だけ --warning にする（色だけで示さない＝CLAUDE.md） */
+.shell-save {
+  margin: 0;
+  padding: 3px var(--gutter);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.shell-save[hidden] {
+  display: none;
+}
+
+.shell-save[data-kind="token"] {
+  color: var(--warning);
+}
+
+/* 株価の状態（P3）。保存の状態と同じ小さな 1 行。先頭の記号（↻ ! ?）と文で示し、色は取得できていない・上限の 2 つが --warning、API キー未登録が --neutral。
+   長い文言は折り返す（はみ出さない・切らない） */
+.shell-price {
+  margin: 0;
+  padding: 3px var(--gutter);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.shell-price[hidden] {
+  display: none;
+}
+
+.shell-price[data-kind="failed"],
+.shell-price[data-kind="daily-cap"] {
+  color: var(--warning);
+}
+
+/* データ不足（? で始まる API キー未登録）は neutral（docs/design/DESIGN_TOKENS.md「データ不足は neutral」） */
+.shell-price[data-kind="no-key"] {
+  color: var(--neutral);
+}
+
+/* 小さな 1 行どうしが続くときは、知らせどうしの間隔（.shell-overlay の gap）を詰めて 1 つのまとまりにする */
+.shell-save:not([hidden]) + .shell-price:not([hidden]),
+.shell-save:not([hidden]) + .shell-price[hidden] + .shell-offline:not([hidden]),
+.shell-price:not([hidden]) + .shell-offline:not([hidden]) {
+  margin-top: -4px;
+}
+
+/* 解錠の画面の登録の形（P2）: 欄が縦に並ぶので、欄どうしは 16px（unlock.css は欄の下余白を 0 にしている） */
+.unlock__form .form-field + .form-field {
+  margin-top: 16px;
+}
+
+/* 解錠の画面の補助のボタン（指紋で開く・登録し直す・止めた画面の操作）。主のボタンの下 12px */
+.unlock__alt {
+  margin-top: 12px;
+}
+
+/* 文だけの行（確認・止めた理由・別のタブ）。罫の下、ボタンの上 */
+.unlock__text {
+  margin: 0 0 16px;
+  font-size: 15px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.unlock__actions > .unlock__alt:first-child {
+  margin-top: 8px;
+}
+
+/* この端末が最後に確かめた版。unlock__saved（起動の進み具合）と同じ位置づけで、ボタンの下 24px */
+.unlock__version {
+  margin: 24px 0 0;
+}
+
+/* 入力を残す画面（判断 21）: 欄ごとに見出し・読み取り専用の値・コピーのボタン */
+.keep-input__field + .keep-input__field {
+  margin-top: 16px;
+}
+
+.keep-input__value {
+  min-height: 3em;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.keep-input__copy {
+  margin-top: 8px;
+}
+
+.keep-input__file {
+  margin: 8px 0 0;
+}
+
+/* 選んだもの（種別・区分など）は 1 行。見出しは欄の見出しと同じ部品 */
+.keep-input__choice {
+  margin: 0 0 16px;
+}
+
+.keep-input__choice .form-field__label {
+  margin-right: 8px;
+}
+
+/* 2 行とも出ているときは、知らせどうしの間隔（.shell-overlay の gap）を詰めて 1 つのまとまりにする */
+.shell-offline:not([hidden]) + .shell-snapshot {
+  margin-top: -4px;
+}
+
+/* 計測の表示。画面の上の端に細かい文字で置く（?measure=1 のときだけ出る） */
+.shell-measure {
+  position: fixed;
+  top: 0;
+  inset-inline: 0;
+  padding: 4px var(--gutter);
+  background: var(--surface);
+  border-bottom: 1px solid var(--gold-rule);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  pointer-events: auto;
+}
+
+.shell-measure p {
+  margin: 0;
+}
+
+.shell-measure a {
+  color: var(--text-primary);
+}
