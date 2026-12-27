@@ -1,8 +1,8 @@
 """枠ごとの候補の一覧に出す値を集める（作り直し② C 部 Task 8。設計 3-4・5-3・6-3・7-2。DB には書かない）。
 
-- 長期保有の候補は、公開データの `company_materials` に同じ条件の関数を当てて出す（株価が要らない）
-- 乗換戦略と育成戦略の候補は、毎日の処理が作った候補の一式（`candidate_sets`・`candidate_rows`）を読む
-- 今の銘柄との比べ（乗換戦略）は、候補の一式と端末の株価の、日・決まりの版・公開データの版がそろうときだけ
+- core の候補は、公開データの `company_materials` に同じ条件の関数を当てて出す（株価が要らない）
+- rotation と multibagger の候補は、毎日の処理が作った候補の一式（`candidate_sets`・`candidate_rows`）を読む
+- 今の銘柄との比べ（rotation）は、候補の一式と端末の株価の、日・決まりの版・公開データの版がそろうときだけ
 """
 
 from __future__ import annotations
@@ -85,13 +85,13 @@ class CandidateItem:
     symbol: str
     name: str | None
     state: CandidateState
-    rank: int | None  # 乗換は 1 が 1%、育成は 1 が 0.1%、長期保有は増配の年数
-    coverage: int | None  # 長期保有だけ。FCF ÷ 配当（1 が 0.1 倍）
+    rank: int | None  # 乗換は 1 が 1%、育成は 1 が 0.1%、core は増配の年数
+    coverage: int | None  # core だけ。FCF ÷ 配当（1 が 0.1 倍）
     checks: Mapping[str, str]  # 条件の鍵 → met・unmet・unknown
     earnings: Earnings | None  # ETF は None
     passed_on: date | None
     linked: bool  # 今の公開データで、銘柄と会社の両方が合ったか
-    new_industry: bool  # 長期保有だけ。持っている銘柄に無い業種
+    new_industry: bool  # core だけ。持っている銘柄に無い業種
     is_etf: bool = False
 
 
@@ -110,11 +110,10 @@ class ComparisonState(StrEnum):
 @dataclass(frozen=True)
 class CandidateList:
     segment: Segment
-    available: bool  # False なら候補の一式を読めていない（長期保有は必ず True）
+    available: bool  # False なら候補の一式を読めていない（core は必ず True）
     trade_date: date | None
     qualified: tuple[CandidateItem, ...]
     qualified_total: int
-    overextended: tuple[CandidateItem, ...]
     unknown: tuple[CandidateItem, ...]  # 株価を取った後に判定できなくなった銘柄
     unknown_companies: int  # 財務の値が足りず判定できない会社
     unknown_reasons: tuple[tuple[str, int], ...]  # 足りない値の名前と会社の数（多い順）
@@ -248,7 +247,7 @@ def _unknown_companies(session: Session, segment: Segment) -> tuple[int, tuple[t
     return len(seen), tuple(sorted(reasons.items(), key=lambda item: (-item[1], item[0])))
 
 
-# ---- 長期保有 ----
+# ---- core ----
 
 
 def _industries(session: Session) -> dict[int, int]:
@@ -335,14 +334,13 @@ def _core_list(
         trade_date=None,
         qualified=tuple(items),
         qualified_total=len(found),
-        overextended=(),
         unknown=(),
         unknown_companies=unknown_count,
         unknown_reasons=reasons,
     )
 
 
-# ---- 乗換戦略・育成戦略 ----
+# ---- rotation・multibagger ----
 
 
 def _comparison(
@@ -398,7 +396,6 @@ def _overlay_list(
             trade_date=None,
             qualified=(),
             qualified_total=0,
-            overextended=(),
             unknown=(),
             unknown_companies=unknown_count,
             unknown_reasons=reasons,
@@ -410,7 +407,8 @@ def _overlay_list(
     for row in rows:
         groups[CandidateState(row.state)].append(row)
     qualified = groups[CandidateState.QUALIFIED]
-    shown = [*qualified[:limit], *groups[CandidateState.OVEREXTENDED], *groups[CandidateState.UNKNOWN]]
+    # 上がりすぎ（急騰）の銘柄は一覧に出さない（2026-12-27 ynym）。銘柄の画面の条件には「上がりすぎ」と出る
+    shown = [*qualified[:limit], *groups[CandidateState.UNKNOWN]]
     entered = _entered_dates(session, instruments, [row.symbol for row in shown])
     estimates = _estimates(session, [row.cik for row in shown])
     passed = last_passed_on(session, segment)
@@ -452,7 +450,6 @@ def _overlay_list(
         trade_date=current.trade_date,
         qualified=tuple(item(row) for row in qualified[:limit]),
         qualified_total=len(qualified),
-        overextended=tuple(item(row) for row in groups[CandidateState.OVEREXTENDED]),
         unknown=tuple(item(row) for row in groups[CandidateState.UNKNOWN]),
         unknown_companies=unknown_count,
         unknown_reasons=reasons,
@@ -521,8 +518,8 @@ class SegmentCandidate:
     segment: Segment
     checks: Mapping[str, str]  # 条件の鍵 → met・unmet・unknown
     state: CandidateState | None  # 一式に無い乗換・育成と、候補の対象でない銘柄は None
-    trade_date: date | None  # 一式の取引日（長期保有と、一式に無い銘柄は None）
-    rules_version: str
+    trade_date: date | None  # 一式の取引日（core と、一式に無い銘柄は None）
+    rules_version: str  # 一式の行があっても決まりの版が古ければ、その版（株価の要る条件は出さない）
     rank: int | None = None  # 一式の並べる値（乗換は 1 が 1%、育成は 1 が 0.1%）
 
 
@@ -569,7 +566,7 @@ def _segment_candidates(
             ),
             None,
         )
-        if current is not None and row is not None:
+        if current is not None and row is not None and current.rules_version == CANDIDATES_VERSION:
             found.append(
                 SegmentCandidate(
                     segment,
@@ -586,6 +583,15 @@ def _segment_candidates(
             for key, value in _verdicts(checks_of(figures)).items()
             if key not in _PRICE_KEYS
         }
+        if current is not None and row is not None:
+            # 前の版の決まりで決めた状態は使わない（今の基準の文と並ぶと、今の決まりで満たしたように読める）。
+            # 並べる値（上昇率・利回り）は決まりに依らないので残す
+            found.append(
+                SegmentCandidate(
+                    segment, shown, None, current.trade_date, current.rules_version, row.rank_value
+                )
+            )
+            continue
         found.append(SegmentCandidate(segment, shown, None, None, CANDIDATES_VERSION))
     return tuple(found)
 
@@ -608,7 +614,7 @@ def load_candidate(
 ) -> CandidateDetail | None:
     """持っていない 1 銘柄の値。銘柄の一覧（`securities`）にも登録にも無ければ None。
 
-    一覧に無い登録済みの銘柄は、会社の値が無い形で返す。比べる先の ETF は、長期保有の候補の一覧が
+    一覧に無い登録済みの銘柄は、会社の値が無い形で返す。比べる先の ETF は、core の候補の一覧が
     必ず出すので、一覧に無くても返す。`today` は米国東部の今日。
     """
     security = session.scalars(select(Security).where(Security.symbol == ticker)).first()

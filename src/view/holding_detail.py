@@ -202,7 +202,7 @@ def _thesis_view(
     *,
     enabled: bool,
 ) -> ThesisView | None:
-    """育成戦略だけ。作る・作り直すのは「入力」の画面から。"""
+    """multibagger だけ。作る・作り直すのは「入力」の画面から。"""
     if stored.segment is not Segment.MULTIBAGGER:
         return None
     if thesis is None:
@@ -408,7 +408,7 @@ def _next_earnings(
 
 
 def material_groups(materials: HoldingMaterials, segment: Segment) -> tuple[MaterialGroupView, ...]:
-    """枠ごとのものさし。ETF は株価の材料だけで、長期保有の ETF は無い。"""
+    """枠ごとのものさし。ETF は株価の材料だけで、core の ETF は無い。"""
     if segment is Segment.CORE:
         return () if materials.is_etf else (
             MaterialGroupView("", dividend_scales(materials.company)),

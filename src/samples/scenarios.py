@@ -40,7 +40,7 @@ DEFAULT_SCENARIO = "normal"
 _EXPECTED = date(2026, 7, 24)
 _PREVIOUS = date(2026, 7, 23)
 _UPDATED_AT = datetime(2026, 7, 27, 7, 10)
-# 「今年」「直近12か月」の基準日（SAMPLE_DATA.md「長期保有の配当の実績」の基準日）
+# 「今年」「直近12か月」の基準日（SAMPLE_DATA.md「core の配当の実績」の基準日）
 _TODAY = date(2026, 7, 27)
 
 # ホームのダミー表示の「条件がそろった候補」の数
@@ -99,7 +99,7 @@ def _pfe() -> Holding:
         name="サンプル製薬",
         segment=Segment.CORE,
         kind=SecurityKind.STOCK,
-        category_label="長期保有・高配当個別株",
+        category_label="core・高配当個別株",
         entry_date=date(2024, 3, 12),
         entry_price=Decimal("28.50"),
         entry_price_source=EntryPriceSource.FILL,
@@ -124,7 +124,7 @@ def _vti() -> Holding:
         name="サンプル全米株式ETF",
         segment=Segment.CORE,
         kind=SecurityKind.ETF,
-        category_label="長期保有・インデックスETF",
+        category_label="core・インデックスETF",
         entry_date=date(2023, 11, 2),
         entry_price=Decimal("268.00"),
         entry_price_source=EntryPriceSource.LEGACY_AVERAGE,
@@ -145,7 +145,7 @@ def _txn() -> Holding:
         name="サンプル半導体",
         segment=Segment.ROTATION,
         kind=SecurityKind.STOCK,
-        category_label="乗換戦略",
+        category_label="rotation",
         entry_date=date(2026, 5, 18),
         entry_price=Decimal("182.30"),
         entry_price_source=EntryPriceSource.FILL,
@@ -166,9 +166,9 @@ def _txn() -> Holding:
 
 
 def _acme() -> Holding:
-    """育成戦略（MULTIBAGGER）の持っている銘柄。架空のティッカー・架空の企業。
+    """multibagger（MULTIBAGGER）の持っている銘柄。架空のティッカー・架空の企業。
 
-    チップ3種類（長期保有・乗換戦略・育成戦略）を normal シナリオで並べて
+    チップ3種類（core・rotation・multibagger）を normal シナリオで並べて
     確認できるようにするために足す（設計書 3-4）。
     """
     return Holding(
@@ -176,7 +176,7 @@ def _acme() -> Holding:
         name="アクメ・ロボティクス",
         segment=Segment.MULTIBAGGER,
         kind=SecurityKind.STOCK,
-        category_label="育成戦略・成長株",
+        category_label="multibagger・成長株",
         entry_date=date(2026, 2, 9),
         entry_price=Decimal("45.00"),
         entry_price_source=EntryPriceSource.FILL,
@@ -415,7 +415,7 @@ def _ko(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         name="コカ・コーラ",
         kind=SecurityKind.STOCK,
         planned_segment=Segment.CORE,
-        category_label="長期保有・高配当個別株",
+        category_label="core・高配当個別株",
         price=Decimal("64.20"),
         dividend_yield=Decimal("3.1"),
         analysis=Analysis(last_analyzed=date(2026, 7, 18), has_previous=False),
@@ -429,7 +429,7 @@ def _msft(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         name="マイクロソフト",
         kind=SecurityKind.STOCK,
         planned_segment=Segment.MULTIBAGGER,
-        category_label="育成戦略・成長株",
+        category_label="multibagger・成長株",
         price=Decimal("412.00"),
         dividend_yield=Decimal("0.7"),
         analysis=Analysis(last_analyzed=date(2026, 7, 21), has_previous=False),
@@ -443,7 +443,7 @@ def _jnj(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         name="ジョンソン・エンド・ジョンソン",
         kind=SecurityKind.STOCK,
         planned_segment=Segment.CORE,
-        category_label="長期保有・高配当個別株",
+        category_label="core・高配当個別株",
         price=Decimal("158.40"),
         dividend_yield=Decimal("3.4"),
         analysis=None,  # 未分析
@@ -457,7 +457,7 @@ def _schd(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         name="シュワブ米国配当株式ETF",
         kind=SecurityKind.ETF,
         planned_segment=Segment.CORE,
-        category_label="長期保有・配当ETF",
+        category_label="core・配当ETF",
         price=Decimal("82.10"),
         dividend_yield=Decimal("3.6"),
         analysis=Analysis(last_analyzed=None, has_previous=False),  # 分析日不明

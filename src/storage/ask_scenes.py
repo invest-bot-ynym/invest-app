@@ -34,7 +34,7 @@ class AskReason(StrEnum):
     """場面の種類。定義の順に、先に済ませたいもの。"""
 
     SIGNAL = "signal"  # 公開の財務で決まる見直しの合図について、まだ聞いていない
-    THESIS = "thesis"  # 育成戦略なのに仮説が未設定
+    THESIS = "thesis"  # multibagger なのに仮説が未設定
     REPORT = "report"  # 今の決算について、まだ聞いていない
 
 

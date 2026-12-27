@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 class GaugeKind(StrEnum):
     MARGIN = "margin"  # 線までの余裕（乗換・育成）
-    RULES = "rules"  # 決まりの区画（長期保有）
+    RULES = "rules"  # 決まりの区画（core）
 
 
 class GaugeState(StrEnum):

@@ -7,8 +7,11 @@
 from fractions import Fraction
 
 from src.analysis.candidates import (
+    MAX_OVER_5_DAYS,
     MAX_OVER_21_DAYS,
     MAX_OVER_SMA,
+    MAX_PEAK_5_DAYS,
+    MAX_PEAK_21_DAYS,
     MAX_SHARE_INCREASE,
     MIN_DISTANCE_FROM_HIGH,
     MIN_GROSS_PROFIT_TO_ASSETS,
@@ -20,11 +23,12 @@ from src.analysis.segments import Segment
 from src.analysis.signals import SignalKind
 from src.domain.types import EntryPriceSource
 
+# 画面に出す枠の名前（2026-12-27 に ynym が、長期保有・乗換戦略・育成戦略からこの 3 語に変えた）。
 # 並びはこの定義順（一覧・ホームの組・フォームの選択肢が使う）
 SEGMENT_LABEL: dict[Segment, str] = {
-    Segment.CORE: "長期保有",
-    Segment.ROTATION: "乗換戦略",
-    Segment.MULTIBAGGER: "育成戦略",
+    Segment.CORE: "core",
+    Segment.ROTATION: "rotation",
+    Segment.MULTIBAGGER: "multibagger",
 }
 
 # 枠を選ぶ行に添える役割の 1 行
@@ -123,7 +127,9 @@ CONDITION_RULE: dict[str, str] = {
     ),
     NOT_OVEREXTENDED: (
         f"終値が 50 日平均の +{_percent(MAX_OVER_SMA)} 以内で、"
-        f"直近 21 取引日の上昇が +{_percent(MAX_OVER_21_DAYS)} 以内"
+        f"上昇が直近 21 取引日で +{_percent(MAX_OVER_21_DAYS)} 以内、"
+        f"直近 5 取引日で +{_percent(MAX_OVER_5_DAYS)} 以内。過去半年にも、"
+        f"21 取引日で +{_percent(MAX_PEAK_21_DAYS)}・5 取引日で +{_percent(MAX_PEAK_5_DAYS)} を超える上昇が無い"
     ),
     "price": "最新の株価を確かめられる",
     "fcf": "本業で残る現金（FCF）がプラス",
@@ -153,11 +159,11 @@ def streak_text(years: int) -> str:
 
 
 def second_rotation_notice(count: int) -> str | None:
-    """`count` は今ある乗換戦略の保有の数。1 以上で文を返す（拒まない）。
+    """`count` は今ある rotation の保有の数。1 以上で文を返す（拒まない）。
 
     出す条件は呼ぶ側が決める。登録・付け替え・持ち始めの画面は、自分を除いて 1 つ以上あるとき。
     ホームと一覧は 2 つ以上のとき。
     """
     if count < 1:
         return None
-    return f"{SEGMENT_LABEL[Segment.ROTATION]}の決まりは 1 銘柄です（今 {count} 銘柄）"
+    return f"{SEGMENT_LABEL[Segment.ROTATION]} の決まりは 1 銘柄です（今 {count} 銘柄）"

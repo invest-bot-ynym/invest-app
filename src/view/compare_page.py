@@ -36,6 +36,9 @@ _NAMES: dict[str, str] = {
     "excess_return": "対 S&P 500",
     "above_average": "50 日平均比",
     "month_return": "1 か月上昇率",
+    "week_return": "1 週間上昇率",
+    "month_peak": "半年内の最大 1 か月上昇",
+    "week_peak": "半年内の最大 1 週間上昇",
     "revenue_growth": "売上成長率",
     "gross_profit_growth": "粗利益成長率",
     "gross_profit_to_assets": "粗利益／総資産",
@@ -198,7 +201,7 @@ def _row(a: Fact, b: Fact, tickers: tuple[str, str], today: date) -> CompareRowV
 
 
 def _cells(side: CompareSide) -> Sequence[Cell]:
-    """乗換戦略の条件の区画（株価の確かめの鍵は数えない）。"""
+    """rotation の条件の区画（株価の確かめの鍵は数えない）。"""
     values = {fact.key: fact.value for fact in side.facts}
     return tuple(
         _STATES.get(values.get(f"{_CONDITION}{key}", ""), ("?", Cell.WAIT))[1]

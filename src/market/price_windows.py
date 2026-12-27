@@ -11,10 +11,12 @@ from datetime import date, timedelta
 from fractions import Fraction
 
 from src.analysis.price_materials import (
+    SURGE_BARS,
     Bar,
     distance_from_high,
     excess_return,
     overextension,
+    recent_surge,
 )
 from src.market import us_market_calendar
 from src.market.signal_inputs import SeriesBars
@@ -29,7 +31,8 @@ OVER_BARS = 50  # 上がりすぎ
 class PriceMaterials:
     distance: Fraction | None = None
     excess: Fraction | None = None
-    over: tuple[Fraction, Fraction] | None = None
+    over: tuple[Fraction, Fraction, Fraction] | None = None
+    surge: tuple[Fraction, Fraction] | None = None  # 過去半年の急騰
 
 
 def window(bars: SeriesBars, end: date, count: int) -> tuple[Bar, ...] | None:
@@ -57,10 +60,12 @@ def price_materials(bars: SeriesBars, day: date, index: SeriesBars) -> PriceMate
     recent = window(bars, day, EXCESS_BARS)
     index_recent = window(index, day, EXCESS_BARS)
     short = window(bars, day, OVER_BARS)
+    half_year = window(bars, day, SURGE_BARS)
     return PriceMaterials(
         distance=None if high is None else distance_from_high(high),
         excess=None
         if recent is None or index_recent is None
         else excess_return(recent, tuple(index.splits.items())),
         over=None if short is None else overextension(short),
+        surge=None if half_year is None else recent_surge(half_year),
     )

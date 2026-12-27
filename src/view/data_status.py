@@ -55,6 +55,8 @@ def build_data_status(status: Mapping[str, Any], *, today: date | None = None) -
     showing = f"（{overlay_day}の値を表示しています）" if source == "device" and prices_day else ""
     if status.get("stale_prices"):
         notices.append(f"! 候補のデータは{overlay_day}の取引日まで（毎日の更新が止まっているか、遅れています）")
+    if status.get("old_rules"):
+        notices.append("! rotation と multibagger の候補は、前の決まりで選んだものです（次の毎日の更新で、今の決まりに替わります）")
     if status.get("stale_sec"):
         notices.append(f"! 決算データは{text(sec_day)}の提出分まで（毎日の更新が止まっているか、遅れています）")
     if error == "auth":

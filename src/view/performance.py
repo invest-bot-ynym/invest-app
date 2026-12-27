@@ -36,7 +36,7 @@ _BRAKE_NOT_BEHIND = "－ 直近の売買は VTI に負けていません"
 _BRAKE_TOO_FEW = "? 売買が 3 回に満たないので、VTI とはまだ比べません"
 _BRAKE_NO_DATA = "? 値が足りず、VTI と比べられません"
 
-NO_TRADES = "終わった乗換戦略の売買はまだありません"
+NO_TRADES = "終わった rotation の売買はまだありません"
 RECORD_LINE = "売買ごとの結果と、VTI との比較"
 
 _MISSING = "データ不足"
@@ -163,7 +163,7 @@ def record_line(performance: Performance) -> str:
     won, judged = _vti_score(performance)
     if not judged:
         return RECORD_LINE
-    return f"乗換戦略の売買 {len(performance.trades)} 回・VTI に勝ち {won}"
+    return f"rotation の売買 {len(performance.trades)} 回・VTI に勝ち {won}"
 
 
 def _hero(performance: Performance, today: date) -> HeroView:
@@ -220,7 +220,7 @@ def _record_text(performance: Performance) -> str | None:
     record = performance.record
     missing = sum(1 for line in performance.trades if line.ret is None)
     tail = f"・判定できない {missing}" if missing else ""
-    return f"乗換戦略の売買 {count} 回。利益 {record.wins}・損 {record.losses}{tail}"
+    return f"rotation の売買 {count} 回。利益 {record.wins}・損 {record.losses}{tail}"
 
 
 def _average_text(performance: Performance) -> str | None:

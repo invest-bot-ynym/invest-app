@@ -97,7 +97,7 @@ async def pass_save(
             request,
             session,
             ticker,
-            error=f"{SEGMENT_LABEL[segment]}の条件がそろっていないので、見送りは記録していません",
+            error=f"{SEGMENT_LABEL[segment]} の条件がそろっていないので、見送りは記録していません",
             status_code=400,
         )
     now = datetime.now(UTC)
@@ -107,7 +107,7 @@ async def pass_save(
         segment=segment,
         passed_on=today,
         conditions=item.checks,
-        # 長期保有は一式の取引日が無いので、確定しているはずの最新の取引日
+        # core は一式の取引日が無いので、確定しているはずの最新の取引日
         candidates_as_of=item.trade_date or expected_bar_date(now),
         rules_version=item.rules_version,
         now=now,

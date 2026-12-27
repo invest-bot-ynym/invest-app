@@ -10,7 +10,7 @@ from decimal import Decimal
 from fractions import Fraction
 from urllib.parse import quote, urlencode
 
-from src.analysis.candidates import CandidateState
+from src.analysis.candidates import CANDIDATES_VERSION, CandidateState
 from src.analysis.judgement import Verdict
 from src.analysis.segments import Segment
 from src.domain.gauge import Cell
@@ -45,6 +45,7 @@ from src.view.signal_evidence import FilingView, filing_notes, filing_views
 from src.view.thesis_section import thesis_rows
 
 NOT_IN_SET_TEXT = "候補のデータに入っていません"
+OLD_RULES_TEXT = "候補のデータが前の決まりのものです（次の毎日の更新で替わります）"
 _NOT_A_BUY_SIGNAL = "買いの合図ではありません"
 _EXCLUDED_TEXT = "候補の対象に入らない銘柄です"
 _ETF_TEXT = "ETF です。個別企業の条件は当てません"
@@ -161,7 +162,8 @@ def _conditions(found: CandidateDetail) -> tuple[SegmentConditionsView, ...]:
             if state is None and (key == "price" or item.state is not None):
                 continue
             if state is None:
-                mark, cell, note = "?", Cell.WAIT, NOT_IN_SET_TEXT
+                old = item.rules_version != CANDIDATES_VERSION
+                mark, cell, note = "?", Cell.WAIT, OLD_RULES_TEXT if old else NOT_IN_SET_TEXT
             else:
                 mark, cell = _MARKS[state]
                 over = key == "not_overextended" and state == Verdict.UNMET.value
@@ -176,7 +178,9 @@ def _conditions(found: CandidateDetail) -> tuple[SegmentConditionsView, ...]:
 
 
 def _trade_day(segments: Sequence[SegmentCandidate]) -> date | None:
-    return next((s.trade_date for s in segments if s.trade_date is not None), None)
+    """条件を決めた一式の取引日。前の決まりの一式は、条件に使っていないので数えない。"""
+    days = (s.trade_date for s in segments if s.rules_version == CANDIDATES_VERSION)
+    return next((day for day in days if day is not None), None)
 
 
 def _hero(
@@ -249,7 +253,7 @@ def _default_segment(found: CandidateDetail, instrument: StoredInstrument | None
 
 
 def register_segment(found: CandidateDetail) -> Segment:
-    """ボタン 1 つで登録するときの枠。登録の画面に入れておく枠が決まらなければ、育成戦略。"""
+    """ボタン 1 つで登録するときの枠。登録の画面に入れておく枠が決まらなければ、multibagger。"""
     return _default_segment(found, None) or Segment.MULTIBAGGER
 
 
@@ -295,7 +299,7 @@ def _research_operations(
     # 枠で論点が変わるので、どの枠の目で聞くかを押すときに選んでもらう
     asked = [item.segment for item in found.segments if item.state in PASSABLE_STATES]
     for segment in asked or [register_segment(found)]:
-        line = f"{SEGMENT_LABEL[segment]}の候補に登録して開きます"
+        line = f"{SEGMENT_LABEL[segment]} の候補に登録して開きます"
         operations.append(
             OperationView(ASK_LABEL, line, "ask", next_page="prompt", segment=segment.value)
         )
@@ -306,13 +310,13 @@ def _ask_note(found: CandidateDetail, instrument: StoredInstrument | None) -> st
     if found.is_etf or instrument is None:
         return None
     label = SEGMENT_LABEL[instrument.segment]
-    return f"AI には{label}の候補として頼みます。枠は「入力」で変えられます"
+    return f"AI には {label} の候補として頼みます。枠は「入力」で変えられます"
 
 
 def _compare_operations(
     found: CandidateDetail, instrument: StoredInstrument | None, held_rotation: Sequence[str]
 ) -> tuple[OperationView, ...]:
-    """乗換戦略の候補になりうる個別株だけに出す、今持っている乗換戦略の銘柄との比べ。"""
+    """rotation の候補になりうる個別株だけに出す、今持っている rotation の銘柄との比べ。"""
     if found.is_etf:
         return ()
     registered = instrument is not None and instrument.segment is Segment.ROTATION
@@ -325,7 +329,7 @@ def _compare_operations(
     return tuple(
         OperationView(
             f"{held} と比べる",
-            "今の乗換戦略の銘柄と材料を並べます",
+            "今の rotation の銘柄と材料を並べます",
             "scales",
             href=compare_path(held, found.ticker),
         )
@@ -336,7 +340,7 @@ def _compare_operations(
 def _other_operations(
     found: CandidateDetail, instrument: StoredInstrument | None, held_rotation: Sequence[str]
 ) -> tuple[OperationView, ...]:
-    """仮説（まだ登録していない、育成戦略になる個別株）と比べ。登録した後の仮説は「入力」の画面から。"""
+    """仮説（まだ登録していない、multibagger になる個別株）と比べ。登録した後の仮説は「入力」の画面から。"""
     thesis: tuple[OperationView, ...] = ()
     if (
         not found.is_etf
@@ -391,7 +395,7 @@ def build_candidate_detail(
     error: str | None = None,
     today: date | None = None,
 ) -> CandidateDetailView:
-    """`held_rotation` は、今持っている乗換戦略の個別株の ticker。"""
+    """`held_rotation` は、今持っている rotation の個別株の ticker。"""
     day = today_new_york() if today is None else today
     base = f"/candidates/{quote(found.ticker, safe='')}/pass"
     conditions = _conditions(found)
@@ -453,7 +457,7 @@ def build_candidate_detail(
         register_action=f"/candidates/{quote(found.ticker, safe='')}/register",
         pass_action=base,
         pass_buttons=tuple(
-            PassButtonView(s.segment.value, f"{SEGMENT_LABEL[s.segment]}の候補として見送る")
+            PassButtonView(s.segment.value, f"{SEGMENT_LABEL[s.segment]} の候補として見送る")
             for s in found.segments
             if s.state in PASSABLE_STATES
         ),
@@ -464,7 +468,7 @@ def build_candidate_detail(
         thesis_empty_text=None,
         trade_lines=_trade_lines(found.trade, day),
         pass_lines=tuple(
-            f"{fmt.day_label(p.passed_on, today=day)}に{SEGMENT_LABEL[p.segment]}の候補を見送り"
+            f"{fmt.day_label(p.passed_on, today=day)}に {SEGMENT_LABEL[p.segment]} の候補を見送り"
             for p in found.passes
         ),
     )

@@ -87,7 +87,7 @@ def collect_compare_source(
     data_id: str | None,
     memos: tuple[MemoText, MemoText] | None = None,
 ) -> CompareSource:
-    """持っている乗換戦略の個別株 `held`（A）と、持っていない個別株 `other`（B）の材料。`now` は naive UTC。
+    """持っている rotation の個別株 `held`（A）と、持っていない個別株 `other`（B）の材料。`now` は naive UTC。
 
     `data_id` は端末が今使っている公開データの版（PC では None＝照らさない）。`memos` は A と B の両方にある
     ときの新しい 1 件ずつ（自分の売買の値が無いことは呼ぶ側で確かめてある）。

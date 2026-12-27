@@ -11,8 +11,11 @@ from enum import StrEnum
 from fractions import Fraction
 
 from src.analysis.candidates import (
+    MAX_OVER_5_DAYS,
     MAX_OVER_21_DAYS,
     MAX_OVER_SMA,
+    MAX_PEAK_5_DAYS,
+    MAX_PEAK_21_DAYS,
     MAX_SHARE_INCREASE,
     MIN_DISTANCE_FROM_HIGH,
     MIN_FCF_COVERAGE,
@@ -189,6 +192,30 @@ def price_scales(price: PriceValues) -> tuple[ScaleView, ...]:
             span=(-30, 60),
             note="21 取引日",
         ),
+        _signed(
+            "1 週間上昇率",
+            price.week_return,
+            base=MAX_OVER_5_DAYS,
+            side=Side.AT_MOST,
+            span=(-20, 30),
+            note="5 取引日",
+        ),
+        _signed(
+            "最大 1 か月上昇",
+            price.month_peak,
+            base=MAX_PEAK_21_DAYS,
+            side=Side.AT_MOST,
+            span=(0, 80),
+            note="過去半年",
+        ),
+        _signed(
+            "最大 1 週間上昇",
+            price.week_peak,
+            base=MAX_PEAK_5_DAYS,
+            side=Side.AT_MOST,
+            span=(0, 50),
+            note="過去半年",
+        ),
     )
 
 
@@ -266,7 +293,7 @@ def _loss(value: bool | None) -> ScaleView:
 
 
 def dividend_scales(company: CompanyValues, *, with_yield: bool = True) -> tuple[ScaleView, ...]:
-    """長期保有の材料。営業現金と負債は、過去のデータで外れが多く合図にしていないので、良し悪しを付けない。"""
+    """core の材料。営業現金と負債は、過去のデータで外れが多く合図にしていないので、良し悪しを付けない。"""
     streak = company.dividend_streak_years
     rows = [
         scale(

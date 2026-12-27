@@ -231,22 +231,6 @@ const VIEWS = {
     },
   },
 
-  // アプリのアイコン: 区画 3 つに寄る。左が砕けて朱、右の 2 つが青（演出で最後の区画が砕ける場面から取った形）。
-  // 48px まで縮めて使うので、横に広げ、細かい破片を出さない（icon.html から shoot/icon.mjs が撮る）
-  icon: {
-    look: { fov: 20, exposure: 1, bloom: 0.34, split: 0, dim: 0 },
-    kit: { band: 0.15 }, // 縮めても縁だと分かる太さ（細いと、太陽光パネルに見える）
-    build({ live, kit, models }) {
-      const gauge = kit.make(models[0], { splinters: 14, cap: HALF + 0.2 });
-      const { group } = gauge;
-      live.scene.add(group);
-      group.scale.set(1.5, 1, 1);
-      group.position.set(-gauge.cell(1).x * 1.5 + 0.24, 0, 0); // 四角い縁の、左の角が見える位置
-      const frame = () => { group.rotation.set(TIP, 0, 0); live.camera.position.set(0, 0, 6); live.camera.lookAt(0, 0, 0); };
-      return { gauges: [gauge], wall: { stage: live.height * 2, light: 0.35 }, embers: 0, lampAt: gauge, pose: { lit: 10, since: 0.0255 }, frame }; // 割れが、1 つ目の区画を過ぎたところ
-    },
-  },
-
   // 解錠: 消えたゲージが 1 本、正面を向いて浮く。起動の進み具合だけ、区画が点く
   dark: {
     look: { fov: 46, exposure: 1, bloom: 0.4, split: 0.008, dim: 0 },

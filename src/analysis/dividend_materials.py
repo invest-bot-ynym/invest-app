@@ -120,6 +120,8 @@ def special_quarters(
     規則: その四半期の値が、その四半期より前の直近 8 四半期の他の値の中央値の 2 倍を超える。
     規則の入力は、`f` と、`filings` のうち `f` より前に受け付けた提出の四半期の値だけ（後の提出は使わない）。
     前の値が 4 つに満たない・中央値が 0 以下なら判定しない。同じ四半期の値は新しい提出のものを使う。
+    2 回分をまとめて宣言する会社（0 の四半期が挟まる）は、払った四半期どうしで比べる。0 を入れた中央値と比べると、
+    ふつうの配当が毎回 2 倍を超える。
     """
     earlier = _sorted(g for g in filings if g.accepted < f.accepted)
     flagged: set[date] = set()
@@ -137,8 +139,9 @@ def special_quarters(
             ]
             if len(others) < _SPECIAL_MIN_REFERENCE:
                 continue
-            median = _median(others)
-            if median > 0 and p.value > _SPECIAL_RATIO * median:
+            if _median(others) <= 0:
+                continue
+            if p.value > _SPECIAL_RATIO * _median([v for v in others if v > 0]):
                 flagged.add(p.end)
     return frozenset(flagged)
 
@@ -334,6 +337,15 @@ def _reported_periods(f: FilingDividends, kind: str) -> dict[tuple[str, int], Fr
     return periods
 
 
+def _reported_totals(f: FilingDividends, kind: str) -> dict[tuple[str, int], Fraction]:
+    """その提出が報告した、期首から期末までの累計（今期と前年同期）。"""
+    if f.report_end is None:
+        return {}
+    series, month = _series(f, kind), month_index(f.report_end)
+    totals = ((month, series.ytd_current), (month - 12, series.ytd_prior_year))
+    return {("ytd", m): total for m, total in totals if total is not None}
+
+
 def _same_share_basis(
     filings: Sequence[FilingDividends], kind: str, used: Sequence[FilingDividends]
 ) -> bool:
@@ -342,19 +354,23 @@ def _same_share_basis(
     分割の後の提出は、前の期の値を分割で直して報告する。`used` の一番新しい提出と、一番古い提出までに受け付けた
     提出が、どちらも報告した同じ期間の値を比べる。全部合えば同じ基準。違う値がある・比べられる期間が無いなら、
     確かめられないので False（0 は分割しても 0 のままなので、0 どうしが合うだけでは確かめたことにしない）。
+    四半期と年の値が 0 どうしか無いとき（2 回分をまとめて宣言する会社の、払わない四半期）は、期首からの累計で比べる。
     """
     first = min(used, key=lambda f: (f.accepted, f.accn))
     last = max(used, key=lambda f: (f.accepted, f.accn))
     if first.accn == last.accn:
         return True
-    original: dict[tuple[str, int], Fraction] = {}
-    for g in filings:
-        if (g.accepted, g.accn) <= (first.accepted, first.accn):
-            original.update(_reported_periods(g, kind))
-    pairs = [(v, original[k]) for k, v in _reported_periods(last, kind).items() if k in original]
-    return any(old != 0 for _, old in pairs) and all(
-        abs(new - old) <= _BASIS_TOLERANCE * abs(old) for new, old in pairs
-    )
+    for reported in (_reported_periods, _reported_totals):
+        original: dict[tuple[str, int], Fraction] = {}
+        for g in filings:
+            if (g.accepted, g.accn) <= (first.accepted, first.accn):
+                original.update(reported(g, kind))
+        pairs = [(v, original[k]) for k, v in reported(last, kind).items() if k in original]
+        if any(old != 0 for _, old in pairs):
+            return all(abs(new - old) <= _BASIS_TOLERANCE * abs(old) for new, old in pairs)
+        if any(new != 0 for new, _ in pairs):
+            return False
+    return False
 
 
 def _sourced_history(
@@ -377,7 +393,8 @@ def _sourced_history(
         if k in values:
             continue
         parts = [values[m] for m in (k - 3, k - 6, k - 9) if m in values]
-        if len(parts) == 3 and _same_share_basis(filings, kind, [g, *(source for _, source in parts)]):
+        # 0 は分割しても 0 のままなので、0 を取った提出は株数の基準を確かめる対象にしない
+        if len(parts) == 3 and _same_share_basis(filings, kind, [g, *(source for v, source in parts if v != 0)]):
             values[k] = (total - sum((v for v, _ in parts), Fraction(0)), g)
     return values
 
@@ -471,7 +488,7 @@ def _pulled_forward(history: dict[int, Fraction], month: int) -> bool:
 def _omitted(f: FilingDividends, filings: Sequence[FilingDividends], month: int) -> bool:
     """払っていた配当を払わなかった。
 
-    証拠: その提出が今期の 1 株あたり配当を 0 と報告した、または `PaymentsOfDividends*` の今期の値を 0 と報告した。
+    証拠: その提出が今期の 1 株あたり配当を 0 と報告した、または配当の支払額のタグの今期の値を 0 と報告した。
     払っていた: 直前の 4 四半期に毎期正の値（その提出より前に受け付けた提出と、その提出の値）。
     タグが無いだけでは証拠にしない。1 つ前の四半期に 2 回分を払った形（`_pulled_forward`）も、払わなかったとは言わない。
     """
@@ -595,7 +612,8 @@ def dividend_yield(s: FinancialSnapshot, close: Fraction | None) -> Fraction | N
         if all(m in history for m in months):
             if any(m in suspect for m in months):
                 return None
-            if not _same_share_basis(filings, kind, [filings[-1], *(history[m][1] for m in months)]):
+            sources = [history[m][1] for m in months if history[m][0] != 0]
+            if not _same_share_basis(filings, kind, [filings[-1], *sources]):
                 return None
             return sum((history[m][0] for m in months), Fraction(0)) / close
     return None

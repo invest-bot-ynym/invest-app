@@ -21,7 +21,7 @@ from src.view.instruments_form import EditPart, edit_path
 from src.view.nav import FrameView, Tab
 
 NOT_YET = "まだ"
-CANDIDATE_THESIS_TEXT = "候補の時の仮説があります。育成戦略へ移すときに使えます"
+CANDIDATE_THESIS_TEXT = "候補の時の仮説があります。multibagger へ移すときに使えます"
 NOTICE_TEXTS: dict[str, str] = {
     "created": "登録しました",
     "updated": "保存しました",
@@ -41,7 +41,7 @@ def input_path(ticker: str, notice: str | None = None) -> str:
 def missing_inputs(
     stored: StoredInstrument, facts: InputFacts, *, today: date
 ) -> tuple[str, ...]:
-    """保有銘柄の、合図の判定に要るのにまだの欄。候補には無い（長期保有の買った日と買値は任意）。"""
+    """保有銘柄の、合図の判定に要るのにまだの欄。候補には無い（core の買った日と買値は任意）。"""
     if stored.status is not InstrumentStatus.HOLDING:
         return ()
     names = []

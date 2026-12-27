@@ -243,7 +243,7 @@ def build_board(holdings: Sequence[Holding], *, expected_day: date) -> SignalBoa
             continue
         actions.extend(actions_for(holding))
         undecided.extend(undecided_for(holding))
-        # 判定する種別が無い銘柄（長期保有の ETF）は、行が古くても判定待ちではない
+        # 判定する種別が無い銘柄（core の ETF）は、行が古くても判定待ちではない
         judged = any(kind not in THESIS_KINDS for kind in signals.states)
         not_current += judged and (
             signals.trade_date is None or signals.trade_date < expected_day

@@ -19,7 +19,7 @@ def _ratio(text: str | None) -> Fraction | None:
 
 
 def figures_from_row(row: CompanyMaterials, *, fcf_positive: bool | None = None) -> CompanyFigures:
-    """`fcf_positive` は育成戦略の条件だけが使い、`company_materials` には無い。
+    """`fcf_positive` は multibagger の条件だけが使い、`company_materials` には無い。
 
     FCF の向きは Actions が財務の一式から決めて渡す。ブラウザでは None のまま。
     """

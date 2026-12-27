@@ -15,6 +15,8 @@
   行に項目の空きがある会社の submissions を 1 回ずつ取る。状態・SIC・分析の材料は変えない
 - さらに残りの予算で書類の本体の名前を補う。`done` で、10-K か 10-Q の提出メタがあり、本体の行が 1 つも無い会社の
   submissions を 1 回ずつ取る（この回で取った会社は除く）。状態は変えない
+- 最後に残りの予算で、後から足した配当の支払額のタグ（`PaymentsOfOrdinaryDividends`）を補う。`done` で、1 株あたり配当を
+  払っているのに年度の支払額の行が無い会社の、そのタグの値（companyconcept）だけを取る。状態は変えない
 
 ⚠ 出力にも記録にも、銘柄・値・URL・応答の本文を出さない（ログは件数と例外の型だけ）。
 """
@@ -26,9 +28,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
+from src.market.analysis_items import DIVIDEND_PAYMENT_TAGS, DIVIDEND_PER_SHARE_TAGS
 from src.market.http import FetchError
 from src.market.sec_daily.convert import analysis_facts_for_company
 from src.market.sec_daily.filings_8k import (
@@ -47,6 +50,7 @@ from src.market.shares_import import COMPANYFACTS_URL
 from src.market.submissions_import import parse_sic, submissions_url
 from src.storage.facts_repo import add_analysis_facts
 from src.storage.models import (
+    AnalysisFact,
     Sec8kFiling,
     SecAnalysisState,
     SecReportDocument,
@@ -68,6 +72,10 @@ MAX_ANALYSIS_FAILURES = 3
 ITEMS_REFILL_DAYS = 14
 # 書類の本体の名前を補う対象にする様式（提出メタにあれば、本体が入りうる）
 _REPORT_FORMS = ("10-K", "10-Q")
+# 配当の支払額を補う対象を決めるときに見る、期末の範囲（今日からの日数。直近の年度が入る長さ）
+_PAYMENTS_LOOKBACK_DAYS = 456
+_LATE_PAYMENT_TAG = "PaymentsOfOrdinaryDividends"
+_CONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us-gaap/{tag}.json"
 
 Fetch = Callable[[str], str]
 Now = Callable[[], datetime]
@@ -82,6 +90,7 @@ class FillSummary:
     - rows: 今回新しく入れた `analysis_facts` の行の数（既にあった行は数えない）
     - items_filled: 8-K の項目の補いで、項目が埋まった行の数
     - documents_filled: 書類の本体の名前の補いで、入れた行の数
+    - payments_filled: 配当の支払額の補いで、入れた行の数（`rows` には数えない）
     """
 
     done: int
@@ -92,6 +101,7 @@ class FillSummary:
     rows: int
     items_filled: int = 0
     documents_filled: int = 0
+    payments_filled: int = 0
 
 
 def eligible_analysis_ciks(session: Session) -> list[int]:
@@ -310,6 +320,81 @@ def _fill_documents(
     return filled
 
 
+def _fill_payments(
+    session: Session,
+    *,
+    fetch: Fetch,
+    at: datetime,
+    wanted: set[int] | None,
+    skip: set[int],
+    over_budget: Callable[[], bool],
+) -> int:
+    """配当の支払額のタグを、足りない会社の分だけ取って入れ、入れた行の数を返す（1 社ごとに commit する）。
+
+    対象は `done` で、直近に 1 株あたり配当（正の値）があり、直近の年度の支払額の行が無い会社（直近の年度は、
+    1 株あたり配当の年の値〔qtrs が 4〕の期末。年の値が無ければ、この範囲のどの年度でもよい）。CIK の昇順
+    （`skip` は除き、`wanted` があればその中だけ）。どのタグでも出していない会社（100 社ほど）は毎回 404 になるが、
+    1 社 1 回の小さな応答なので、印は持たない。取れない・入れられない会社は数だけを警告に出して次へ進む。
+    """
+    since = at.date() - timedelta(days=_PAYMENTS_LOOKBACK_DAYS)
+    year_end = func.max(case((AnalysisFact.qtrs == 4, AnalysisFact.end)))
+    paying: dict[int, date] = {
+        cik: end or since
+        for cik, end in session.execute(
+            select(AnalysisFact.cik, year_end)
+            .where(
+                AnalysisFact.tag.in_(DIVIDEND_PER_SHARE_TAGS), AnalysisFact.val > 0, AnalysisFact.end >= since
+            )
+            .group_by(AnalysisFact.cik)
+        )
+    }
+    reported: dict[int, date] = {
+        cik: end
+        for cik, end in session.execute(
+            select(AnalysisFact.cik, func.max(AnalysisFact.end))
+            .where(AnalysisFact.tag.in_(DIVIDEND_PAYMENT_TAGS), AnalysisFact.qtrs == 4, AnalysisFact.end >= since)
+            .group_by(AnalysisFact.cik)
+        )
+    }
+    targets = [
+        cik
+        for cik in session.scalars(
+            select(SecAnalysisState.cik).where(SecAnalysisState.status == DONE).order_by(SecAnalysisState.cik)
+        )
+        if cik in paying
+        and (cik not in reported or reported[cik] < paying[cik])
+        and cik not in skip
+        and (wanted is None or cik in wanted)
+    ]
+    filled = unavailable = 0
+    for cik in targets:
+        if over_budget():
+            break
+        try:
+            concept = json.loads(fetch(_CONCEPT_URL.format(cik=cik, tag=_LATE_PAYMENT_TAG)))
+        except FetchError as exc:
+            unavailable += exc.status != 404  # 404 は、その会社がこのタグを使っていない
+            continue
+        except ValueError:
+            unavailable += 1
+            continue
+        # companyfacts と同じ形に包み、同じ変換を通す
+        converted = analysis_facts_for_company({"facts": {"us-gaap": {_LATE_PAYMENT_TAG: concept}}}, cik=cik)
+        if converted.problems:
+            unavailable += 1
+            continue
+        added = add_analysis_facts(session, converted.rows, now=at, commit=False)
+        if added.conflicts:
+            session.rollback()
+            unavailable += 1
+            continue
+        session.commit()
+        filled += added.new_count
+    if unavailable:
+        logger.warning("配当の支払額を補えなかった会社: %d 社", unavailable)
+    return filled
+
+
 def fill_analysis(
     session: Session,
     *,
@@ -325,7 +410,7 @@ def fill_analysis(
     始めてから過ぎた後は、次の会社に入らずに返す（`remaining` に手を付けなかった会社の数）。
     止まるまでの結果は 1 社ごとの commit で残っているので、次の呼び出しは続きから埋める。
     会社ごとの埋めの後は、同じ予算の残りで 8-K の項目を補い（`_fill_8k_items`）、続けて書類の本体の名前を
-    補う（`_fill_documents`）。どちらも `ciks` の絞りは同じ。
+    補い（`_fill_documents`）、最後に配当の支払額を補う（`_fill_payments`）。どれも `ciks` の絞りは同じ。
     """
     states = {row.cik: (row.status, row.failures) for row in session.scalars(select(SecAnalysisState))}
     wanted = None if ciks is None else set(ciks)
@@ -359,6 +444,7 @@ def fill_analysis(
             raise
         counts[status] += 1
         inserted += added
+    just_filled = set(listed_ciks)  # companyfacts を取ったばかりの会社（足したタグも、もう入っている）
     items_filled = _fill_8k_items(
         session,
         fetch=fetch,
@@ -374,6 +460,14 @@ def fill_analysis(
         skip=listed_ciks,
         over_budget=lambda: clock() - started >= budget_seconds,
     )
+    payments_filled = _fill_payments(
+        session,
+        fetch=fetch,
+        at=now(),
+        wanted=wanted,
+        skip=just_filled,
+        over_budget=lambda: clock() - started >= budget_seconds,
+    )
     return FillSummary(
         done=counts[DONE],
         not_found=counts[NOT_FOUND],
@@ -383,4 +477,5 @@ def fill_analysis(
         rows=inserted,
         items_filled=items_filled,
         documents_filled=documents_filled,
+        payments_filled=payments_filled,
     )

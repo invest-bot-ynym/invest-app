@@ -37,6 +37,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from src.analysis.candidates import CANDIDATES_VERSION
 from src.market import candidate_overlay
 from src.market.candidate_overlay import OverlayError, OverlayFormatError
 from src.market.guide_numbers import Guides, parse_guides
@@ -141,6 +142,7 @@ class _State:
     manifest: dict[str, Any] = field(default_factory=dict)
     loaded_parts: set[int] = field(default_factory=set)
     overlay_trade_date: date | None = None
+    overlay_rules: str = ""  # 使っている候補の一式の、候補の決まりの版
     core_state: str = "fresh"
     overlay_source: str = "none"
     overlay_error: str = ""
@@ -557,6 +559,7 @@ def _apply_overlay(data: bytes, version_json: str, source: str) -> str:
     with _session() as session:
         candidates_repo.replace_set(session, overlay)
     _state.overlay_trade_date = overlay.trade_date
+    _state.overlay_rules = overlay.rules_version
     _state.overlay_source = source
     return json.dumps({"trade_date": overlay.trade_date.isoformat(), "rows": len(overlay.rows)})
 
@@ -595,6 +598,7 @@ def clear_overlay() -> None:
     if failure:
         raise OverlayError(failure)
     _state.overlay_trade_date = None
+    _state.overlay_rules = ""
     _state.overlay_source = "none"
 
 
@@ -673,6 +677,7 @@ def data_status(now_iso: str) -> str:
     - `stale_prices`: 使っている上書きの `trade_date` が T より古く、かつ T の引け（現地 16:30）から 6 時間たっている。
       上書きを使っていないとき（取引日が分からない）は偽（別の知らせ〔`overlay_source` が `none`〕が出る）。
       `overlay_error`（`waiting`・`format` を含む）とは独立
+    - `old_rules`: 使っている上書きが、今と違う版の候補の決まりで作ったもの（決まりを変えて配った後、次の更新まで）
     - `stale_sec`: 公開データの `sec_through` が、T から取引日で 3 日以上古い。`sec_through` が無ければ偽
     """
     if not _state.data_id:
@@ -694,6 +699,7 @@ def data_status(now_iso: str) -> str:
             "overlay_trade_date": None if used is None else used.isoformat(),
             "expected_trading_day": expected.isoformat(),
             "stale_prices": stale_prices,
+            "old_rules": used is not None and _state.overlay_rules != CANDIDATES_VERSION,
             "stale_sec": stale_sec,
             "quarantined": len(_state.manifest["quarantined"]),
         },

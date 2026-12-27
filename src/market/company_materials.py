@@ -42,7 +42,7 @@ from src.storage.models import (
 
 logger = logging.getLogger(__name__)
 
-MATERIALS_VERSION = "materials-4"
+MATERIALS_VERSION = "materials-5"
 
 _REFRESH_AFTER = timedelta(days=30)
 _RATIO_PLACES = 6

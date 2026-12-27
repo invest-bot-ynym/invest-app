@@ -341,7 +341,7 @@ def _dividend_series(candidates: list[CandidateFact], month: int) -> DividendSer
 
 
 def _payments_zero(by_tag: list[dict[str, list[CandidateFact]]], accn: str, month: int) -> bool | None:
-    """`PaymentsOfDividends*`（優先順で最初に値のあるタグ）の、提出の期末で終わる期間の値に 0 があるか。"""
+    """配当の支払額のタグ（優先順で最初に値のあるタグ）の、提出の期末で終わる期間の値に 0 があるか。"""
     for grouped in by_tag:
         values = [c for c in grouped.get(accn, ()) if month_index(c.end) == month]
         if values:

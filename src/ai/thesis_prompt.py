@@ -77,7 +77,7 @@ def _text(
         _RULE,
         "",
         "## 1. 枠と見張る数字",
-        # 仮説は育成戦略のためのもの（rotation の保有で頼むときも同じ）
+        # 仮説は multibagger のためのもの（rotation の保有で頼むときも同じ）
         segment_line(Segment.MULTIBAGGER),
         _WATCH_LEAD,
         *([f"- {line}" for line in source.watch_lines] or [_NO_WATCH]),

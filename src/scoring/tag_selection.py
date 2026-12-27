@@ -135,7 +135,7 @@ SPECS: dict[str, MetricInputSpec] = {
         _spec("dps_paid", ("CommonStockDividendsPerShareCashPaid",),
               Quarterization.FY_MINUS_Q1Q2Q3_ALLOWED, unit="USD/shares"),
         _spec("dividends_paid",
-              ("PaymentsOfDividendsCommonStock", "PaymentsOfDividends"),
+              ("PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "PaymentsOfOrdinaryDividends"),
               Quarterization.YTD_DIFFERENCE_ONLY),
         _spec("depreciation_amortization",
               ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization"),

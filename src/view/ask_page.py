@@ -30,7 +30,7 @@ class AskStock:
     name: str
     period_end: date | None  # 今の決算期末
     answered: tuple[StoredPrompt, ...]  # 回答が 1 件以上ある本文
-    needs_thesis: bool  # 育成戦略なのに仮説が未設定
+    needs_thesis: bool  # multibagger なのに仮説が未設定
 
 
 @dataclass(frozen=True)

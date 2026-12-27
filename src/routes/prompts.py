@@ -85,7 +85,7 @@ _OTHER_ERROR = "比べる相手は、持っていない個別株です"
 
 
 def compare_held(session: Session, ticker: str, other: str) -> StoredInstrument:
-    """比べの A（持っている乗換戦略の個別株）。違うとき・相手の B も持っているときは 404。
+    """比べの A（持っている rotation の個別株）。違うとき・相手の B も持っているときは 404。
 
     保存した本文を開く・回答を貼るときは、これだけを確かめる（公開データが無い日や、B が一覧から
     外れた後でも貼れるようにする）。
@@ -97,7 +97,7 @@ def compare_held(session: Session, ticker: str, other: str) -> StoredInstrument:
         or held.segment is not Segment.ROTATION
         or is_etf(session, held)
     ):
-        raise HTTPException(status_code=404, detail="比べられるのは、持っている乗換戦略の銘柄です")
+        raise HTTPException(status_code=404, detail="比べられるのは、持っている rotation の銘柄です")
     registered = _instrument_by_ticker(session, other)
     if registered is not None and registered.status is InstrumentStatus.HOLDING:
         raise HTTPException(status_code=404, detail=_OTHER_ERROR)
@@ -107,7 +107,7 @@ def compare_held(session: Session, ticker: str, other: str) -> StoredInstrument:
 def compare_pair(
     session: Session, ticker: str, other: str
 ) -> tuple[StoredInstrument, CandidateDetail]:
-    """今の値で比べる 2 銘柄（A＝持っている乗換戦略の個別株, B＝持っていない個別株）。どちらかが違えば 404。"""
+    """今の値で比べる 2 銘柄（A＝持っている rotation の個別株, B＝持っていない個別株）。どちらかが違えば 404。"""
     held = compare_held(session, ticker, other)
     found = load_candidate(
         session, other, today=today_new_york(), risk_days=load_settings(session).earnings_risk_days
@@ -118,7 +118,7 @@ def compare_pair(
 
 
 def thesis_instrument(session: Session, ticker: str) -> StoredInstrument:
-    """仮説を作れる銘柄（育成戦略の保有と候補・乗換戦略の保有。個別株だけ）。ほかは理由を添えて 404。"""
+    """仮説を作れる銘柄（multibagger の保有と候補・rotation の保有。個別株だけ）。ほかは理由を添えて 404。"""
     instrument = _instrument_by_ticker(session, ticker)
     if instrument is None:
         raise HTTPException(status_code=404, detail="登録していない銘柄には仮説を作れません")
@@ -130,7 +130,7 @@ def thesis_instrument(session: Session, ticker: str) -> StoredInstrument:
     if instrument.segment is not Segment.MULTIBAGGER and not rotation_holding:
         raise HTTPException(
             status_code=404,
-            detail="仮説を作れるのは、育成戦略の銘柄と、持っている乗換戦略の銘柄です",
+            detail="仮説を作れるのは、multibagger の銘柄と、持っている rotation の銘柄です",
         )
     return instrument
 
@@ -214,7 +214,7 @@ def memo_stop(
 def _stops(
     session: Session, instrument: StoredInstrument, ticker: str, memos: Sequence[StoredMemo]
 ) -> tuple[PromptStop, ...]:
-    """本文を作らない理由。資料メモと、持っている育成戦略なら今の仮説の文（候補の本文には入らない）を調べる。"""
+    """本文を作らない理由。資料メモと、持っている multibagger なら今の仮説の文（候補の本文には入らない）を調べる。"""
     values = private_values(session, instrument)
     thesis = None
     if (

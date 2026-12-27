@@ -1,7 +1,7 @@
 """保有銘柄の「買った日」と「1 株の買値」の表示。詳細の「メモ」に出す。
 
 入れる場所は「入力」の画面（`src/view/inputs.py`）で、まだの欄の決め方もそちらに合わせる
-（長期保有の買った日と、乗換戦略のほかの買値は任意）。
+（core の買った日と、rotation のほかの買値は任意）。
 """
 
 from src.analysis.segments import Segment

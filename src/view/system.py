@@ -48,7 +48,7 @@ class SystemView:
     halves: tuple[LinkChipView, ...]
     hero: HeroView
     rule_groups: tuple[RuleGroupView, ...]
-    figure: Markup  # 乗換戦略の売りの線の図
+    figure: Markup  # rotation の売りの線の図
     line_text: str  # 「今は −5%・−10%・60 取引日」
     line_changed: str  # 既定と違う線の値
     review_title: str

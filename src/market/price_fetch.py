@@ -155,7 +155,7 @@ def _benchmark_id(session: Session) -> int:
 def browser_targets(session: Session) -> tuple[SelectionItem, ...]:
     """ブラウザが取る対象（全部の枠の保有と、比べる相手の SPY・VTI。候補は入れない）。
 
-    保有は `splits` と `none`（調整なし）、SPY と VTI は `splits` だけ。長期保有があれば、その銘柄と VTI は
+    保有は `splits` と `none`（調整なし）、SPY と VTI は `splits` だけ。core があれば、その銘柄と VTI は
     `all`（配当込み。成績にだけ使う）も取る。並びは rotation → multibagger → core の保有（同じ枠は ticker の順）→ SPY → VTI。
     SPY・VTI を持っていれば保有の行だけにする。SPY が securities に無いと ValueError（VTI が無いのは、行を作らないだけ）。
     """

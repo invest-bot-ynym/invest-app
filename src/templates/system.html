@@ -30,7 +30,7 @@
 
 <div data-section="rules_section">
   <section class="part">
-    {{ part.title("売りの線", "乗換戦略") }}
+    {{ part.title("売りの線", "rotation") }}
     {{ view.figure }}
     <div class="acts" data-section="rules_edit_link">{{ part.go("/settings/rules/edit", "線の値", view.line_text, "edit") }}</div>
     {% if view.line_changed %}<p class="part__more rule-changed">{{ view.line_changed }}</p>{% endif %}

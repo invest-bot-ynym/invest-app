@@ -99,7 +99,7 @@ async def earnings_save(
 ) -> Response:
     """次の決算日の手入力（設計 9-6章）。更新・削除はしない追記のみ（earnings_dates_repo）。
 
-    対象は乗換戦略の保有だけ（それ以外・未登録は 404）。日付として読めなければ保存せず、
+    対象は rotation の保有だけ（それ以外・未登録は 404）。日付として読めなければ保存せず、
     同じ画面を誤りつきで描き直す（400）。読めれば追記して、入力の画面へ戻す（303。PRG）。
     """
     stored = _earnings_target(session, ticker)

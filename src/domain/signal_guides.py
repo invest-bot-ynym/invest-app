@@ -67,7 +67,7 @@ GUIDES: Mapping[SignalKind, SignalGuide] = {
         rules_version=_VERSION,
     ),
     SignalKind.DIVIDEND_CUT: SignalGuide(
-        reason="長期保有は配当を受け取り続けるための枠で、減配はその前提が変わったことを示すため",
+        reason="core は配当を受け取り続けるための枠で、減配はその前提が変わったことを示すため",
         miss=(
             "会社の一部を切り離したとき（スピンオフ）を、減配と数えることがあります。"
             "年の合計が増えた年の、第 4 四半期だけの減配は見落とします"

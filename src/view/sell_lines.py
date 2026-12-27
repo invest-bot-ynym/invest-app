@@ -86,7 +86,7 @@ def _deadline(settings: Settings) -> Deadline:
 
 
 def rotation_lines(settings: Settings) -> Markup:
-    """乗換戦略の線の全部（設定の画面）。"""
+    """rotation の線の全部（設定の画面）。"""
     stop = _BUY * (1 - settings.rotation_stop_pct / 100)
     trail = _HIGH * (1 - settings.rotation_trail_pct / 100)
     k = _scale(min(stop, trail))

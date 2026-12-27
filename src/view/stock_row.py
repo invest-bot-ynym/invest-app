@@ -74,7 +74,7 @@ def ordered(holdings: Sequence[Holding], settings: Settings) -> tuple[Holding, .
 
 
 def holding_notes(snapshot: PortfolioSnapshot) -> tuple[str, ...]:
-    """保有の全体への注意。同じ業種の重なりと、乗換戦略が 2 つ以上あること。"""
+    """保有の全体への注意。同じ業種の重なりと、rotation が 2 つ以上あること。"""
     rotation = sum(1 for holding in snapshot.holdings if holding.segment is Segment.ROTATION)
     notice = second_rotation_notice(rotation) if rotation >= 2 else None
     return (*industry_lines(snapshot.same_industry), *(() if notice is None else (notice,)))

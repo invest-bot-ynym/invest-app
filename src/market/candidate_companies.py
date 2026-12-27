@@ -1,4 +1,4 @@
-"""株価の要らない条件がそろった会社（乗換戦略・育成戦略）。毎日の処理（Actions）だけが使う。
+"""株価の要らない条件がそろった会社（rotation・multibagger）。毎日の処理（Actions）だけが使う。
 
 株価を取る銘柄の選び方（`price_fetch.load_targets`）と、候補の判定（`candidate_run`）が同じ一覧を使う。
 条件の式は `src/analysis/candidates.py`。
@@ -32,7 +32,7 @@ class CandidateCompany:
     security_id: int
     cik: int
     figures: CompanyFigures
-    fcf_ttm: Fraction | None  # 育成戦略だけが持つ（FCF 利回りの分子）
+    fcf_ttm: Fraction | None  # multibagger だけが持つ（FCF 利回りの分子）
 
 
 def _companies(session: Session) -> Iterator[CandidateCompany]:

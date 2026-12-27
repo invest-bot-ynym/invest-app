@@ -147,7 +147,7 @@ class _Context:
     spy_days: frozenset[date]
     is_etf: bool
     materials: CompanyMaterials | None
-    thesis: theses_repo.StoredThesis | None  # 育成戦略の個別株の、今の仮説
+    thesis: theses_repo.StoredThesis | None  # multibagger の個別株の、今の仮説
     entry_date: date | None  # 今の枠の起点の日
     value: Fraction | None  # 起点の 1 株の値（value_day の株数の基準）
     value_day: date | None
@@ -989,7 +989,9 @@ def current_hold(
         return Hold(HoldKind.NO_PRICES, None)
     ctx = _context(session, run, instrument, {})
     if ctx is None:
-        return Hold(HoldKind.NOT_COVERED, None)
+        # 銘柄の一覧にあれば、登録した後の取得がまだ終わっていないだけ（取り終えた run は登録の前のもの）
+        listed = session.scalar(select(Security.id).where(Security.symbol == instrument.ticker))
+        return Hold(HoldKind.NOT_COVERED if listed is None else HoldKind.NO_PRICES, None)
     if _not_yet_bought(ctx):
         return Hold(HoldKind.BEFORE_ENTRY, ctx.entry_date)
     last = repo.latest_evaluation(session, instrument.id, instrument.run_no)

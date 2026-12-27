@@ -879,7 +879,7 @@ class EarningsDate(Base):
 
 
 class RotationSnapshot(Base):
-    """乗換戦略の保有ごとの判定履歴（rotation 設計 9-7）。
+    """rotation の保有ごとの判定履歴（rotation 設計 9-7）。
 
     1行 = 1銘柄 × 1取引日（評価日）。同じ取引日でもう一度判定したら置き換える
     （前回値の読み出しは評価日がその日より前の行だけ）。`backfilled` は、開かなかった日の判定を

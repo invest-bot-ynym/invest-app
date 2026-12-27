@@ -256,9 +256,9 @@ def build_segment_view(
     needs_thesis: bool = False,
     candidate_thesis: StoredThesis | None = None,
 ) -> SegmentView:
-    """`back` は（行き先, 文字）。`other_rotation` はこの銘柄を除いた乗換戦略の保有の数。
+    """`back` は（行き先, 文字）。`other_rotation` はこの銘柄を除いた rotation の保有の数。
 
-    `needs_thesis` は、育成戦略を選べて今の保有の仮説が無いとき。
+    `needs_thesis` は、multibagger を選べて今の保有の仮説が無いとき。
     """
     values = raw or {}
     path, label = back if back is not None else (input_path(stored.ticker), "戻る")
@@ -272,7 +272,7 @@ def build_segment_view(
         back_label=label,
         blocked=blocked,
         errors=dict(errors or {}),
-        intro=f"今の枠は{SEGMENT_LABEL[stored.segment]}です",
+        intro=f"今の枠は {SEGMENT_LABEL[stored.segment]} です",
         options=tuple(o for o in SEGMENT_OPTIONS if Segment(o.value) in allowed),
         segment_value=values.get(SEGMENT_FIELD, ""),
         reason_value=values.get(REASON_FIELD, ""),

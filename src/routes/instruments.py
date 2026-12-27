@@ -87,7 +87,7 @@ def _prefill(request: Request) -> dict[str, str]:
 
 
 def _rotation_notice(session: Session) -> str | None:
-    """乗換戦略の保有が今 1 つ以上あるときの知らせ（拒まない）。"""
+    """rotation の保有が今 1 つ以上あるときの知らせ（拒まない）。"""
     return second_rotation_notice(positions_repo.rotation_holdings(session))
 
 

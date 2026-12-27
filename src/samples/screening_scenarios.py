@@ -57,16 +57,7 @@ def _normal(segment: Segment) -> CandidateList:
                 coverage=None, checks={}, earnings=None, new_industry=False, is_etf=True,
             ),  # fmt: skip
         )
-    over: tuple[CandidateItem, ...] = ()
     unknown: tuple[CandidateItem, ...] = ()
-    if segment is Segment.ROTATION:
-        checks = {**_CHECKS[segment], "not_overextended": "unmet"}
-        over = (
-            _item(
-                segment, "SMPS", "Sample Semiconductor Inc.", 35,
-                state=CandidateState.OVEREXTENDED, checks=checks,
-            ),  # fmt: skip
-        )
     if segment is not Segment.CORE:
         missing = {**_CHECKS[segment], "price": "unknown"}
         unknown = (
@@ -81,7 +72,6 @@ def _normal(segment: Segment) -> CandidateList:
         trade_date=None if segment is Segment.CORE else _TRADE_DATE,
         qualified=tuple(rows),
         qualified_total=total,
-        overextended=over,
         unknown=unknown,
         unknown_companies=2630,
         unknown_reasons=(("粗利益の伸び", 2630), ("株式数の増減", 41)),
@@ -98,7 +88,6 @@ def _empty(segment: Segment) -> CandidateList:
         trade_date=None if segment is Segment.CORE else _TRADE_DATE,
         qualified=(),
         qualified_total=0,
-        overextended=(),
         unknown=(),
         unknown_companies=0,
         unknown_reasons=(),

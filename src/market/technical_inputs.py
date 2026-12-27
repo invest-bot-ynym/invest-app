@@ -155,7 +155,7 @@ def splits_bars_through(
 def _benchmark_closes(session: Session, run_id: int) -> tuple[dict[date, Fraction], bool]:
     """SPY の終値（日付 → ドル）と、それが配当込みか。配当込み（`all`）が無ければ `splits`。どちらも無ければ ValueError。
 
-    端末の run の SPY は `splits` だけで、`all` があるのは長期保有の銘柄と VTI だけ。RS は配当込みどうしで
+    端末の run の SPY は `splits` だけで、`all` があるのは core の銘柄と VTI だけ。RS は配当込みどうしで
     比べる指標なので、SPY が `splits` のときは欠損にする（`_inputs_for`）。
     VTI も `benchmark` の行になり、SPY を持っていれば SPY は保有の行になるので、行は銘柄の名前で選ぶ。
     """

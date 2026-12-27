@@ -53,7 +53,7 @@ class HoldingFacts:
     """1 銘柄（持っている銘柄か、候補）の本文の材料。`notes` は事実の後に添える断り書き。
 
     `basis_period_end` は会社の材料の決算期（本文には使わず、本文の行に残す）。
-    `thesis_lines` は仮説のある育成戦略の保有だけ（`thesis_id` はその仮説）。`memos` は新しい順。
+    `thesis_lines` は仮説のある multibagger の保有だけ（`thesis_id` はその仮説）。`memos` は新しい順。
     `frame_notes` は枠の行の後に添える断り（候補だけ）。
     """
 

@@ -1,8 +1,8 @@
 """成績の画面に出す値を、売買の記録と端末の日足から集める（作り直し② C 部 Task 10。DB には書かない）。
 
-- 乗換戦略の売買: 枠に入ってから、売るか別の枠へ付け替えるまでを 1 回と数える。値は、記録に残した
+- rotation の売買: 枠に入ってから、売るか別の枠へ付け替えるまでを 1 回と数える。値は、記録に残した
   「終わりの日の株数の基準に直した値」だけを使う（売った銘柄の日足は要らない）。直した値が無ければ「データ不足」
-- 持っている銘柄: 買った日と買値から数える。長期保有だけ配当込み、ほかは株価だけ。同じ期間・同じ種類の VTI と並べる
+- 持っている銘柄: 買った日と買値から数える。core だけ配当込み、ほかは株価だけ。同じ期間・同じ種類の VTI と並べる
 - VTI は端末にある日足で、始まりか終わりの日の足が無ければ None（近い日の値で代えない）
 """
 
@@ -63,7 +63,7 @@ class HoldingLine:
     ret: Fraction | None
     vti: Fraction | None
     total_return: bool  # True なら ret と vti は配当込み
-    gross_yield: Fraction | None = None  # 長期保有だけ
+    gross_yield: Fraction | None = None  # core だけ
     net_yield: Fraction | None = None
 
 
@@ -84,7 +84,7 @@ def _dollars(micros: int | None) -> Fraction | None:
 
 
 def rotation_trades(session: Session) -> tuple[RotationTrade, ...]:
-    """終わった乗換戦略の区間（終わった順）。まだ持っている区間は入れない。"""
+    """終わった rotation の区間（終わった順）。まだ持っている区間は入れない。"""
     found = [
         RotationTrade(
             symbol=change.ticker,

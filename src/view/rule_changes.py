@@ -24,8 +24,8 @@ _MILLI = Decimal("1000")
 _FIELD_LABEL = {
     RuleField.CLASSIFICATION: "区分",
     RuleField.STRATEGY: "戦略",
-    RuleField.ROTATION_LIMIT: "乗換上限",
-    RuleField.MULTIBAGGER_LIMIT: "育成上限",
+    RuleField.ROTATION_LIMIT: "rotation 上限",
+    RuleField.MULTIBAGGER_LIMIT: "multibagger 上限",
     RuleField.MAX_HOLDINGS: "銘柄数上限",
     RuleField.PROTECTION_READY_PCT: "利益保護（準備）",
     RuleField.PROTECTION_ACTIVE_PCT: "利益保護（強化）",
@@ -39,8 +39,8 @@ _FIELD_LABEL = {
     RuleField.MULTIBAGGER_SHARE_INCREASE_PCT: "株式数増加",
     RuleField.MULTIBAGGER_VTI_LAG_YEARS: "VTI との比較",
     RuleField.THESIS_SIGNALS_ENABLED: "仮説の合図",
-    RuleField.ROTATION_SURGE_PCT: "ゲージがあふれる伸び（乗換戦略）",
-    RuleField.MULTIBAGGER_SURGE_PCT: "ゲージがあふれる伸び（育成戦略）",
+    RuleField.ROTATION_SURGE_PCT: "ゲージがあふれる伸び（rotation）",
+    RuleField.MULTIBAGGER_SURGE_PCT: "ゲージがあふれる伸び（multibagger）",
     RuleField.SWITCH_SIGNAL_ENABLED: "乗り換えの合図",
     RuleField.SWITCH_MARGIN_PT: "乗り換えの差",
     RuleField.CANDIDATE_COUNT: "候補を出す数",
@@ -79,8 +79,8 @@ _MILLI_PCT_FIELDS = frozenset(
 )
 
 # 過去の行（区分・戦略）の表示名。今の画面からは無くなったので、ここだけが持つ
-_OLD_CLASSIFICATION_LABEL = {"core": "長期保有", "satellite": "戦略運用"}
-_OLD_STRATEGY_LABEL = {"rotation": "乗換戦略", "multibagger": "育成戦略"}
+_OLD_CLASSIFICATION_LABEL = {"core": "core", "satellite": "戦略運用"}
+_OLD_STRATEGY_LABEL = {"rotation": "rotation", "multibagger": "multibagger"}
 
 
 @dataclass(frozen=True)

@@ -22,7 +22,7 @@ class InputFacts:
 
 
 def asks_earnings(instrument: StoredInstrument) -> bool:
-    """決算日を入力してもらう銘柄か（乗換戦略の保有。ETF には決算が無い）。"""
+    """決算日を入力してもらう銘柄か（rotation の保有。ETF には決算が無い）。"""
     return (
         instrument.segment is Segment.ROTATION
         and instrument.status is InstrumentStatus.HOLDING
@@ -31,7 +31,7 @@ def asks_earnings(instrument: StoredInstrument) -> bool:
 
 
 def asks_thesis(instrument: StoredInstrument) -> bool:
-    """仮説を作れる銘柄か（乗換戦略と育成戦略の個別株）。"""
+    """仮説を作れる銘柄か（rotation と multibagger の個別株）。"""
     return instrument.segment is not Segment.CORE and instrument.kind is not SecurityKind.ETF
 
 

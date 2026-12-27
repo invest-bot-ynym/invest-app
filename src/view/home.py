@@ -206,6 +206,6 @@ def _candidates_text(counts: CandidateCounts | None) -> str:
     if counts is None:
         return "候補のデータを読めません"
     return (
-        f"条件達成 乗換 {counts.rotation}・育成 {counts.multibagger}"
+        f"条件達成 rotation {counts.rotation}・multibagger {counts.multibagger}"
         f"（{fmt.month_day(counts.trade_date)}）"
     )

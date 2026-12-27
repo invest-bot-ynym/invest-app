@@ -52,7 +52,7 @@ class FilingDividends:
     後の提出は分割を織り込んで前年の値を直して報告するので、年・四半期の比べは必ず同じ提出の中で行う。
     `current`・`prior_year`・`annual`・`ytd_*` は宣言（`CommonStockDividendsPerShareDeclared`）の値、
     `paid` は支払い（`…CashPaid`）の値（1 つの比べの中で 2 つのタグを混ぜない。監督の裁定 5）。
-    `payments_zero` は `PaymentsOfDividends*` の、提出の期末で終わる期間の値（どの qtrs でも）が 0 か
+    `payments_zero` は配当の支払額のタグの、提出の期末で終わる期間の値（どの qtrs でも）が 0 か
     （0 が 1 つでもあれば True・値があって全部正なら False・値が無ければ None）。
     `spinoff_year` は `StockholdersEquityNoteSpinoffTransaction` の、提出の期末で終わる期間の値（無ければ None）。
     `period_end` は提出の期末（`submission_meta` の報告日。無ければ値の最も新しい期末）。

@@ -769,7 +769,8 @@ def _run_analysis_fill(
     print(
         f"done={summary.done} not_found={summary.not_found} failed={summary.failed} "
         f"gave_up={summary.gave_up} remaining={summary.remaining} rows={summary.rows} "
-        f"items_filled={summary.items_filled} documents_filled={summary.documents_filled}"
+        f"items_filled={summary.items_filled} documents_filled={summary.documents_filled} "
+        f"payments_filled={summary.payments_filled}"
     )
     return _EXIT_BUDGET_STOP if summary.remaining else 0
 

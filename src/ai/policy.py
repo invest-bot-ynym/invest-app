@@ -7,7 +7,7 @@ from collections.abc import Mapping
 
 from src.analysis.segments import Segment
 
-POLICY_VERSION = 2
+POLICY_VERSION = 3
 
 # 1 行目が役割、2 行目からが決まり
 POLICY_LINES: tuple[str, ...] = (

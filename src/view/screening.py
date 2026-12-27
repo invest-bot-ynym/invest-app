@@ -80,7 +80,7 @@ SHORT_CONDITION_LABEL: dict[str, str] = {
 
 _NOT_A_SIGNAL = "乗り換えの合図ではありません"
 _NOT_ALIGNED_TEXT = "候補と今の銘柄で、株価の日か版が違うため、比較は出していません"
-_NO_HOLDING_TEXT = "乗換戦略の銘柄は持っていません"
+_NO_HOLDING_TEXT = "rotation の銘柄は持っていません"
 _ETF_TEXT = "市場全体の ETF です。個別企業の条件は当てません"
 _UNLINKED_TEXT = "銘柄の対応を確かめられません"
 _NEW_INDUSTRY_TEXT = "持っていない業種"
@@ -128,7 +128,7 @@ class UnknownView:
     """判定できない銘柄と会社の数。銘柄の行と、足りない値ごとの会社の数を持つ。"""
 
     heading: str
-    stock_text: str | None  # 長期保有は株価を使わないので None
+    stock_text: str | None  # core は株価を使わないので None
     stocks: tuple[StockUnknownView, ...]
     company_text: str
     reasons: tuple[str, ...]
@@ -157,8 +157,6 @@ class ScreeningView:
     rows: tuple[CandidateRowView, ...] = ()
     held_bars: tuple[PairRowView, ...] = ()
     held_note: str | None = None
-    overextended_heading: str | None = None
-    overextended: tuple[CandidateRowView, ...] = ()
     value_name: str | None = None  # 行の右端の値の名前
     unknown: UnknownView | None = None  # 候補のデータを読めないときは None
     rules: tuple[RuleLineView, ...] = ()
@@ -184,7 +182,7 @@ def _segments(params: Mapping[str, str], segment: Segment) -> tuple[LinkChipView
 
 
 def _hero(found: CandidateList) -> HeroView:
-    title = f"{SEGMENT_LABEL[found.segment]}の候補"
+    title = f"{SEGMENT_LABEL[found.segment]} の候補"
     if not found.available:
         return HeroView(
             view="close",
@@ -245,7 +243,7 @@ def _coverage_text(segment: Segment, item: CandidateItem) -> str | None:
 
 
 def _held(found: CandidateList) -> tuple[tuple[PairRowView, ...], str | None]:
-    """（今の銘柄と、候補の 1 番目の棒, 一緒に出す 1 文）。乗換戦略だけ。"""
+    """（今の銘柄と、候補の 1 番目の棒, 一緒に出す 1 文）。rotation だけ。"""
     if found.comparison is None:
         return (), None
     if found.comparison is ComparisonState.NO_HOLDING:
@@ -352,7 +350,7 @@ def _unknown(found: CandidateList) -> UnknownView:
         )
         for item in found.unknown
     )
-    # 長期保有は株価を使わないので、株価を取った後の銘柄の数は出さない
+    # core は株価を使わないので、株価を取った後の銘柄の数は出さない
     has_prices = found.segment is not Segment.CORE
     return UnknownView(
         heading=f"判定できない {len(found.unknown) + found.unknown_companies:,}",
@@ -403,10 +401,6 @@ def build_screening(
         rows=tuple(_row(segment, item, risk_days, day) for item in found.qualified),
         held_bars=held_bars,
         held_note=held_note,
-        overextended_heading=(
-            f"上がりすぎの銘柄 {len(found.overextended)}" if found.overextended else None
-        ),
-        overextended=tuple(_row(segment, item, risk_days, day) for item in found.overextended),
         unknown=_unknown(found) if found.available else None,
         rules=tuple(
             RuleLineView(SHORT_CONDITION_LABEL[key], CONDITION_RULE[key])

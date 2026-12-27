@@ -484,7 +484,7 @@ NEW_HOLDING_INTRO = "登録すると、次の朝から合図を判定します"
 NEW_CANDIDATE_INTRO = "買う前に見ておく銘柄です"
 
 # 買った日・買値の補足（買った日は登録だけ必須。買値はどちらも任意）
-ENTRY_DATE_NOTE_NEW = "乗換戦略と育成戦略では必須。長期保有は空でも保存できます"
+ENTRY_DATE_NOTE_NEW = "rotation と multibagger では必須。core は空でも保存できます"
 ENTRY_DATE_NOTE_EDIT = "合図の判定に使います。空でも保存できます"
 ENTRY_DATE_NOTE_CORE = "入れると、成績の画面に出ます。空でも保存できます"
 ENTRY_PRICE_NOTE = "SBI で買えた値段。空でも可、小数は 4 桁まで"
@@ -522,7 +522,7 @@ class InstrumentFormView:
     errors: Mapping[str, str] = field(default_factory=dict)
     cancel_path: str = "/settings"
     part: EditPart | None = None  # 出す欄のまとまり。None は全部
-    # 乗換戦略の保有が既にあるときの知らせ（拒まない）
+    # rotation の保有が既にあるときの知らせ（拒まない）
     rotation_notice: str | None = None
     # 買った日の補足。登録と編集で必須の当て方が違うので文も分ける
     entry_date_note: str = ENTRY_DATE_NOTE_NEW

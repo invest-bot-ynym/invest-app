@@ -71,20 +71,6 @@
 {% endif %}
 
 <div class="part folds">
-  {% if view.overextended %}
-  <section data-section="overextended_section">
-    <details class="open">
-      <summary>{{ view.overextended_heading }}</summary>
-      <div>
-        <p class="part__more">右の値は {{ view.value_name }} です</p>
-        <ul>
-          {% for row in view.overextended %}{{ candidate(row) }}{% endfor %}
-        </ul>
-      </div>
-    </details>
-  </section>
-  {% endif %}
-
   {% if view.unknown %}
   <section data-section="unknown_section">
     <details class="open">

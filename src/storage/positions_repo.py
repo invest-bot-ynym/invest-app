@@ -36,7 +36,7 @@ ALLOWED_DIRECTIONS: dict[Segment, tuple[Segment, ...]] = {
 }
 
 NO_FRESH_ROW = "新しい株価が入ってから、枠を変えてください"
-THESIS_REQUIRED = "育成戦略へ移すには、先に仮説を作ってください"
+THESIS_REQUIRED = "multibagger へ移すには、先に仮説を作ってください"
 THESIS_NOT_CHOSEN = "「候補の時の仮説を使う」に印を付けるか、先に新しい仮説を作ってください"
 UNDO_SEGMENT_REASON = "付け替えの取り消し"
 
@@ -75,7 +75,7 @@ def _stored(session: Session, instrument_id: int) -> StoredInstrument:
 
 
 def rotation_holdings(session: Session, *, exclude_id: int | None = None) -> int:
-    """乗換戦略の保有の数（`exclude_id` の銘柄は数えない）。"""
+    """rotation の保有の数（`exclude_id` の銘柄は数えない）。"""
     query = select(Instrument.id).where(
         Instrument.status == InstrumentStatus.HOLDING.value,
         Instrument.segment == Segment.ROTATION.value,
@@ -283,7 +283,7 @@ def change_segment(
 ) -> None:
     """付け替えの日 = 最新の判定の日、基準の値 = その日の終値。前の枠の合図は閉じる。
 
-    育成戦略へは、今の保有の仮説が要る。無ければ、`use_candidate_thesis` のときに候補の時の仮説を写す。
+    multibagger へは、今の保有の仮説が要る。無ければ、`use_candidate_thesis` のときに候補の時の仮説を写す。
     ETF には仮説を当てないので、求めない。
     """
     row = _row_of(session, instrument_id, InstrumentStatus.HOLDING)

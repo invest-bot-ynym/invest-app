@@ -7,7 +7,7 @@ FSDS の受入の照合と種の突き合わせがずれるため。どれも us
 
 - 配当の 1 株あたりの 2 タグと、スピンオフの配当（`StockholdersEquityNoteSpinoffTransaction`）:
   `DIVIDEND_HISTORY_FILED_FROM`（2014-01-01）以降。増配の年数が窓の 3 年では数えられないため
-- ほかの 9 タグ: `ANALYSIS_FILED_FROM`（2023-07-01。FSDS の窓の始まり）以降
+- ほかの 10 タグ: `ANALYSIS_FILED_FROM`（2023-07-01。FSDS の窓の始まり）以降
 """
 
 from datetime import date
@@ -37,6 +37,8 @@ ANALYSIS_ITEMS: tuple[MetricItem, ...] = (
     ),
     MetricItem("us-gaap", "PaymentsOfDividendsCommonStock", "USD", is_instant=False),
     MetricItem("us-gaap", "PaymentsOfDividends", "USD", is_instant=False),
+    # 上の 2 つを使わない会社がある（2026-12-27 に足した。前に埋めた会社の分は `analysis_fill._fill_payments` が補う）
+    MetricItem("us-gaap", "PaymentsOfOrdinaryDividends", "USD", is_instant=False),
     MetricItem("us-gaap", "DepreciationDepletionAndAmortization", "USD", is_instant=False),
     MetricItem("us-gaap", "DepreciationAndAmortization", "USD", is_instant=False),
     MetricItem("us-gaap", "LongTermDebt", "USD", is_instant=True),
@@ -59,6 +61,12 @@ DIVIDEND_PER_SHARE_TAGS: frozenset[str] = frozenset(
 DIVIDEND_HISTORY_TAGS: frozenset[str] = DIVIDEND_PER_SHARE_TAGS | {
     "StockholdersEquityNoteSpinoffTransaction"
 }
+
+
+# 配当の支払額のタグ
+DIVIDEND_PAYMENT_TAGS: frozenset[str] = frozenset(
+    {"PaymentsOfDividendsCommonStock", "PaymentsOfDividends", "PaymentsOfOrdinaryDividends"}
+)
 
 
 def filed_from(tag: str) -> date:

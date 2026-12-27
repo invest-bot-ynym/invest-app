@@ -28,7 +28,7 @@
     <div class="write">
       <label for="entry_date">買った日</label>
       <div class="write__box"><input class="is-number" id="entry_date" name="entry_date" type="date" min="1990-01-01" value="{{ view.entry_date_value }}" /></div>
-      <p class="write__help">乗換戦略と育成戦略では必須。長期保有は空でも保存できます</p>
+      <p class="write__help">rotation と multibagger では必須。core は空でも保存できます</p>
       {{ part.wrong(view.errors.entry_date, "entry_date_error") }}
     </div>
     <div class="write">

@@ -201,6 +201,9 @@ def _price_facts(materials: PublicMaterials) -> list[Fact]:
             day,
         ),
         Fact("month_return", "直近 21 取引日の上昇率", _percent(price.month_return), day),
+        Fact("week_return", "直近 5 取引日の上昇率", _percent(price.week_return), day),
+        Fact("month_peak", "過去半年の間の、21 取引日の上昇率の最大", _percent(price.month_peak), day),
+        Fact("week_peak", "過去半年の間の、5 取引日の上昇率の最大", _percent(price.week_peak), day),
     ]
 
 
@@ -385,14 +388,15 @@ def price_verdicts(price: PriceValues, fcf_yield: Decimal | None = None) -> dict
     """
     over = (
         None
-        if price.above_average is None or price.month_return is None
-        else (price.above_average, price.month_return)
+        if price.above_average is None or price.month_return is None or price.week_return is None
+        else (price.above_average, price.month_return, price.week_return)
     )
     checks = rotation_price_checks(
         distance=price.distance_from_high,
         excess=price.excess_return,
         industry=None,
         overextension=over,
+        surge=None if price.month_peak is None or price.week_peak is None else (price.month_peak, price.week_peak),
     )
     found = {NOT_OVEREXTENDED: checks[NOT_OVEREXTENDED].verdict.value}
     if checks["strength"].verdict is Verdict.UNMET:

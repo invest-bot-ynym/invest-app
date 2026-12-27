@@ -70,7 +70,7 @@ def _page(
     """`rejected` は採れなかった回答と理由。画面の一覧に無い回答でも、その社の欄に出す。"""
     position_no = thesis_position(instrument)
     current = current_thesis(session, instrument.id, position_no)
-    before = None  # 乗換戦略で持ったので写していない、候補の時の仮説
+    before = None  # rotation で持ったので写していない、候補の時の仮説
     if current is None and position_no != 0:
         before = current_thesis(session, instrument.id, 0)
     drafts = thesis_drafts(

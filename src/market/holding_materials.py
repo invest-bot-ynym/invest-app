@@ -16,6 +16,7 @@ from src.analysis.price_materials import (
     distance_from_high,
     excess_return,
     overextension,
+    recent_surge,
     to_eval_basis,
 )
 from src.analysis.signals import SignalKind, SignalState
@@ -53,6 +54,9 @@ class PriceValues:
     excess_return: Fraction | None = None
     above_average: Fraction | None = None  # 終値 ÷ 50 日移動平均 − 1
     month_return: Fraction | None = None  # 直近 21 取引日の上昇率
+    week_return: Fraction | None = None  # 直近 5 取引日の上昇率
+    month_peak: Fraction | None = None  # 過去半年の、21 取引日の上昇率の最大
+    week_peak: Fraction | None = None  # 過去半年の、5 取引日の上昇率の最大
 
 
 @dataclass(frozen=True)
@@ -113,12 +117,15 @@ def _price_values(
     closes = [(d, bars.splits[d]) for d in bars.days if d <= day]
     spy_id = run.security_ids[BENCHMARK_SYMBOL]
     spy = load_bars(session, run.run_id, spy_id)
-    over = overextension(closes)
+    over, surge = overextension(closes), recent_surge(closes)
     return PriceValues(
         distance_from_high=distance_from_high(closes),
         excess_return=excess_return(closes, [(d, spy.splits[d]) for d in spy.days if d <= day]),
         above_average=None if over is None else over[0],
         month_return=None if over is None else over[1],
+        week_return=None if over is None else over[2],
+        month_peak=None if surge is None else surge[0],
+        week_peak=None if surge is None else surge[1],
     )
 
 

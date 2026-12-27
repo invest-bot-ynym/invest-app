@@ -53,16 +53,34 @@ def excess_return(
     return (end_close / start_close - 1) - (index_end / index_start - 1)
 
 
-def overextension(closes: Bars) -> tuple[Fraction, Fraction] | None:
-    """(終値 ÷ 50 日移動平均 − 1, 直近 21 取引日の上昇率)。足が 50 本に満たなければ None。"""
+def overextension(closes: Bars) -> tuple[Fraction, Fraction, Fraction] | None:
+    """(終値 ÷ 50 日移動平均 − 1, 直近 21 取引日の上昇率, 直近 5 取引日の上昇率)。足が 50 本に満たなければ None。"""
     if len(closes) < 50:
         return None
     last = closes[-1][1]
     average = sum((c for _, c in closes[-50:]), Fraction(0)) / 50
-    base = closes[-1 - 21][1]
-    if average <= 0 or base <= 0:
+    month_ago, week_ago = closes[-1 - 21][1], closes[-1 - 5][1]
+    if average <= 0 or month_ago <= 0 or week_ago <= 0:
         return None
-    return last / average - 1, last / base - 1
+    return last / average - 1, last / month_ago - 1, last / week_ago - 1
+
+
+SURGE_BARS = 126  # 過去半年の急騰を見る足の本数（105 日ぶんの、21 取引日の上昇率）
+
+
+def recent_surge(closes: Bars) -> tuple[Fraction, Fraction] | None:
+    """過去半年の間の (21 取引日の上昇率の最大, 5 取引日の上昇率の最大)。足が 126 本に満たなければ None。
+
+    どちらも、上昇の終わりの日を直近 105 取引日の中で動かして、いちばん大きいものを取る。
+    """
+    if len(closes) < SURGE_BARS or any(close <= 0 for _, close in closes[-SURGE_BARS:]):
+        return None
+    values = [close for _, close in closes[-SURGE_BARS:]]
+    ends = range(21, SURGE_BARS)
+    return (
+        max(values[i] / values[i - 21] for i in ends) - 1,
+        max(values[i] / values[i - 5] for i in ends) - 1,
+    )
 
 
 def split_ratios(adjusted: Bars, raw: Bars) -> dict[date, Fraction]:

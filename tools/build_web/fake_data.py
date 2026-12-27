@@ -399,7 +399,7 @@ def build_fake_prices(path: Path) -> None:
     from src.market.price_fetch import targets_json
     from src.market.price_selection import SelectionItem
 
-    # 長期保有は配当込みの足も取る（値は架空なので、分割だけ調整した足と同じにする）
+    # core は配当込みの足も取る（値は架空なので、分割だけ調整した足と同じにする）
     core = {row[1] for row in _INSTRUMENTS if row[4] == "core" and row[5] == "holding"}
 
     def modes(symbol: str) -> tuple[str, ...]:
@@ -479,7 +479,7 @@ _THESIS = {
 }
 # （id, ticker, 名前, 種類, 枠, 状態, 売買の番号, 判定の回, 買った日, 1 株の買値〔マイクロドル〕, 買値の出どころ）。
 # 一度も持っていない候補は番号と回が 0。KO は一度持って全部売った（番号と回は 1 のまま）。候補の買った日・買値は None。
-# ACME は乗換戦略から育成戦略へ付け替えた（回は 2。起点は `_SEGMENT_ENTRY`）
+# ACME は rotation から multibagger へ付け替えた（回は 2。起点は `_SEGMENT_ENTRY`）
 _INSTRUMENTS = (
     (1, "SMPA", "サンプル製薬", "stock", "core", "holding", 1, 1, "2025-03-14", 28_500_000, "fill"),
     (2, "SMPE", "サンプル全米株式ETF", "etf", "core", "holding", 1, 1, None, 268_000_000, "legacy_average"),
@@ -569,7 +569,7 @@ def thesis_row(instrument_id: int, symbol: str, position_no: int) -> dict[str, o
 
 
 def _insert_thesis_and_memos(conn: sqlite3.Connection) -> None:
-    """育成戦略の保有 ACME の仮説と、資料メモ 2 件（1 件は本文に入れない）。"""
+    """multibagger の保有 ACME の仮説と、資料メモ 2 件（1 件は本文に入れない）。"""
     row = thesis_row(4, "ACME", 1)
     _insert(conn, "theses", tuple(row), [tuple(row.values())])
     _insert(
@@ -617,7 +617,7 @@ def _insert_positions(conn: sqlite3.Connection) -> None:
         "SMPA": (1, 1, "core", 28_500_000, 28_500_000, "2025-03-14"),
         "SMPE": (2, 1, "core", 268_000_000, None, None),
     }
-    # 乗換戦略の時間切れ（`rotation_timeout_days` 本目の取引日に出て、「持ち続ける」と判断した）
+    # rotation の時間切れ（`rotation_timeout_days` 本目の取引日に出て、「持ち続ける」と判断した）
     timeout_days = us_market_calendar.trading_days(_SMPS_ENTRY, date.fromisoformat(_RUN_DATE))
     timed_out_on = timeout_days[settings.rotation_timeout_days - 1].isoformat()
 

@@ -18,14 +18,21 @@ from src.analysis.judgement import Check, Verdict, all_of, at_least, at_most, ra
 from src.analysis.segments import Segment
 
 # 条件の式か閾値を変えたら上げる（候補の一式と見送りの記録に残る）
-CANDIDATES_VERSION = "candidates-1"
+CANDIDATES_VERSION = "candidates-2"
 
 # rotation（設計 5-3）
 MIN_GROSS_PROFIT_TO_ASSETS = Fraction(1, 10)
 MAX_SHARE_INCREASE = Fraction(3, 100)
 MIN_DISTANCE_FROM_HIGH = Fraction(-1, 10)
-MAX_OVER_SMA = Fraction(1, 4)
-MAX_OVER_21_DAYS = Fraction(3, 10)
+# 急騰した銘柄を外す線（2026-12-27 に ynym の希望で締めた）。買ってすぐ損切りに当たる割合が、過去の日足の前半・後半の
+# 両方で全体の 1.4 倍以上になる所に置いた（docs/specs/2026-12-20-analysis-rebuild-design.md の 5-3・25 章）
+MAX_OVER_SMA = Fraction(15, 100)
+MAX_OVER_21_DAYS = Fraction(15, 100)
+MAX_OVER_5_DAYS = Fraction(8, 100)
+# 過去半年の間の、21 取引日・5 取引日の上昇率の最大。並べる値（半年前〜1 か月前の上昇率）が、1 回の急騰だけで
+# 高くなった銘柄を外す
+MAX_PEAK_21_DAYS = Fraction(30, 100)
+MAX_PEAK_5_DAYS = Fraction(20, 100)
 # multibagger（設計 6-3）
 MULTIBAGGER_MAX_SHARE_INCREASE = Fraction(5, 100)
 # core（設計 7-2）
@@ -85,7 +92,7 @@ def _shares(value: Fraction | None, limit: Fraction) -> Check:
 
 
 def rotation_company_checks(f: CompanyFigures) -> dict[str, Check]:
-    """乗換戦略の、株価の要らない条件（業績の質・業績の伸び）。"""
+    """rotation の、株価の要らない条件（業績の質・業績の伸び）。"""
     return {
         "quality": all_of(
             [
@@ -111,9 +118,10 @@ def rotation_price_checks(
     distance: Fraction | None,
     excess: Fraction | None,
     industry: Fraction | None,
-    overextension: tuple[Fraction, Fraction] | None,
+    overextension: tuple[Fraction, Fraction, Fraction] | None,
+    surge: tuple[Fraction, Fraction] | None,
 ) -> dict[str, Check]:
-    """乗換戦略の、株価の条件（強さ・上がりすぎていない）。
+    """rotation の、株価の条件（強さ・上がりすぎていない）。
 
     `industry` が None（同じ業種のほかの銘柄が 3 社未満）なら、業種の強さを数えない（設計 4 章）。
     """
@@ -123,20 +131,22 @@ def rotation_price_checks(
     ]
     if industry is not None:
         strength.append(_above_zero(industry, name="業種の強さ"))
-    if overextension is None:
-        not_over = Check(Verdict.UNKNOWN, "上がりすぎ")
-    else:
-        not_over = all_of(
-            [
-                at_most(overextension[0], MAX_OVER_SMA, name="50 日移動平均からの距離"),
-                at_most(overextension[1], MAX_OVER_21_DAYS, name="直近 21 取引日の上昇率"),
-            ]
-        )
+    above, month, week = overextension or (None, None, None)
+    month_peak, week_peak = surge or (None, None)
+    not_over = all_of(
+        [
+            at_most(above, MAX_OVER_SMA, name="50 日移動平均からの距離"),
+            at_most(month, MAX_OVER_21_DAYS, name="直近 21 取引日の上昇率"),
+            at_most(week, MAX_OVER_5_DAYS, name="直近 5 取引日の上昇率"),
+            at_most(month_peak, MAX_PEAK_21_DAYS, name="過去半年の 21 取引日の上昇率の最大"),
+            at_most(week_peak, MAX_PEAK_5_DAYS, name="過去半年の 5 取引日の上昇率の最大"),
+        ]
+    )
     return {"strength": all_of(strength), NOT_OVEREXTENDED: not_over}
 
 
 def multibagger_checks(f: CompanyFigures) -> dict[str, Check]:
-    """育成戦略の条件。FCF 利回りがプラスかは、FCF の向きと同じ（時価総額は必ず正）。"""
+    """multibagger の条件。FCF 利回りがプラスかは、FCF の向きと同じ（時価総額は必ず正）。"""
     return {
         "fcf": _is_true(f.fcf_positive, name="FCF"),
         "shares": _shares(f.share_change, MULTIBAGGER_MAX_SHARE_INCREASE),
@@ -146,7 +156,7 @@ def multibagger_checks(f: CompanyFigures) -> dict[str, Check]:
 
 
 def core_checks(f: CompanyFigures) -> dict[str, Check]:
-    """長期保有の条件（増配の年数・損失でない・FCF で賄えている）。"""
+    """core の条件（増配の年数・損失でない・FCF で賄えている）。"""
     years = None if f.dividend_streak_years is None else Fraction(f.dividend_streak_years)
     return {
         "streak": at_least(years, Fraction(MIN_STREAK_YEARS), name="増配の年数"),
@@ -175,7 +185,7 @@ def rank_value(segment: Segment, value: Fraction | None) -> int | None:
 
 
 def core_rank(f: CompanyFigures) -> tuple[int | None, int | None]:
-    """長期保有の並べる値（増配の年数、FCF で賄えているか〔0.1 刻み〕）。"""
+    """core の並べる値（増配の年数、FCF で賄えているか〔0.1 刻み〕）。"""
     coverage = f.fcf_coverage
     return (
         f.dividend_streak_years,
