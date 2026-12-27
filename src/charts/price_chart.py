@@ -9,34 +9,41 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
+from typing import Literal
 
 from markupsafe import Markup
 
 from src.charts.period import ChartPeriod
-from src.charts.scale import LinearScale, nice_ticks, padded
-from src.charts.svg import line, polyline, rect, render_svg, text
+from src.charts.scale import LinearScale, padded
+from src.charts.svg import (
+    circle,
+    line,
+    polygon,
+    polyline,
+    reading_parts,
+    render_svg,
+    text,
+)
 from src.charts.types import PriceBarInput
 from src.scoring.technical_indicators import simple_moving_average
 
-# viewBox とレイアウト（計画 Task 3-4）。
-_VIEW_WIDTH = 358
-_VIEW_HEIGHT = 250
-_X_LEFT = 8.0
-_X_RIGHT = 310.0
-_PRICE_Y_TOP = 8.0
-_PRICE_Y_BOTTOM = 168.0
-_VOLUME_Y_TOP = 184.0
-_VOLUME_Y_BOTTOM = 224.0
-_AXIS_TEXT_X = 314.0
-_LABEL_X = 10.0
-_VOLUME_LABEL_Y = 194.0
-_MONTH_Y = 242.0
-_MARKER_TEXT_Y = 6.0
-_MARKER_TEXT_X_MIN = 20.0
-_MARKER_TEXT_X_MAX = 300.0
+# 図の形（docs/design/2026-12-25-p4-parts.md の 3-2）。線の名前と値は右端に直接書き、目盛りと凡例は置かない
+_WIDTH = 346
+_HEIGHT = 254
+_X_END = 232.0  # 今日の終値の x
+_LINE_END = 240.0
+_NAME_X = 249.0
+_TOP = 34.0
+_BOTTOM = 222.0
+_MONTH_Y = 246.0
+_MARK_Y = 28.0
+_NAME_GAP = 37.0  # 右端の名前どうしの、縦の最小の間隔
 _MONTH_LABEL_THIN_THRESHOLD = 7
+_KANJI_WIDTH, _DIGIT_WIDTH, _LABEL_GAP = 12.5, 8.0, 5.0  # 月の文字（12.5px）の 1 字の幅と、隣との空き
 
 MAX_POINTS = 260
+
+LineKind = Literal["buy", "stop", "trail", "drop", "high"]
 
 
 @dataclass(frozen=True)
@@ -51,8 +58,21 @@ class PricePoint:
 
 
 @dataclass(frozen=True)
+class RefLine:
+    """横の線。`kind` は塗り（chart.css の `chart__ref--*`）を選ぶ。stop・trail・drop が合図の線。"""
+
+    name: str
+    value: Fraction
+    kind: LineKind
+
+    @property
+    def is_signal(self) -> bool:
+        return self.kind in ("stop", "trail", "drop")
+
+
+@dataclass(frozen=True)
 class Marker:
-    """起点日・決算日など、チャートへ縦線と文字で示す1点。"""
+    """買った日・決算日など、チャートへ縦線と文字で示す1点。"""
 
     day: date
     label: str
@@ -143,154 +163,138 @@ def limit_points(points: Sequence[PricePoint]) -> list[PricePoint]:
     return aggregated
 
 
+def _day_text(day: date, last: date) -> str:
+    """「12月1日」。図の最後の日と違う年なら年を付ける。"""
+    year = "" if day.year == last.year else f"{day.year}年"
+    return f"{year}{day.month}月{day.day}日"
+
+
 def render_price_chart(
     *,
     ticker: str,
     bars: Sequence[PriceBarInput],
     period: ChartPeriod,
-    lines: Sequence[tuple[str, Fraction]],
+    lines: Sequence[RefLine],
     markers: Sequence[Marker],
 ) -> PriceChart:
-    """価格チャートを組み立てる（計画 Task 3 の手順1〜11）。`lines` は横の参照線（見出しと値）。"""
-    points = price_points(bars)
-    displayed = limit_points(points[-period.days :])
+    """終値の図。横の線（買値・合図の線・高値）と今日の終値は、右端に名前と値を付ける。
 
+    50 日線・200 日線・出来高は図に描かず、数値の表（`rows`）に残す。
+    """
+    displayed = limit_points(price_points(bars)[-period.days :])
     if len(displayed) < 2:
         return PriceChart(
             svg=None,
             rows=tuple(reversed(displayed)),
             note="価格データが2日分未満のため描けません",
         )
-
     note = f"取得済みは{len(displayed)}日分です" if len(displayed) < period.days else None
 
-    count = len(displayed)
-    xs = [_x_for_index(i, count) for i in range(count)]
-
-    lo, hi = _price_domain(displayed, lines)
-    ticks = nice_ticks(lo, hi)
-    step = ticks[1] - ticks[0] if len(ticks) > 1 else Fraction(1)
-    price_scale = LinearScale(lo, hi, _PRICE_Y_BOTTOM, _PRICE_Y_TOP)
+    closes = [point.close for point in displayed]
+    values = [*closes, *(ref.value for ref in lines)]
+    scale = LinearScale(*padded(min(values), max(values)), _BOTTOM, _TOP)
+    step = _X_END / (len(displayed) - 1)
+    curve = [(index * step, scale.map(close)) for index, close in enumerate(closes)]
+    signal = max((ref.value for ref in lines if ref.is_signal), default=None)
+    broke = [] if signal is None else _under(curve, scale.map(signal))
 
     body: list[str] = []
+    body += _months(displayed, step)
+    body.append(polygon([(0.0, _BOTTOM), *curve, (_X_END, _BOTTOM)], "chart__area"))
+    for ref in lines:
+        y = scale.map(ref.value)
+        body.append(line(0, y, _LINE_END, y, f"chart__ref chart__ref--{ref.kind}"))
+    body += _marks(displayed, step, markers)
+    body.append(polyline(curve, "chart__glow"))
+    body.append(polyline(curve, "chart__close"))
+    if len(broke) > 1:
+        body.append(polyline(broke, "chart__broke"))
+    end_x, end_y = curve[-1]
+    under = " is-under" if broke else ""
+    body.append(circle(end_x, end_y, 9, f"chart__halo{under}"))
+    body.append(circle(end_x, end_y, 4, f"chart__dot{under}"))
+    body += _names([("終値", closes[-1], end_y, "now"), *((r.name, r.value, scale.map(r.value), r.kind) for r in lines)])
+    body += reading_parts(top=_TOP, bottom=_BOTTOM)
 
-    for tick in ticks:
-        y = price_scale.map(tick)
-        body.append(line(_X_LEFT, y, _X_RIGHT, y, "chart__grid"))
-        body.append(text(_AXIS_TEXT_X, y, _format_price_tick(tick, step), "chart__axis-text"))
-
-    close_xy = [(x, price_scale.map(p.close)) for x, p in zip(xs, displayed, strict=True)]
-    body.append(polyline(close_xy, "chart__line chart__line--close"))
-
-    for values, cls in (
-        ([p.sma50 for p in displayed], "chart__line chart__line--sma50"),
-        ([p.sma200 for p in displayed], "chart__line chart__line--sma200"),
-    ):
-        xy: list[tuple[float, float] | None] = [
-            (x, price_scale.map(value)) if value is not None else None
-            for x, value in zip(xs, values, strict=True)
-        ]
-        for segment in _segments(xy):
-            if len(segment) >= 2:
-                body.append(polyline(segment, cls))
-
-    for label, value in lines:
-        y = price_scale.map(value)
-        body.append(line(_X_LEFT, y, _X_RIGHT, y, "chart__ref chart__ref--line"))
-        body.append(text(_LABEL_X, y - 3, label, "chart__axis-text"))
-
-    first_day = displayed[0].day
-    last_day = displayed[-1].day
-    for marker in markers:
-        if not (first_day <= marker.day <= last_day):
-            continue
-        index = _marker_index(displayed, marker.day)
-        x = xs[index]
-        body.append(line(x, _PRICE_Y_TOP, x, _PRICE_Y_BOTTOM, "chart__marker"))
-        label_x = min(_MARKER_TEXT_X_MAX, max(_MARKER_TEXT_X_MIN, x))
-        body.append(text(label_x, _MARKER_TEXT_Y, marker.label, "chart__axis-text", anchor="middle"))
-
-    volumes = [v for p in displayed if (v := p.volume) is not None]
-    max_volume = max(volumes, default=0)
-    volume_scale = LinearScale(Fraction(0), Fraction(max_volume), _VOLUME_Y_BOTTOM, _VOLUME_Y_TOP)
-    bar_width = max(1.0, (_X_RIGHT - _X_LEFT) / count * 0.7)
-    for x, point in zip(xs, displayed, strict=True):
-        if point.volume is None:
-            continue
-        top = volume_scale.map(Fraction(point.volume))
-        body.append(
-            rect(
-                x - bar_width / 2,
-                top,
-                bar_width,
-                _VOLUME_Y_BOTTOM - top,
-                "chart__bar chart__bar--volume",
-            )
-        )
-    body.append(text(_LABEL_X, _VOLUME_LABEL_Y, "出来高", "chart__axis-text"))
-
-    month_indices = [
-        i for i in range(1, count) if displayed[i].day.month != displayed[i - 1].day.month
-    ]
-    if len(month_indices) >= _MONTH_LABEL_THIN_THRESHOLD:
-        month_indices = month_indices[::2]
-    for i in month_indices:
-        body.append(text(xs[i], _MONTH_Y, _month_label(displayed[i]), "chart__axis-text"))
-
+    first, last = displayed[0].day, displayed[-1].day
+    named = "・".join(["終値", *(ref.name for ref in lines)])
     svg = render_svg(
-        width=_VIEW_WIDTH,
-        height=_VIEW_HEIGHT,
+        width=_WIDTH,
+        height=_HEIGHT,
         title=f"{ticker} の株価（{period.label}）",
-        desc=(
-            f"{first_day.isoformat()} から {last_day.isoformat()} までの"
-            "終値・50日線・200日線・出来高。数値は下の表にある"
-        ),
+        desc=f"{_day_text(first, last)}から{_day_text(last, last)}までの{named}。数値は下の表にある",
         body=body,
+        data={
+            "dates": ",".join(_day_text(p.day, last) for p in displayed),
+            "closes": ",".join(f"{float(close):.2f}" for close in closes),
+        },
     )
     return PriceChart(svg=svg, rows=tuple(reversed(displayed)), note=note)
 
 
-def _x_for_index(index: int, count: int) -> float:
-    """点の並び順（等間隔）から x 座標を求める。"""
-    if count <= 1:
-        return (_X_LEFT + _X_RIGHT) / 2
-    return _X_LEFT + index / (count - 1) * (_X_RIGHT - _X_LEFT)
+def _under(curve: Sequence[tuple[float, float]], line_y: float) -> list[tuple[float, float]]:
+    """今、合図の線以下にいるときの、線を割ってから今日までの折れ線。線より上なら空。"""
+    start = len(curve)
+    while start and curve[start - 1][1] >= line_y:  # y は下ほど大きい
+        start -= 1
+    found = list(curve[start:])
+    if not found or start == 0:
+        return found
+    (x0, y0), (x1, y1) = curve[start - 1], curve[start]
+    crossed = x0 + (x1 - x0) * (line_y - y0) / (y1 - y0)
+    return [(crossed, line_y), *found]
 
 
-def _price_domain(
-    displayed: Sequence[PricePoint], lines: Sequence[tuple[str, Fraction]]
-) -> tuple[Fraction, Fraction]:
-    """縦軸（価格）の domain。終値・SMA（None を除く）・参照線の値の最小〜最大に余白を足す。"""
-    values: list[Fraction] = [p.close for p in displayed]
-    values.extend(v for p in displayed if (v := p.sma50) is not None)
-    values.extend(v for p in displayed if (v := p.sma200) is not None)
-    values.extend(value for _, value in lines)
-    return padded(min(values), max(values))
-
-
-def _format_price_tick(value: Fraction, step: Fraction) -> str:
-    """目盛りの文字。刻みが1以上なら整数の桁区切り、未満なら小数2桁。"""
-    if step >= 1:
-        return f"${round(float(value)):,}"
-    return f"${float(value):,.2f}"
-
-
-def _segments(
-    points: Sequence[tuple[float, float] | None],
-) -> list[list[tuple[float, float]]]:
-    """`None` で途切れる点列を、連続区間ごとのリストに分ける。"""
-    segments: list[list[tuple[float, float]]] = []
-    current: list[tuple[float, float]] = []
-    for point in points:
-        if point is None:
-            if current:
-                segments.append(current)
-                current = []
+def _months(displayed: Sequence[PricePoint], step: float) -> list[str]:
+    """月の変わり目の縦の線と、下の月の文字。"""
+    turns = [
+        index
+        for index in range(1, len(displayed))
+        if displayed[index].day.month != displayed[index - 1].day.month
+    ]
+    if len(turns) >= _MONTH_LABEL_THIN_THRESHOLD:
+        turns = turns[::2]
+    parts: list[str] = []
+    free = 0.0  # 前の文字の右の端。重なる月は、線だけを引く
+    for index in turns:
+        x = index * step
+        label = _month_label(displayed[index])
+        parts.append(line(x, _TOP, x, _BOTTOM, "chart__month"))
+        if x < free:
             continue
-        current.append(point)
-    if current:
-        segments.append(current)
-    return segments
+        parts.append(text(x, _MONTH_Y, label, "chart__name"))
+        free = x + sum(_DIGIT_WIDTH if char.isdigit() else _KANJI_WIDTH for char in label) + _LABEL_GAP
+    return parts
+
+
+def _marks(displayed: Sequence[PricePoint], step: float, markers: Sequence[Marker]) -> list[str]:
+    parts: list[str] = []
+    for marker in markers:
+        if not displayed[0].day <= marker.day <= displayed[-1].day:
+            continue
+        x = _marker_index(displayed, marker.day) * step
+        parts.append(line(x, _TOP, x, _BOTTOM, "chart__marker"))
+        label_x = min(_X_END - 20, max(20.0, x))
+        parts.append(text(label_x, _MARK_Y, marker.label, "chart__name chart__mark", anchor="middle"))
+    return parts
+
+
+def _names(items: Sequence[tuple[str, Fraction, float, str]]) -> list[str]:
+    """右端の名前と値。線の高さに置き、近いものは間隔を空けて上下にずらし、線と結ぶ。"""
+    placed = sorted(items, key=lambda item: item[2])
+    ys = [min(max(y, _TOP - 18), _BOTTOM - 6) for _, _, y, _ in placed]
+    for index in range(1, len(ys)):
+        ys[index] = max(ys[index], ys[index - 1] + _NAME_GAP)
+    limit = _BOTTOM + 8
+    for index in range(len(ys) - 1, -1, -1):  # 下へはみ出した分を、下から詰め直す
+        ys[index] = min(ys[index], limit)
+        limit = ys[index] - _NAME_GAP
+    parts: list[str] = []
+    for (name, value, y, kind), at in zip(placed, ys, strict=True):
+        parts.append(polyline([(_LINE_END, y), (_NAME_X - 4, at)], f"chart__lead chart__lead--{kind}"))
+        parts.append(text(_NAME_X, at - 1, name, f"chart__name chart__name--{kind}"))
+        parts.append(text(_NAME_X, at + 14, f"${float(value):,.2f}", f"chart__value chart__value--{kind}"))
+    return parts
 
 
 def _marker_index(displayed: Sequence[PricePoint], day: date) -> int:
@@ -304,5 +308,5 @@ def _marker_index(displayed: Sequence[PricePoint], day: date) -> int:
 def _month_label(point: PricePoint) -> str:
     """月の文字。1月だけ年を添える。"""
     if point.day.month == 1:
-        return f"{point.day.year}/1"
+        return f"{point.day.year}年1月"
     return f"{point.day.month}月"

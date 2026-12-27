@@ -1,18 +1,18 @@
 {% extends "base.html" %}
 {% import "macros/ui.html" as ui %}
+{% import "macros/parts.html" as part %}
 {#
   DB を読めないときの画面。設定が足りていない状態で出す。
 
-  ⚠ **ボトムナビは base.html が出す。**読めないときこそ他の画面へ移りたいので、
+  ⚠ **見出しとメニューは base.html が出す。**読めないときこそ他の画面へ移りたいので、
   ここでも殺さない（base.html の注記と同じ理由）。
 #}
 {% block title %}保存の仕組み{% endblock %}
+{% block sheet_kind %} sheet--place{% endblock %}
 {% block content %}
-<header class="screen-head">
-  <h1 class="screen-head__title">まだ読み出せません</h1>
-</header>
-<section class="card">
-  <p>{{ ui.system_notice(view.notice) }}</p>
+{{ part.opening("データを読めません") }}
+<section class="part">
+  <p class="part__line">{{ ui.system_notice(view.notice) }}</p>
   {# 手順で直せない障害（500）でもこの画面を使う。⚠ **存在しない「上の手順」を
      案内しない**ため、view.guidance で文を分ける。
      ⚠ **二値にしない**（2026-09-15）。FOREIGN は通知が出るのに upgrade では
@@ -20,18 +20,16 @@
      ⚠ **"steps" は UNAPPLIED だけ。**「実行すれば表示できる」と断定してよいのは、
      版が古いと確認できたときだけで、UNKNOWN（何も確認できていない）は含まない。
      値の意味は app.py の DbNotReadyView と _guidance_for にある #}
-  <p class="note">
+  <p class="part__more">
     {%- if view.guidance == "steps" %}
-    この画面は保存したデータを読みます。上の手順を実行すると表示できるようになります。
+    上の手順を実行すると、表示できます。
     {%- elif view.guidance == "check" %}
-    この画面は保存したデータを読みます。上の案内に沿って確かめてください。
+    上の案内に沿って確かめてください。
     {%- else %}
-    この画面は保存したデータを読みます。手順で直せる状態ではないので、
-    記録（ログ）を確認してください。
+    手順で直せません。記録（ログ）を確認してください。
     {%- endif %}
   </p>
-  <p class="note">
-    数字は出していません。読めていない値を推測で埋めることはしません。
-  </p>
+  <p class="part__more">読めない数字は、推測で埋めていません。</p>
+  <div class="acts">{{ part.go("/", "ホームへ戻る") }}</div>
 </section>
 {% endblock %}

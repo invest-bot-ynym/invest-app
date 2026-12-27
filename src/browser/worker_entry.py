@@ -659,10 +659,10 @@ def render_notice(title: str, message: str) -> bytes:
     文言は Worker の固定の文で、利用者の入力を含まない（テンプレートの自動エスケープも効く）。
     """
     from src.routes.common import templates
-    from src.view.nav import build_nav
+    from src.view.nav import FrameView, Tab
 
     html = templates.get_template("browser_notice.html").render(
-        view={"nav": build_nav(""), "title": title, "message": message}
+        view={"frame": FrameView(Tab.HOME, title), "title": title, "message": message}
     )
     return html.encode("utf-8")
 

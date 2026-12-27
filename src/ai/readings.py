@@ -103,9 +103,9 @@ class PointState(StrEnum):
 
 
 POINT_STATE_TEXT: Mapping[PointState, str] = {
-    PointState.SPLIT: "! 読みが割れた",
-    PointState.DIFFERENT: "? 読みに差がある",
-    PointState.SAME: "－ 読みがそろった",
+    PointState.SPLIT: "! 見方が割れた",
+    PointState.DIFFERENT: "? 見方に差がある",
+    PointState.SAME: "－ 見方がそろった",
     PointState.SINGLE: "? 1 社だけ",
     PointState.UNREADABLE: "? 読み取れなかった",
 }
@@ -152,17 +152,17 @@ def compare_points(
 def headline(compared: Sequence[ComparedPoint], service_labels: Sequence[str]) -> str:
     """先頭の 1 行。`service_labels` は貼った社の表示名（1 社以上）。"""
     if len(service_labels) == 1:
-        return f"? 回答は 1 社だけです（{service_labels[0]}）"
+        return f"? 答えは 1 社だけです（{service_labels[0]}）"
     count = len(service_labels)
     split = [c.point.label for c in compared if c.state is PointState.SPLIT]
     if split:
         # 社の数は書かない。論点によって、読み取れた社の数が違う
-        return f"! 読みが割れた論点: {len(split)}／{len(compared)}（{'・'.join(split)}）"
+        return f"! 見方が割れた論点: {len(split)}／{len(compared)}（{'・'.join(split)}）"
     comparable = [c for c in compared if c.state in _COMPARABLE]
     if not comparable:
         return "? 比べられる論点がありません（1 社だけ・読み取れなかった）"
     different = sum(c.state is PointState.DIFFERENT for c in comparable)
-    tail = f"。読みに差がある論点 {different}" if different else ""
+    tail = f"。見方に差がある論点 {different}" if different else ""
     return (
         f"－ 割れた論点はありません（比べられた論点 {len(comparable)}／{len(compared)}"
         f"・{count} 社{tail}）"
@@ -204,7 +204,7 @@ def reading_changes(
             if before is not after:
                 moves.append(f"{service.label} {DIRECTION_LABEL[before]}→{DIRECTION_LABEL[after]}")
         if moves:
-            lines.append(f"! 読みが変わった論点: {point.label}（{'、'.join(moves)}）")
+            lines.append(f"! 見方が変わった論点: {point.label}（{'、'.join(moves)}）")
     if not compared:
         return ChangeKind.NOT_COMPARABLE, ("? 比べられません",)
     if not lines:

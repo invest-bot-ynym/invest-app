@@ -1,118 +1,119 @@
 {% extends "base.html" %}
-{% import "macros/ui.html" as ui %}
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
 {#
-  プロンプトの画面 `/holdings/{ticker}/prompt`（src/view/prompt_page.py の PromptPageView）。
+  「AI 解説」`/holdings/{ticker}/prompt`（src/view/prompt_page.py の PromptPageView）。
   対象は登録してある個別株だけ（ほかはルートが 404 にする）。仮説の下書きの本文
   `/holdings/{ticker}/thesis/prompt` と、比べの本文 `/holdings/{ticker}/compare/{other}/prompt` も
-  この画面で出す。JS はコピーのボタン（copy_prompt.js）と「貼り付けて保存」（paste_answer.js）だけが使い、
-  無くても本文と手動の欄で同じことができる。
+  この画面で出す。JS はコピーのボタン（copy_prompt.js）と「答えを保存する」（paste_answer.js）だけが使い、
+  無くても本文と手で貼る欄で同じことができる。
 #}
 {% block title %}{{ view.ticker }} {{ view.title }}{% endblock %}
+{% block topbar_end %}
+<div class="topbar__end"><span></span>{{ lead.topbar_state(view.hero) }}</div>
+{% endblock %}
+{% block hero %}{{ lead.hero(view.hero) }}{% endblock %}
+{% block sheet_kind %}{% endblock %}
 {% block content %}
-<header class="screen-head" data-section="prompt_header">
-  <h1 class="screen-head__title">{{ view.ticker }} <span class="sub">{{ view.title }}</span></h1>
-  <p class="sub">{{ view.name }}</p>
-  {% if view.basis_date_text %}
-  <p class="value-row"><span class="sub">基準日</span><span class="num">{{ view.basis_date_text }}</span></p>
-  {% endif %}
-  <p><a class="prompt-back" href="{{ view.back_href }}">◂ {{ view.back_text }}</a></p>
-</header>
-
-{% if view.registered_text %}
-<p class="saved-note" role="status" data-section="saved_note">{{ view.registered_text }}</p>
-{% endif %}
+{{ part.saved(view.registered_text) }}
 
 {% if view.stops %}
-<section class="section" data-section="prompt_error">
+<section class="part" data-section="prompt_error">
   {% for stop in view.stops %}
-  <p class="form-field__error"><span aria-hidden="true">!</span> {{ stop.text }}</p>
+  {% if not loop.first %}<p class="part__line">{{ stop.text }}</p>{% endif %}
+  {% if stop.remedy %}<p class="part__more">{{ stop.remedy }}</p>{% endif %}
   {% if stop.href %}
-  <p><a class="prompt-link" href="{{ stop.href }}">{{ stop.link_text }}</a></p>
+  <div class="acts">{{ part.go(stop.href, stop.link_text, stop.link_line, stop.icon) }}</div>
   {% endif %}
   {% endfor %}
 </section>
 {% else %}
-<section class="section" data-section="prompt_steps">
-  {{ ui.section_head("手順", "", "", "STEPS") }}
-  <ol class="prompt-steps">
-    <li>本文をコピーして、3 社それぞれの新しいチャットに貼る</li>
-    <li>ChatGPT は一時チャットを、記憶を使わない設定で使う</li>
-    <li>回答の評価（良い・悪い）のボタンは押さない。押すと、その会話が学習や人の確認に回ることがある</li>
-  </ol>
-</section>
+<div class="steps" data-steps data-section="prompt_steps">
+  <section class="step{% if view.step == 1 %} is-now{% else %} is-done{% endif %}" data-step="1" data-section="prompt_copy">
+    <b class="step__no" aria-hidden="true">1</b>
+    <h2 class="step__title">コピー</h2>
+    <p>{{ view.char_text }}</p>
+    <button class="act step-go" type="button" data-copy-target="prompt-text" data-step-done="1">
+      {{ part.icon("copy") }}<span class="act__text">文をコピーする</span></button>
+    <p class="prompt-copy__result" data-section="copy_result" aria-live="polite"></p>
+    <details class="open" data-section="prompt_body">
+      <summary>文を見る</summary>
+      <textarea class="prompt-text" readonly id="prompt-text" rows="14" aria-label="AI に渡す文">{{ view.prompt_text }}</textarea>
+    </details>
+  </section>
 
-<section class="section" data-section="prompt_copy">
-  <button class="btn btn--primary" type="button" data-copy-target="prompt-text">プロンプトをコピー</button>
-  <p class="prompt-copy__result sub" data-section="copy_result" aria-live="polite"></p>
-  <ul class="prompt-services">
-    {% for s in view.services %}
-    <li>
-      <a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.button_text }}</a>
-      {% if s.fallback_url %}
-      <a class="prompt-services__fallback sub" href="{{ s.fallback_url }}" target="_blank" rel="noopener">{{ s.fallback_text }}</a>
-      {% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-</section>
+  <section class="step{% if view.step > 2 %} is-done{% endif %}" data-step="2" data-section="prompt_services">
+    <b class="step__no" aria-hidden="true">2</b>
+    <h2 class="step__title">AI に貼る</h2>
+    <p>押すと、新しいチャットが開きます。1 社だけでも使えます</p>
+    <ul class="step__rows">
+      {% for s in view.services %}
+      <li>
+        <a class="goes" href="{{ s.url }}" target="_blank" rel="noopener" data-step-done="2">
+          {{ part.lamp(s.is_saved) }}
+          <span class="goes__text"><b>{{ s.label }}</b><span class="sr-only"> を開く</span></span>
+          <span class="goes__end">{{ s.note }}</span>
+          {{ part.icon("out") }}
+        </a>
+        {% if s.fallback_url %}
+        <a class="step__fallback" href="{{ s.fallback_url }}" target="_blank" rel="noopener" data-step-done="2">{{ s.fallback_text }}</a>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% for text in view.feedback_notes %}<p>{{ text }}</p>{% endfor %}
+  </section>
 
-<section class="section" data-section="prompt_body">
-  {{ ui.section_head("本文", "", "", "PROMPT") }}
-  <textarea class="prompt-text" readonly id="prompt-text" rows="24">{{ view.prompt_text }}</textarea>
+  <section class="step{% if view.step == 3 %} is-now{% endif %}" data-step="3" id="answers" data-section="prompt_answers">
+    <b class="step__no" aria-hidden="true">3</b>
+    <h2 class="step__title">答えを保存</h2>
+    <p>AI の答えをコピーしてから押します</p>
+    <div class="answers">
+      {% for form in view.answers %}<span id="answer-{{ form.service }}"></span>{% endfor %}
+      {% if view.saved_names %}<p class="answers__saved">✓ 保存済み：{{ view.saved_names }}</p>{% endif %}
+      <div class="pick answers__pick" role="group" aria-label="答えを保存する AI">
+        {% for form in view.answers %}
+        <button type="button"{% if form.is_chosen %} class="is-on"{% endif %} aria-pressed="{{ 'true' if form.is_chosen else 'false' }}" data-pick="{{ form.service }}">{{ form.label }}</button>
+        {% endfor %}
+      </div>
+      {% for form in view.answers %}
+      <div class="answer{% if form.is_chosen %} is-on{% endif %}" data-section="answer_{{ form.service }}" data-panel="{{ form.service }}">
+        <h3 class="answer__name">{{ form.label }}</h3>
+        {% if form.status_text %}<p class="part__more sub">{{ form.status_text }}</p>{% endif %}
+        {% for text in form.notices %}<p class="part__more">{{ text }}</p>{% endfor %}
+        <form method="post" action="{{ form.action }}">
+          <button class="act step-go" type="button" data-paste-target="answer-text-{{ form.service }}" data-paste-result="paste-result-{{ form.service }}">
+            {{ part.icon("paste") }}<span class="act__text">{{ form.button_text }}</span></button>
+          <p class="prompt-copy__result" id="paste-result-{{ form.service }}" data-section="paste_result_{{ form.service }}" aria-live="polite"></p>
+          {{ part.wrong(form.error_text, "answer_" ~ form.service ~ "_error") }}
+          {% if form.confirm %}
+          {{ part.wrong(form.confirm.text, "answer_" ~ form.service ~ "_confirm") }}
+          {% if not form.confirm.other_action %}
+          <button class="act" type="submit" name="confirm" value="1">{{ part.icon("save") }}<span class="act__text">このまま保存する</span></button>
+          {% endif %}
+          {% endif %}
+          <details class="open"{% if form.error_text or form.confirm %} open{% endif %}>
+            <summary>貼れないとき</summary>
+            <textarea class="answer__text" id="answer-text-{{ form.service }}" name="raw_text" rows="8" aria-label="{{ form.label }} の答え" placeholder="長押しで貼る">{{ form.raw_text }}</textarea>
+            <button class="act" type="submit">{{ part.icon("save") }}<span class="act__text">欄の文を保存する</span></button>
+          </details>
+        </form>
+        {% if form.confirm and form.confirm.other_action %}
+        <form method="post" action="{{ form.confirm.other_action }}">
+          <input type="hidden" name="raw_text" value="{{ form.raw_text }}" />
+          <button class="act" type="submit">{{ part.icon("save") }}<span class="act__text">{{ form.confirm.other_text }}</span></button>
+        </form>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% if view.drafts_href %}
+<section class="part" data-section="prompt_drafts">
+  <div class="acts">{{ part.go(view.drafts_href, "下書きを見比べて選ぶ", "仮説の画面で、1 つ選びます", "scales") }}</div>
 </section>
-
-<section class="section" id="answers" data-section="prompt_answers">
-  {{ ui.section_head("答えを貼る", "", "", "ANSWERS") }}
-  {% if view.headline %}
-  <p class="prompt-split sub">{{ view.headline }}</p>
-  {% endif %}
-  {% for form in view.answers %}
-  <div class="prompt-answer" id="answer-{{ form.service }}" data-section="answer_{{ form.service }}">
-    <h3 class="prompt-answer__title">{{ form.label }}</h3>
-    {% if form.status_text %}
-    <p class="sub">{{ form.status_text }}</p>
-    {% endif %}
-    {% for text in form.notices %}
-    <p class="note">{{ text }}</p>
-    {% endfor %}
-    <form method="post" action="{{ form.action }}">
-      <button
-        class="btn btn--primary"
-        type="button"
-        data-paste-target="answer-text-{{ form.service }}"
-        data-paste-result="paste-result-{{ form.service }}"
-      >貼り付けて保存</button>
-      <p class="prompt-copy__result sub" id="paste-result-{{ form.service }}" data-section="paste_result_{{ form.service }}" aria-live="polite"></p>
-      <textarea
-        class="prompt-answer__textarea"
-        id="answer-text-{{ form.service }}"
-        name="raw_text"
-        rows="8"
-        aria-label="{{ form.label }} の回答"
-      >{{ form.raw_text }}</textarea>
-      {% if form.error_text %}
-      <p class="form-field__error" data-section="answer_{{ form.service }}_error"><span aria-hidden="true">!</span> {{ form.error_text }}</p>
-      {% endif %}
-      {% if form.confirm %}
-      <p class="form-field__error" data-section="answer_{{ form.service }}_confirm"><span aria-hidden="true">!</span> {{ form.confirm.text }}</p>
-      {% if not form.confirm.other_action %}
-      <button class="btn btn--outline" type="submit" name="confirm" value="1">このまま保存する</button>
-      {% endif %}
-      {% endif %}
-      <button class="btn btn--outline" type="submit">欄の文を保存する</button>
-    </form>
-    {% if form.confirm and form.confirm.other_action %}
-    <form method="post" action="{{ form.confirm.other_action }}">
-      <input type="hidden" name="raw_text" value="{{ form.raw_text }}" />
-      <button class="btn btn--primary" type="submit">{{ form.confirm.other_text }}</button>
-    </form>
-    {% endif %}
-  </div>
-  {% endfor %}
-  {% if view.drafts_href %}
-  <p><a class="prompt-link" href="{{ view.drafts_href }}">下書きを見比べて選ぶ ▸</a></p>
-  {% endif %}
-</section>
+{% endif %}
 {% endif %}
 <script src="{{ static_prefix }}/js/copy_prompt.js" defer></script>
 <script src="{{ static_prefix }}/js/paste_answer.js" defer></script>

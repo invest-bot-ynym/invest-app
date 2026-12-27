@@ -15,6 +15,7 @@ from src.storage import positions_repo, signals_repo, theses_repo
 from src.storage.deps import get_db_session
 from src.storage.instruments_repo import StoredInstrument, get_instrument
 from src.storage.positions_repo import ALLOWED_DIRECTIONS, PositionError
+from src.view.inputs import input_path
 from src.view.position_forms import (
     USE_CANDIDATE_THESIS_FIELD,
     build_blocked_view,
@@ -39,7 +40,7 @@ def _now() -> datetime:
 def _holding_or_404(session: Session, ticker: str) -> StoredInstrument:
     stored = _instrument_by_ticker(session, ticker)
     if stored is None or stored.status is not InstrumentStatus.HOLDING:
-        raise HTTPException(status_code=404, detail="持っている銘柄にありません")
+        raise HTTPException(status_code=404, detail="保有銘柄にありません")
     return stored
 
 
@@ -164,10 +165,10 @@ def _segment_page(
     allowed = ALLOWED_DIRECTIONS[stored.segment]
     back: tuple[str, str] | None = None
     if not allowed:
-        blocked = blocked or "この枠からの付け替えはできません"
+        blocked = blocked or "この枠からは変えられません"
     elif positions_repo.fresh_evaluation(session, stored, _now()) is None:
         blocked = positions_repo.NO_FRESH_ROW
-        back = ("/holdings", "一覧へ")
+        back = ("/holdings", "保有銘柄へ")
     # ETF には仮説を当てないので、仮説の欄もリンクも出さない
     needs_thesis = (
         Segment.MULTIBAGGER in allowed
@@ -222,7 +223,7 @@ async def segment_save(
         return _segment_page(
             request, session, stored, raw=raw, errors={"segment": str(error)}, status_code=400
         )
-    return _see_other(f"/holdings/{stored.ticker}")
+    return _see_other(input_path(stored.ticker, "updated"))
 
 
 @router.post("/holdings/{ticker}/segment/undo")
@@ -244,10 +245,10 @@ async def segment_undo(
         )
     except PositionError as error:
         view = build_blocked_view(
-            stored, kind="undo_segment", message=str(error), back=f"/holdings/{stored.ticker}"
+            stored, kind="undo_segment", message=str(error), back=input_path(stored.ticker)
         )
         return _page(request, "position_segment.html", view, 400)
-    return _see_other(f"/holdings/{stored.ticker}")
+    return _see_other(input_path(stored.ticker, "undone"))
 
 
 # ---- 持ち始める ----
@@ -295,7 +296,7 @@ async def hold_save(
         entry_price_source=parsed.entry_price_source,
         now=_now(),
     )
-    return _see_other("/settings?updated=1")
+    return _see_other(input_path(stored.ticker, "held"))
 
 
 @router.post("/settings/instruments/{instrument_id}/undo-sold")
@@ -312,10 +313,7 @@ async def sold_undo(
         positions_repo.undo_sold(session, stored.id, position_no=position_no, now=_now())
     except PositionError as error:
         view = build_blocked_view(
-            stored,
-            kind="undo_sold",
-            message=str(error),
-            back=f"/settings/instruments/{stored.id}/edit",
+            stored, kind="undo_sold", message=str(error), back=input_path(stored.ticker)
         )
         return _page(request, "position_hold.html", view, 400)
-    return _see_other("/settings?updated=1")
+    return _see_other(input_path(stored.ticker, "undone"))

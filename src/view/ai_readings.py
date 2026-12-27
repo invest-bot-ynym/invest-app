@@ -1,4 +1,4 @@
-"""「AI の読み」の節（銘柄の詳細・候補の画面・比べの画面。作り直し③ 設計 8-2・8-3・12 章）。
+"""「AI 解説」の節（銘柄の詳細・候補の画面・比べの画面。作り直し③ 設計 8-2・8-3・12 章）。
 DB もテンプレートも触らない純粋関数。
 
 Python が決めた事実の節には混ぜず、独立した 1 節にする。3 社の読みは 1 つにまとめず、論点ごとに並べる。
@@ -6,6 +6,7 @@ Python が決めた事実の節には混ぜず、独立した 1 節にする。3
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 
 from src.ai.answer_check import advice_notice, check_from_json, notices
 from src.ai.points import points_from_json
@@ -14,6 +15,7 @@ from src.ai.readings import (
     DIRECTION_LABEL,
     POINT_STATE_TEXT,
     ComparedPoint,
+    Direction,
     PointReading,
     PointState,
     Readings,
@@ -25,14 +27,25 @@ from src.ai.readings import (
 from src.ai.services import AI_SERVICES
 from src.storage.analysis_repo import KIND_COMPARE, StoredAnswer, StoredPrompt
 from src.view import format as fmt
+from src.view.prompt_page import today_jst, when_text
 
-EMPTY_TEXT = "まだ AI の読みはありません"
-OLD_ONLY_TEXT = "前の形の回答は、検証記録で読めます"
+EMPTY_TEXT = "まだ解説はありません"
+OLD_ONLY_TEXT = "前の形の答えは、記録で読めます"
 ETF_TEXT = "ETF には、会社の資料を読む論点がありません"
-NOT_PASTED_TEXT = "未貼付"
+NOT_PASTED_TEXT = "まだ保存していません"
 UNREADABLE_TEXT = "? 読み取れませんでした（原文を見てください）"
-_UNREAD_DIRECTION = "? 読み取れなかった"
+_UNREAD_DIRECTION = "読み取れなかった"
 _HIDDEN_REASON = "行動の勧めらしい語があるので、理由は原文で確かめてください"
+# 見方の記号。色に頼らず、縦に並べて違いが分かる
+_DIRECTION_SYMBOL = {
+    Direction.GOOD: "▲",
+    Direction.BAD: "▼",
+    Direction.NEITHER: "－",
+    Direction.UNKNOWN: "?",
+    Direction.A_STRONGER: "◀",
+    Direction.B_STRONGER: "▶",
+    Direction.CLOSE: "－",
+}
 
 # 初期表示に出す順（そろった論点は折りたたみの中）
 _OPEN_STATES = (PointState.SPLIT, PointState.DIFFERENT, PointState.SINGLE, PointState.UNREADABLE)
@@ -46,6 +59,7 @@ class ServiceReadingView:
     direction_text: str
     refs_text: str
     reason: str
+    symbol: str = "?"
 
 
 @dataclass(frozen=True)
@@ -83,6 +97,7 @@ class AiReadingsView:
     message: str | None = None
     old_note: str | None = None
     headline: str | None = None
+    date_text: str | None = None  # 題の右端の日付（本文の元にした日）
     meta_text: str | None = None
     open_points: tuple[PointCardView, ...] = ()
     findings: tuple[ServiceTextView, ...] = ()
@@ -109,11 +124,14 @@ def _fact_text(no: str, facts: Mapping[str, NumberedFact]) -> str:
 def _service_reading(label: str, reading: PointReading, *, hidden: bool) -> ServiceReadingView:
     if reading.direction is None:
         return ServiceReadingView(label, _UNREAD_DIRECTION, "", "")
+    # 「どちらとも言えない」は、横の 2 語と長さをそろえて「中立」と書く
+    text = "中立" if reading.direction is Direction.NEITHER else DIRECTION_LABEL[reading.direction]
     return ServiceReadingView(
         label=label,
-        direction_text=DIRECTION_LABEL[reading.direction],
+        direction_text=text,
         refs_text="・".join(reading.refs),
         reason=_HIDDEN_REASON if hidden else reading.reason,
+        symbol=_DIRECTION_SYMBOL[reading.direction],
     )
 
 
@@ -153,6 +171,7 @@ def build_ai_readings(
     prompt_href: str | None,
     is_etf: bool = False,
     has_old: bool = False,
+    today: date | None = None,
 ) -> AiReadingsView:
     """`previous` は、比べてよい前回の本文の、社ごとの読み（無ければ None＝初回）。
 
@@ -188,10 +207,12 @@ def build_ai_readings(
         for service in AI_SERVICES
     ]
     latest = max(answer.pasted_at for answer in answers)
+    day = today or today_jst()
     return AiReadingsView(
         prompt_href=prompt_href,
         headline=headline(compared, [service.label for service in pasted]),
-        meta_text=f"基準日: {fmt.ymd(prompt.basis_date)} ／ 最後に貼った日時: {fmt.ymd_hm(latest)}",
+        date_text=fmt.day_label(prompt.basis_date, today=day),
+        meta_text=f"最後に保存 {when_text(latest, today=day)}",
         open_points=tuple(
             _point_card(c, facts, hidden, good_word)
             for state in _OPEN_STATES

@@ -2,13 +2,174 @@
    SVG 側は色の値を持たず、クラスだけを付ける（計画 `docs/plans/2026-09-24-3d1-price-chart.md` Task 1）。
    ここに無いクラス名を src/charts/ で作らない。色は tokens.css の --chart-* だけを使う */
 
+/* 株価の図: 光る線。下に光がこぼれ、今日の終値の点がいちばん明るい。
+   線の名前と値は右端に直接書く。指でなぞると、その日の終値が出る（web/scene/chart.js） */
 .chart {
   display: block;
   width: 100%;
   height: auto;
   overflow: visible;
+  touch-action: pan-y;
 }
 
+.chart [hidden] {
+  display: none;
+}
+
+.chart__close,
+.chart__glow,
+.chart__broke {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart__close {
+  stroke: var(--ink);
+  stroke-width: 2.2;
+}
+
+.chart__glow {
+  stroke: var(--label);
+  stroke-width: 7;
+  opacity: 0.34;
+  filter: blur(5px);
+}
+
+.chart__area {
+  fill: var(--label);
+  opacity: 0.3;
+  -webkit-mask-image: linear-gradient(black, transparent);
+  mask-image: linear-gradient(black, transparent);
+}
+
+/* 合図の線を割ってから今日まで */
+.chart__broke {
+  stroke: var(--alert);
+  stroke-width: 3;
+}
+
+.chart__month {
+  stroke: var(--rule);
+  stroke-width: 1;
+}
+
+.chart__marker {
+  stroke: var(--sub);
+  stroke-width: 1;
+  stroke-dasharray: 1.5 3;
+}
+
+.chart__ref {
+  stroke: var(--sub);
+  stroke-width: 1.25;
+  stroke-dasharray: 5 4;
+}
+
+.chart__ref--high {
+  stroke-dasharray: 1.5 3.5;
+}
+
+:is(.chart__ref--stop, .chart__ref--trail, .chart__ref--drop) {
+  stroke: var(--alert);
+}
+
+/* 線の端と名前を結ぶ線（近い名前どうしは上下にずれるため） */
+.chart__lead {
+  fill: none;
+  stroke: var(--sub);
+  stroke-width: 1;
+  opacity: 0.6;
+}
+
+:is(.chart__lead--stop, .chart__lead--trail, .chart__lead--drop) {
+  stroke: var(--alert);
+}
+
+.chart__dot,
+.chart__halo {
+  fill: var(--ink);
+}
+
+.chart__halo {
+  opacity: 0.18;
+}
+
+:is(.chart__dot, .chart__halo).is-under {
+  fill: var(--alert);
+}
+
+.chart__halo.is-under {
+  opacity: 0.3;
+}
+
+.chart__name {
+  fill: var(--sub);
+  font: 500 12.5px/1 var(--words);
+}
+
+.chart__value {
+  fill: var(--ink);
+  font: 600 14px/1 var(--digits);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart__name--now {
+  fill: var(--ink);
+  font-weight: 700;
+}
+
+.chart__scan {
+  stroke: var(--ink);
+  stroke-width: 1;
+  opacity: 0.8;
+}
+
+.chart__spot {
+  fill: var(--ink);
+}
+
+.chart__tip {
+  fill: var(--ink);
+  font: 600 15px/1 var(--digits);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart__tip--day {
+  fill: var(--sub);
+  font: 500 12.5px/1 var(--words);
+}
+
+/* なぞっている間は、買った日・決算の文字をよける */
+.chart:has(.chart__spot:not([hidden])) .chart__mark {
+  opacity: 0;
+}
+
+/* 画面に入ったときに、左から線が引かれる（1 回だけ） */
+.chart.is-waiting :is(.chart__close, .chart__glow, .chart__area) {
+  clip-path: inset(-20px 100% -20px 0);
+}
+
+.chart.is-waiting :is(.chart__broke, .chart__dot, .chart__halo) {
+  opacity: 0;
+}
+
+.chart:not(.is-waiting) :is(.chart__close, .chart__glow, .chart__area) {
+  clip-path: inset(-20px -20px -20px 0);
+  transition: clip-path 0.9s cubic-bezier(0.3, 0.1, 0.2, 1);
+}
+
+.chart:not(.is-waiting) :is(.chart__broke, .chart__dot, .chart__halo) {
+  transition: opacity 0.12s 0.82s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chart:not(.is-waiting) :is(.chart__close, .chart__glow, .chart__area, .chart__broke, .chart__dot, .chart__halo) {
+    transition: none;
+  }
+}
+
+/* 業績の図 */
 .chart__grid {
   stroke: var(--chart-grid);
   stroke-width: 0.5;
@@ -16,53 +177,8 @@
 
 .chart__axis-text {
   fill: var(--chart-axis-text);
-  font-family: var(--font-mono);
+  font-family: var(--digits);
   font-size: 10px;
-}
-
-.chart__line {
-  fill: none;
-  stroke-linejoin: round;
-  stroke-linecap: round;
-}
-
-.chart__line--close {
-  stroke: var(--chart-close);
-  stroke-width: 1.5;
-}
-
-/* 50日線は破線、200日線は点線。色だけで系列を区別しない */
-.chart__line--sma50 {
-  stroke: var(--chart-sma50);
-  stroke-width: 1;
-  stroke-dasharray: 6 4;
-}
-
-.chart__line--sma200 {
-  stroke: var(--chart-sma200);
-  stroke-width: 1.2;
-  stroke-dasharray: 1.5 3;
-}
-
-.chart__ref--line {
-  stroke: var(--chart-stop);
-  stroke-width: 1;
-  stroke-dasharray: 6 4;
-}
-
-.chart__marker {
-  stroke: var(--chart-marker);
-  stroke-width: 1;
-  stroke-dasharray: 1.5 3;
-}
-
-.chart__bar--volume {
-  fill: var(--chart-volume);
-  opacity: 0.6;
-}
-
-.chart__bar--dividend {
-  fill: var(--chart-bar);
 }
 
 .chart__bar--financial {
@@ -99,27 +215,15 @@
 }
 
 .chart-table th {
-  color: var(--text-secondary);
+  color: var(--sub);
   font-weight: normal;
 }
 
 .chart-table td {
-  font-family: var(--font-mono);
+  font-family: var(--digits);
 }
 
 .chart-table th:first-child,
 .chart-table td:first-child {
   text-align: left;
-}
-
-/* 凡例は SVG の外の文字（計画 H3） */
-.chart-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-  font-size: 12px;
-  color: var(--text-secondary);
 }

@@ -1,19 +1,17 @@
 {#
-  「投資理由と条件」節（4a Task 7。設計 docs/specs/2026-09-25-phase4-ai-support-design.md 3-2）。
-  銘柄詳細から include する。view に thesis_rows と
-  thesis_empty_text が必要。記入のある欄だけ <dl> で出し、無ければ一文だけ。
-  本文の改行は CSS（.thesis-notes dd の white-space: pre-wrap）で保つ。
+  「メモ」の節（投資理由と条件。4a Task 7。設計 docs/specs/2026-09-25-phase4-ai-support-design.md 3-2）。
+  銘柄の画面から include する。view に thesis_rows と thesis_empty_text が必要。
+  記入のある欄だけを出し、無ければ thesis_empty_text の 1 文。どちらも無ければ節を出さない。
 #}
-<section class="section" data-section="thesis_notes">
-  {{ ui.section_head("投資理由と条件", "", "", "THESIS") }}
-  {% if view.thesis_rows %}
-  <dl class="thesis-notes">
-    {% for label, text in view.thesis_rows %}
-    <dt class="sub">{{ label }}</dt>
-    <dd>{{ text }}</dd>
-    {% endfor %}
-  </dl>
+{% import "macros/parts.html" as part %}
+{% if view.thesis_rows or view.thesis_empty_text %}
+<section class="part" data-section="thesis_notes">
+  {{ part.title("メモ") }}
+  {% for label, text in view.thesis_rows %}
+  <p class="part__name">{{ label }}</p>
+  <p class="part__line is-kept">{{ text }}</p>
   {% else %}
-  <p class="note">{{ view.thesis_empty_text }}</p>
-  {% endif %}
+  <p class="part__more">{{ view.thesis_empty_text }}</p>
+  {% endfor %}
 </section>
+{% endif %}

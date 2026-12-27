@@ -29,7 +29,7 @@ async function runRequest(message) {
     if (replied) return;
     let result;
     try {
-      result = screen(500, "処理できませんでした", "アプリの内部でエラーが起きました");
+      result = screen(500, "処理できませんでした", "アプリでエラーが起きました。もう一度操作してください");
     } catch (screenError) {
       console.error("知らせの画面を出せません", screenError);
       result = {
@@ -80,7 +80,7 @@ async function runRequestInner(message, reply) {
       reply(response);
     } catch (error) {
       console.error("要求の処理に失敗", error);
-      reply(screen(500, "処理できませんでした", "アプリの内部でエラーが起きました"));
+      reply(screen(500, "処理できませんでした", "アプリでエラーが起きました。もう一度操作してください"));
     }
     return;
   }

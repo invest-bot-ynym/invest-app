@@ -1,237 +1,111 @@
-/* データ・設定画面。色は必ず var(--…) で参照する。 */
+/* データ・設定画面。色は必ず var(--…) で参照する。部品は parts.css。 */
 
-.section__subtitle {
-  margin: 16px 0 8px;
-  color: var(--text-secondary);
-  font-size: 14px;
-  font-weight: 400;
-}
-
-/* 設定値の1行（ラベル + 値） */
-.rule-item {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: var(--tap-min);
-}
-
-.rule-item__label {
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-.rule-item__value {
-  color: var(--text-primary);
-  font-size: 16px;
-  font-weight: 700;
-}
-
-/* 名前と値の下に説明が付く 2 行の項目。項目どうしの間を、説明との間より広くする */
-.rule-item--two-line {
-  margin-bottom: 12px;
-}
-
-.rule-item--two-line .rule-item__label {
-  color: var(--text-primary);
-}
-
-.rule-item--two-line .rule-item__value {
+/* 見直しの線の行の右の値 */
+.rule-value {
   text-align: right;
+  font: 600 18px/1.3 var(--digits);
+  color: var(--ink);
   white-space: nowrap;
 }
 
-/* 値と名前の下に添える小さな説明（何を数えた値か・既定値） */
-.rule-item__sub {
+.rule-value small {
   display: block;
-  color: var(--text-secondary);
-  font-size: 12px;
   font-weight: 400;
 }
 
-.rule-item__note {
-  margin: -8px 0 8px;
-}
-
-/* 分類一覧の1行 */
-.rule-row {
+/* 説明の画面が無い決まりと、そのほかの値: 名前（下に何の数か）と値 */
+.rule-facts > div {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
 }
 
-/* 名前が残りの幅を全部使うので、札と「編集」の位置がどの行でもそろう */
-.rule-row__head {
-  flex: 1;
+.rule-facts dt {
   min-width: 0;
-}
-
-.rule-row .segment-chip {
-  flex-shrink: 0;
-  white-space: nowrap;
-}
-
-.rule-row__ticker {
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 500;
+  line-height: 1.45;
 }
 
-.rule-row__name {
-  margin-left: 8px;
-  color: var(--text-secondary);
+.rule-facts small {
+  display: block;
+  font-weight: 400;
+  line-height: 1.5;
+  word-break: auto-phrase;
+}
+
+.rule-facts dd {
+  flex: none;
+  text-align: right;
+  font: 600 17px/1.3 var(--digits);
+}
+
+.rule-changed {
+  margin-top: 10px;
+}
+
+.setting-stock .stock__end {
+  align-items: center;
+  font: 500 14px/1.25 var(--words);
+}
+
+/* まだの欄（曇った区画の銘柄） */
+.setting-stock > .is-missing {
+  display: block;
+  color: var(--label);
+}
+
+/* 線の値の画面: 枠ごとのまとまりと、単位 */
+.rule-group + .rule-group {
+  margin-top: 44px;
+}
+
+.write__box > .write__unit {
+  margin-left: auto;
+  font: 500 17px/1 var(--words);
+}
+
+/* 変更の記録 */
+.rule-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 10px 0;
+  font-size: 15px;
+}
+
+.rule-change + .rule-change {
+  border-top: 1px solid var(--rule);
+}
+
+.rule-change__date {
+  color: var(--sub);
   font-size: 13px;
 }
 
-.rule-empty {
-  margin: 0 0 8px;
+.rule-change__values {
+  margin-left: auto;
+  white-space: nowrap;
 }
 
-.rule-unreadable {
-  margin: 0 0 8px;
-  color: var(--text-secondary);
-  font-size: 14px;
+.rule-change__reason {
+  flex-basis: 100%;
 }
 
-.rule-howto {
-  margin: 0 0 8px;
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-.rule-phase2 {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-/* 運用ルールの編集リンクと保存通知（設定編集仕様 2-1） */
-.rule-edit-link {
-  display: inline-block;
-  margin-top: 8px;
-  min-height: var(--tap-min);
-  color: var(--gold);
-}
-
-.saved-note {
-  margin-top: 8px;
-  color: var(--text-secondary);
-}
-
-/* 編集フォーム（設定編集仕様 2-2）。検証エラーは warning。
-   赤は損益専用なので、エラー全般が warning に一本化された（DESIGN_TOKENS.md） */
-.form-field {
-  margin-bottom: var(--gap-card);
-}
-
-.form-field__label {
-  display: block;
-  margin-bottom: 4px;
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-.form-field__input {
-  width: 100%;
-  /* 実測で 40〜42px しかなく、DESIGN_TOKENS.md の「タップ領域 最小 44 × 44px」を
-     満たしていなかった。同じファイルの他の操作要素は --tap-min を使っている */
-  min-height: var(--tap-min);
-  padding: 10px;
-  border: 1px solid var(--gold);
-  background: var(--surface-alt);
-  color: var(--text-primary);
-  font-size: 16px; /* スマホのフォーカス時ズームを避ける下限 */
-}
-
-.form-field__note {
-  margin-top: 4px;
-}
-
-.form-field__error {
-  margin-top: 4px;
-  color: var(--warning);
-}
-
-/* 公開データの状態の知らせ・銘柄の検疫の知らせ（P3 Task 10）。未送信の知らせと同じ置き方で、
-   長い文言は折り返す（はみ出さない・切らない）。2 つ以上重なったら縦に並ぶ */
+/* 公開データの状態の知らせ・銘柄の検疫の知らせ（P3 Task 10）。長い文言は折り返す（はみ出さない・切らない） */
 .data-notice {
   margin: 12px 0;
   font-size: 14px;
   line-height: 1.6;
   overflow-wrap: anywhere;
-  color: var(--warning);
+  color: var(--alert);
 }
 
-/* 色は先頭の記号で決める（DESIGN_TOKENS.md）: ! は warning、? は neutral */
+/* 色は先頭の記号で決める: ! は朱、? は脇の文の色 */
 .data-notice[data-kind="neutral"] {
-  color: var(--neutral);
-}
-
-.rules-form__actions {
-  display: flex;
-  align-items: center;
-  gap: var(--pad-card);
-  margin-top: var(--gap-section);
-}
-
-.rules-form__cancel {
-  min-height: var(--tap-min);
-  display: inline-flex;
-  align-items: center;
-  color: var(--text-secondary);
-}
-
-/* 分類一覧の編集リンクと登録ボタン（instruments 仕様 3-1） */
-.rule-row__edit {
-  min-height: var(--tap-min);
-  display: inline-flex;
-  align-items: center;
-  color: var(--gold);
-  flex-shrink: 0;
-}
-
-.register-candidate {
-  margin-top: 8px;
-}
-
-/* 登録フォームのラジオと削除リンク（instruments 仕様 3-2〜3-4） */
-.form-choice {
-  border: 0;
-  padding: 0;
-  margin: 0 0 var(--gap-card);
-}
-
-/* legend の既定の余白を消し、ほかの欄の名前と左端をそろえる */
-.form-choice > legend {
-  padding: 0;
-}
-
-/* 選べない（文字だけの）値 */
-.form-choice__fixed {
-  margin: 0;
-  color: var(--text-primary);
-}
-
-.form-choice__fixed + .form-field__note {
-  margin: 4px 0 0;
-}
-
-.form-choice__option {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: var(--tap-min);
-  margin-right: var(--pad-card);
-  color: var(--text-primary);
-}
-
-.instrument-delete {
-  margin-top: var(--gap-section);
-}
-
-.instrument-delete__link {
-  min-height: var(--tap-min);
-  display: inline-flex;
-  align-items: center;
-  color: var(--warning);
+  color: var(--sub);
 }

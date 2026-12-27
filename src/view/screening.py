@@ -1,15 +1,19 @@
 """候補の画面（`/screening`）の表示用データを組み立てる（作り直し② C 部 Task 8）。
 
 値を集めるのは `src/market/candidate_list.py`。数値を文字列にするのはここだけで、テンプレートは描くだけにする。
+形は `docs/design/2026-12-25-p4-parts.md` の 3-3。
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from decimal import Decimal
+from fractions import Fraction
 from urllib.parse import urlencode
 
 from src.analysis.judgement import Verdict
 from src.analysis.segments import Segment
+from src.domain.gauge import Cell
 from src.domain.labels import (
     CONDITION_LABEL,
     CONDITION_RULE,
@@ -26,35 +30,62 @@ from src.market.candidate_list import (
     Earnings,
     EarningsReason,
     EarningsSource,
-    HeldValue,
 )
+from src.market.us_market_time import to_new_york
 from src.view import format as fmt
-from src.view.nav import build_nav
-from src.view.sections import LinkChipView, NavItem
+from src.view.hero import HeroLine, HeroView, count_gauge
+from src.view.nav import FrameView, Tab
+from src.view.scale import PairRowView, bars
+from src.view.sections import LinkChipView, LinkView
 
 PATH = "/screening"
 
-MARKET_ORDER: tuple[Market, ...] = (Market.US, Market.JP)
 _MARKET_LABEL: dict[Market, str] = {Market.US: "米国株", Market.JP: "日本株"}
 
 JP_NOTICE_TEXT = "日本株の評価ルールは設計中です。米国株とは別ルールで作ります。"
-UNAVAILABLE_TEXT = "候補のデータを読めません（更新を待っています）"
+UNAVAILABLE_TEXT = "候補のデータを読めません"
+_UNAVAILABLE_NEXT = "更新を待っています"
+_NONE_QUALIFIED = "条件がそろった候補はありません"
+_WORD = "条件がそろった候補"
 
 _REBOUND_NOTE = "! 相場が大きく下げた後の戻りの途中です。強さの信号が外れやすい時期です"
 
 _ORDER_TEXT: dict[Segment, str] = {
-    Segment.CORE: "持っていない業種を先に、増配の長い順",
-    Segment.ROTATION: "指数より強かった順",
-    Segment.MULTIBAGGER: "現金に比べて安い順",
+    Segment.CORE: "連続増配の長い順",
+    Segment.ROTATION: "対 S&P 500 の強い順",
+    Segment.MULTIBAGGER: "FCF 利回りの高い順",
+}
+# 行の右端の値が何か。節の題の右と上がりすぎの行の頭に 1 回だけ見せ、行では読み上げにだけ使う
+_VALUE_NAME: dict[Segment, str] = {
+    Segment.CORE: "連続増配",
+    Segment.ROTATION: "対 S&P 500",
+    Segment.MULTIBAGGER: "FCF 利回り",
+}
+
+# 画面に出す条件の名前（助詞を入れない短い名詞）。AI に渡す文は `CONDITION_LABEL` のまま
+SHORT_CONDITION_LABEL: dict[str, str] = {
+    "quality": "業績品質",
+    "growth": "業績成長",
+    "strength": "強さ",
+    "not_overextended": "過熱なし",
+    "price": "株価",
+    "fcf": "手元現金",
+    "shares": "株式数",
+    "gap": "資産増加",
+    "revenue": "売上成長",
+    "streak": "増配",
+    "no_loss": "黒字",
+    "covered": "配当余力",
 }
 
 _NOT_A_SIGNAL = "乗り換えの合図ではありません"
-_NOT_ALIGNED_TEXT = "候補と今の銘柄で、株価の日か版が違うため、比べは出していません"
+_NOT_ALIGNED_TEXT = "候補と今の銘柄で、株価の日か版が違うため、比較は出していません"
 _NO_HOLDING_TEXT = "乗換戦略の銘柄は持っていません"
 _ETF_TEXT = "市場全体の ETF です。個別企業の条件は当てません"
 _UNLINKED_TEXT = "銘柄の対応を確かめられません"
 _NEW_INDUSTRY_TEXT = "持っていない業種"
 _DIVIDEND_NOTE = "配当を払っていない会社を含みます"
+_NO_VALUE = "データ不足"
 
 # 理由の内訳を出す数
 _MAX_REASONS = 5
@@ -65,12 +96,7 @@ _STATE_TEXT: dict[str, str] = {
     Verdict.UNKNOWN.value: "? 判定できない",
 }
 _OVEREXTENDED_TEXT = "! 上がりすぎ"
-
-
-@dataclass(frozen=True)
-class CheckLineView:
-    name: str
-    state_text: str
+_ISSUE_MARK = {Verdict.UNMET.value: "×", Verdict.UNKNOWN.value: "?"}
 
 
 @dataclass(frozen=True)
@@ -78,14 +104,15 @@ class CandidateRowView:
     symbol: str
     name: str | None
     href: str | None  # 銘柄の対応を確かめられないときは None
+    value_name: str | None = None
     value_text: str | None = None
+    coverage_text: str | None = None
     new_industry_text: str | None = None
     note_text: str | None = None
-    checks: tuple[CheckLineView, ...] = ()
+    issues: tuple[str, ...] = ()  # そろわない・判定できない条件
     earnings_text: str | None = None
     reason_text: str | None = None
     passed_text: str | None = None
-    pass_action: str | None = None  # 見送れる行だけ（ETF・対応を確かめられない行は None）
 
 
 @dataclass(frozen=True)
@@ -101,7 +128,7 @@ class UnknownView:
     """判定できない銘柄と会社の数。銘柄の行と、足りない値ごとの会社の数を持つ。"""
 
     heading: str
-    stock_text: str | None  # 一式を読めていないときは None
+    stock_text: str | None  # 長期保有は株価を使わないので None
     stocks: tuple[StockUnknownView, ...]
     company_text: str
     reasons: tuple[str, ...]
@@ -116,33 +143,37 @@ class RuleLineView:
 
 @dataclass(frozen=True)
 class ScreeningView:
-    nav: tuple[NavItem, ...]
-    tabs: tuple[LinkChipView, ...]
+    frame: FrameView
+    other_market: LinkView
+    other_market_note: str
+    hero: HeroView | None = None  # 日本株の画面には無い
     is_sample: bool = False
     segments: tuple[LinkChipView, ...] = ()
     jp_notice_text: str | None = None
-    summary_text: str | None = None
+    caution_text: str | None = None
+    rebound_text: str | None = None
     limit_text: str | None = None
-    notes: tuple[str, ...] = ()
-    held_lines: tuple[str, ...] = ()
-    segment_value: str = ""  # 見送るフォームで送る枠
     order_text: str | None = None
     rows: tuple[CandidateRowView, ...] = ()
+    held_bars: tuple[PairRowView, ...] = ()
+    held_note: str | None = None
     overextended_heading: str | None = None
     overextended: tuple[CandidateRowView, ...] = ()
-    unknown: UnknownView | None = None
+    value_name: str | None = None  # 行の右端の値の名前
+    unknown: UnknownView | None = None  # 候補のデータを読めないときは None
     rules: tuple[RuleLineView, ...] = ()
+
+
+def today_new_york() -> date:
+    return to_new_york(datetime.now(UTC).replace(tzinfo=None)).date()
 
 
 def _href(params: Mapping[str, str], key: str, value: str) -> str:
     return f"{PATH}?{urlencode({**params, key: value})}"
 
 
-def _tabs(params: Mapping[str, str], market: Market) -> tuple[LinkChipView, ...]:
-    return tuple(
-        LinkChipView(_MARKET_LABEL[option], _href(params, "market", option.value), option is market)
-        for option in MARKET_ORDER
-    )
+def _other_market(params: Mapping[str, str], market: Market) -> LinkView:
+    return LinkView(_MARKET_LABEL[market], _href(params, "market", market.value))
 
 
 def _segments(params: Mapping[str, str], segment: Segment) -> tuple[LinkChipView, ...]:
@@ -152,14 +183,41 @@ def _segments(params: Mapping[str, str], segment: Segment) -> tuple[LinkChipView
     )
 
 
-def _summary(found: CandidateList) -> str:
+def _hero(found: CandidateList) -> HeroView:
+    title = f"{SEGMENT_LABEL[found.segment]}の候補"
     if not found.available:
-        return UNAVAILABLE_TEXT
-    # 長期保有は株価を使わないので、引けの日が無い
-    on = "" if found.trade_date is None else f"（{fmt.slash_day(found.trade_date)} の引け）"
-    if found.qualified_total == 0:
-        return f"条件がそろった候補はありません{on}"
-    return f"条件がそろった候補は {found.qualified_total} 銘柄{on}"
+        return HeroView(
+            view="close",
+            title=f"{title}　判定できない",
+            gauges=(count_gauge((Cell.WAIT,) * 3),),
+            symbol="?",
+            word="判定できない",
+            sentence=UNAVAILABLE_TEXT,
+            lines=(HeroLine(_UNAVAILABLE_NEXT),),
+            is_part=True,
+        )
+    total = found.qualified_total
+    if total == 0:
+        return HeroView(
+            view="close",
+            title=f"{title}　なし",
+            gauges=(count_gauge((Cell.OFF,)),),
+            symbol="",
+            word="候補",
+            sentence=_NONE_QUALIFIED,
+            is_part=True,
+        )
+    names = [item.symbol for item in found.qualified if not item.is_etf]
+    return HeroView(
+        view="close",
+        title=f"{title}　{total} 銘柄",
+        gauges=(count_gauge((Cell.CLEAR,) * min(total, 10), names=names),),
+        symbol="",
+        word=_WORD,
+        number=f"{total:,}",
+        number_label="銘柄",
+        is_part=True,
+    )
 
 
 def signed_whole_percent(value: int) -> str:
@@ -174,36 +232,51 @@ def _value_text(segment: Segment, item: CandidateItem) -> str | None:
     if item.rank is None:
         return None
     if segment is Segment.ROTATION:
-        return f"指数に対する上昇率 {signed_whole_percent(item.rank)}"
+        return signed_whole_percent(item.rank)
     if segment is Segment.MULTIBAGGER:
-        return f"FCF 利回り {fmt.percent(Decimal(item.rank) / 10)}"
-    if item.coverage is None:
-        return f"増配 {streak_text(item.rank)}"
-    return f"増配 {streak_text(item.rank)}・FCF は配当の {Decimal(item.coverage) / 10:.1f} 倍"
+        return fmt.percent(Decimal(item.rank) / 10)
+    return streak_text(item.rank)
 
 
-def _held_lines(found: CandidateList) -> tuple[str, ...]:
+def _coverage_text(segment: Segment, item: CandidateItem) -> str | None:
+    if segment is not Segment.CORE or item.coverage is None:
+        return None
+    return f"現金／配当 {Decimal(item.coverage) / 10:.1f} 倍"
+
+
+def _held(found: CandidateList) -> tuple[tuple[PairRowView, ...], str | None]:
+    """（今の銘柄と、候補の 1 番目の棒, 一緒に出す 1 文）。乗換戦略だけ。"""
     if found.comparison is None:
-        return ()
+        return (), None
     if found.comparison is ComparisonState.NO_HOLDING:
-        return (_NO_HOLDING_TEXT,)
+        return (), _NO_HOLDING_TEXT
     if found.comparison is ComparisonState.NOT_ALIGNED:
-        return (_NOT_ALIGNED_TEXT,)
+        return (), _NOT_ALIGNED_TEXT
+    first = next((item for item in found.qualified if not item.is_etf), None)
+    values = [(value.symbol, value.rank, True) for value in found.held]
+    if first is not None:
+        values.append((first.symbol, first.rank, False))
+    rows = bars(
+        [
+            (
+                symbol,
+                None if rank is None else Fraction(rank),
+                _NO_VALUE if rank is None else signed_whole_percent(rank),
+                is_now,
+            )
+            for symbol, rank, is_now in values
+        ]
+    )
+    return rows, _NOT_A_SIGNAL
 
-    def line(value: HeldValue) -> str:
-        shown = "出せません" if value.rank is None else signed_whole_percent(value.rank)
-        return f"今の {value.symbol}：指数に対する上昇率 {shown}"
 
-    return (*(line(value) for value in found.held), _NOT_A_SIGNAL)
-
-
-def earnings_day_text(value: Earnings) -> str:
+def earnings_day_text(value: Earnings, *, today: date) -> str:
     if value.day is None:
         return "次の決算の日は分かりません"
-    day = f"{value.day.year}/{value.day.month}/{value.day.day}"
+    day = fmt.day_label(value.day, today=today)
     if value.source is EarningsSource.ENTERED:
-        return f"次の決算 {day}（入力した日）"
-    return f"次の決算 {day} ごろ（推定）"
+        return f"次の決算 {day}・入力した日"
+    return f"次の決算 {day}ごろ"
 
 
 def earnings_reason_text(value: Earnings, risk_days: int) -> str | None:
@@ -217,45 +290,51 @@ def earnings_reason_text(value: Earnings, risk_days: int) -> str | None:
 
 
 def check_state_text(key: str, state: str) -> str:
-    """条件の状態の文（記号つき）。"""
+    """条件の状態の文（記号つき）。AI に渡す事実が使う。"""
     if key == "not_overextended" and state == Verdict.UNMET.value:
         return _OVEREXTENDED_TEXT
     return _STATE_TEXT[state]
 
 
-def _checks(item: CandidateItem) -> tuple[CheckLineView, ...]:
-    lines = []
-    for key, name in CONDITION_LABEL.items():
+def _issues(item: CandidateItem) -> tuple[str, ...]:
+    """そろわない条件と判定できない条件。そろった条件は、どの行も同じになるので出さない。"""
+    issues = []
+    for key in CONDITION_LABEL:
         state = item.checks.get(key)
-        if state is None:
+        if state is None or state == Verdict.MET.value:
             continue
-        lines.append(CheckLineView(name, check_state_text(key, state)))
-    return tuple(lines)
+        if key == "not_overextended" and state == Verdict.UNMET.value:
+            issues.append(_OVEREXTENDED_TEXT)
+        else:
+            issues.append(f"{_ISSUE_MARK[state]} {SHORT_CONDITION_LABEL[key]}")
+    return tuple(issues)
 
 
 def _link(item: CandidateItem) -> str | None:
     return f"/holdings/{item.symbol}" if item.linked else None
 
 
-def _row(
-    segment: Segment, item: CandidateItem, risk_days: int, *, can_pass: bool
-) -> CandidateRowView:
-    passed = None if item.passed_on is None else f"{fmt.slash_day(item.passed_on)} に見送り"
+def _row(segment: Segment, item: CandidateItem, risk_days: int, today: date) -> CandidateRowView:
+    passed = (
+        None
+        if item.passed_on is None
+        else f"－ 見送り {fmt.day_label(item.passed_on, today=today)}"
+    )
     earnings = item.earnings
+    value = None if item.is_etf else _value_text(segment, item)
     return CandidateRowView(
         symbol=item.symbol,
         name=item.name if item.linked else None,
         href=_link(item),
-        value_text=None if item.is_etf else _value_text(segment, item),
+        value_name=None if value is None else _VALUE_NAME[segment],
+        value_text=value,
+        coverage_text=None if item.is_etf else _coverage_text(segment, item),
         new_industry_text=_NEW_INDUSTRY_TEXT if item.new_industry else None,
         note_text=_ETF_TEXT if item.is_etf else (None if item.linked else _UNLINKED_TEXT),
-        checks=_checks(item),
-        earnings_text=None if earnings is None else earnings_day_text(earnings),
+        issues=_issues(item),
+        earnings_text=None if earnings is None else earnings_day_text(earnings, today=today),
         reason_text=None if earnings is None else earnings_reason_text(earnings, risk_days),
         passed_text=passed,
-        pass_action=(
-            f"/candidates/{item.symbol}/pass" if can_pass and item.linked and not item.is_etf else None
-        ),
     )
 
 
@@ -265,8 +344,8 @@ def _unknown(found: CandidateList) -> UnknownView:
             symbol=item.symbol,
             href=_link(item),
             conditions_text="・".join(
-                name
-                for key, name in CONDITION_LABEL.items()
+                SHORT_CONDITION_LABEL[key]
+                for key in CONDITION_LABEL
                 if item.checks.get(key) == Verdict.UNKNOWN.value
             ),
             note_text=None if item.linked else _UNLINKED_TEXT,
@@ -274,7 +353,7 @@ def _unknown(found: CandidateList) -> UnknownView:
         for item in found.unknown
     )
     # 長期保有は株価を使わないので、株価を取った後の銘柄の数は出さない
-    has_prices = found.available and found.segment is not Segment.CORE
+    has_prices = found.segment is not Segment.CORE
     return UnknownView(
         heading=f"判定できない {len(found.unknown) + found.unknown_companies:,}",
         stock_text=(
@@ -288,40 +367,50 @@ def _unknown(found: CandidateList) -> UnknownView:
 
 
 def build_screening(
-    found: CandidateList, *, risk_days: int, is_sample: bool = False, scenario: str | None = None
+    found: CandidateList,
+    *,
+    risk_days: int,
+    is_sample: bool = False,
+    scenario: str | None = None,
+    today: date | None = None,
 ) -> ScreeningView:
     """米国株の画面。`scenario` はダミー表示のときだけ渡す（チップのリンクに引き継ぐ）。"""
+    day = today_new_york() if today is None else today
     segment = found.segment
     params = {"market": Market.US.value, "segment": segment.value}
     if scenario is not None:
         params["scenario"] = scenario
     listed = sum(1 for item in found.qualified if not item.is_etf)
-    notes = [SEGMENT_CAUTION[segment]]
-    if found.rebound is not None and found.rebound.verdict is Verdict.MET:
-        notes.append(_REBOUND_NOTE)
+    rebound = found.rebound is not None and found.rebound.verdict is Verdict.MET
+    held_bars, held_note = _held(found)
+    end_text = (
+        None
+        if found.trade_date is None
+        else f"{fmt.day_label(found.trade_date, today=day)}の終値"
+    )
     return ScreeningView(
-        nav=build_nav(PATH),
-        tabs=_tabs(params, Market.US),
+        frame=FrameView(Tab.PICKS, "候補", end_text=end_text, has_hero=True),
+        other_market=_other_market(params, Market.JP),
+        other_market_note="評価の決まりを作っているところです",
+        hero=_hero(found),
         is_sample=is_sample,
         segments=_segments(params, segment),
-        summary_text=_summary(found),
+        caution_text=SEGMENT_CAUTION[segment],
+        rebound_text=_REBOUND_NOTE if rebound else None,
         limit_text=f"上から {listed} 銘柄を出しています" if found.qualified_total > listed else None,
-        notes=tuple(notes),
-        held_lines=_held_lines(found),
         order_text=_ORDER_TEXT[segment] if found.qualified else None,
-        segment_value=segment.value,
-        rows=tuple(
-            _row(segment, item, risk_days, can_pass=not is_sample) for item in found.qualified
-        ),
+        value_name=_VALUE_NAME[segment],
+        rows=tuple(_row(segment, item, risk_days, day) for item in found.qualified),
+        held_bars=held_bars,
+        held_note=held_note,
         overextended_heading=(
             f"上がりすぎの銘柄 {len(found.overextended)}" if found.overextended else None
         ),
-        overextended=tuple(
-            _row(segment, item, risk_days, can_pass=not is_sample) for item in found.overextended
-        ),
-        unknown=_unknown(found),
+        overextended=tuple(_row(segment, item, risk_days, day) for item in found.overextended),
+        unknown=_unknown(found) if found.available else None,
         rules=tuple(
-            RuleLineView(CONDITION_LABEL[key], CONDITION_RULE[key]) for key in SEGMENT_CONDITIONS[segment]
+            RuleLineView(SHORT_CONDITION_LABEL[key], CONDITION_RULE[key])
+            for key in SEGMENT_CONDITIONS[segment]
         ),
     )
 
@@ -329,4 +418,9 @@ def build_screening(
 def build_japan(segment: Segment) -> ScreeningView:
     """日本株は案内だけ（データを読まない）。"""
     params = {"market": Market.JP.value, "segment": segment.value}
-    return ScreeningView(nav=build_nav(PATH), tabs=_tabs(params, Market.JP), jp_notice_text=JP_NOTICE_TEXT)
+    return ScreeningView(
+        frame=FrameView(Tab.PICKS, "候補"),
+        other_market=_other_market(params, Market.US),
+        other_market_note="条件がそろった銘柄の一覧",
+        jp_notice_text=JP_NOTICE_TEXT,
+    )

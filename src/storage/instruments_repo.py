@@ -204,6 +204,8 @@ def list_instruments(session: Session) -> tuple[StoredInstrument, ...]:
 
 
 def get_instrument(session: Session, instrument_id: int) -> StoredInstrument | None:
+    if instrument_id.bit_length() > 63:  # URL に打たれた、SQLite の整数に入らない番号
+        return None
     row = session.get(Instrument, instrument_id)
     return _to_stored(row) if row is not None else None
 

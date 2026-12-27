@@ -1,102 +1,227 @@
-/* プロンプト画面（4a Task 6）。色は必ず var(--…) で参照する。
-   `--caution` は tokens.css に無い（実際にあるのは「注意」を表す --warning）ので、
-   K8 の「--gain / --caution」は --gain / --warning に読み替える。 */
+/* 「AI 解説」の手順・仮説・決算の資料（部品は parts.css）。色は必ず var(--…) で参照する。 */
 
-.prompt-back {
-  color: var(--text-secondary);
-  font-size: 13px;
+/* --- いまの手順のボタンだけを白くする --------------------------------------- */
+
+.step.is-now .step-go {
+  justify-content: center;
+  min-height: 58px;
+  border-radius: var(--round-control);
+  background: var(--primary-cell);
+  box-shadow: var(--primary-edge);
+  color: var(--on-primary);
+  text-align: center;
 }
 
-.prompt-steps {
-  margin: 0;
-  padding-left: 1.25em;
+.step.is-now .step-go::before,
+.step.is-now .step-go::after {
+  display: none;
+}
+
+.step.is-now .step-go .act__text {
+  flex: 0 1 auto;
+}
+
+.step.is-now .step-go .icon {
+  background: var(--on-primary);
+}
+
+.step.is-now .step-go small {
+  color: var(--on-primary);
+}
+
+/* 手順の中の物の間 */
+.step > :is(.open, .step__rows, .answers, .acts) {
+  margin-top: 14px;
+}
+
+.step > .open + .acts {
+  margin-top: 24px;
+}
+
+.step > p.part__more {
+  margin-top: 4px;
+}
+
+.step__rows li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.step__rows .goes__text b {
+  font-size: 17px;
+}
+
+/* 長い質問の見出しは、語の途中で折らない */
+.step .open > summary {
+  text-wrap: pretty;
+  word-break: auto-phrase;
+}
+
+/* 手順の上の節の題は、手順とつなげる */
+.part--head {
+  padding-bottom: 8px;
+}
+
+.step__rows .goes__end {
+  white-space: nowrap;
+}
+
+/* アプリが開かないときの、ブラウザで開く行き先 */
+.step__fallback {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  margin-left: 48px;
+  color: var(--sub);
   font-size: 14px;
+}
+
+/* --- 結果の文と、長い文の欄 ------------------------------------------------- */
+
+.prompt-copy__result {
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 15px;
   line-height: 1.6;
 }
 
-.prompt-steps li + li {
-  margin-top: 8px;
-}
-
-.prompt-copy__result {
-  min-height: 1.4em;
+.prompt-copy__result:empty {
+  margin-top: 0;
 }
 
 .prompt-copy__result--ok {
-  color: var(--gain);
+  color: var(--ink);
+  font-weight: 700;
 }
 
 .prompt-copy__result--ng {
-  color: var(--warning);
+  color: var(--alert);
+  font-weight: 500;
 }
 
-.prompt-services {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.prompt-services li {
-  display: flex;
-}
-
-.prompt-services a {
-  display: flex;
-  align-items: center;
-  min-height: var(--tap-min);
-}
-
-.prompt-text {
-  box-sizing: border-box;
+.prompt-text,
+.answer__text {
+  display: block;
   width: 100%;
-  margin-top: 8px;
-  padding: var(--pad-card);
-  color: var(--text-primary);
-  background: var(--surface);
-  border: none;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.6;
-  resize: vertical;
-}
-
-.prompt-split {
-  margin: 12px 0 0;
-}
-
-.prompt-answer {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--divider);
-}
-
-.prompt-answer:first-of-type {
-  margin-top: 12px;
-  padding-top: 0;
-  border-top: none;
-}
-
-.prompt-answer__title {
-  margin: 0 0 4px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--field-line);
+  border-radius: var(--round-primary);
+  outline: 0;
+  background: var(--veil-50);
+  color: var(--ink);
   font-size: 15px;
-}
-
-.prompt-answer__textarea {
-  box-sizing: border-box;
-  width: 100%;
-  margin-top: 8px;
-  padding: var(--pad-card);
-  color: var(--text-primary);
-  background: var(--surface);
-  border: none;
-  font-size: 14px;
   line-height: 1.6;
   resize: vertical;
 }
 
-.prompt-answer .btn {
+.answer__text:focus {
+  border-color: var(--field-on);
+}
+
+.answer__text + .act {
+  margin-top: 12px;
+}
+
+/* --- 答えを保存する社の選び分け --------------------------------------------- */
+
+.answers__saved {
+  margin-bottom: 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.answers__pick {
+  display: none;
+}
+
+.answer {
+  margin-top: 16px;
+}
+
+.answer__name {
+  margin-bottom: 8px;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.answer > form + form {
+  margin-top: 12px;
+}
+
+/* JS が使えるときは 1 社ずつ。使えないときは 3 社の欄が全部並ぶ */
+@media (scripting: enabled) {
+  .answers__pick {
+    display: flex;
+  }
+
+  .answers > .answer:not(.is-on) {
+    display: none;
+  }
+
+  .answer__name {
+    position: absolute;
+    overflow: hidden;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+/* --- 決算の資料 -------------------------------------------------------------- */
+
+.step form > .write__box,
+.step form > .write__help {
   margin-top: 8px;
+}
+
+.step .open {
+  margin-top: 0;
+}
+
+.step .open > .act + .open,
+.step .open > .act {
+  margin-bottom: 12px;
+}
+
+.doc-row .goes__text small {
+  color: var(--sub);
+}
+
+.memo + .memo {
+  margin-top: 28px;
+  padding-top: 8px;
+  border-top: 1px solid var(--rule);
+}
+
+.memo__name {
+  margin-bottom: 4px;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.memo .open {
+  margin-top: 12px;
+}
+
+/* --- 仮説 ------------------------------------------------------------------- */
+
+/* 「何が伸びるか」は長いことがある。主役では 2 行まで（全文はすぐ下の節に出る） */
+.screen:has([data-section="thesis_current"]) .hero__lead {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.watch + .watch {
+  margin-top: 26px;
+}
+
+.draft + .draft {
+  margin-top: 8px;
+}
+
+.draft > .act,
+.draft > form {
+  margin-top: 14px;
 }

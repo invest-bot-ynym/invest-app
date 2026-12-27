@@ -202,7 +202,7 @@ async function startWorker({ noRestore = false } = {}) {
     try {
       const response = await fetch(`${BASE}worker.js`);
       if (response.status === 404) {
-        setNotice("新しい版があります。再読み込みしてください", [{ label: "再読み込み", onClick: () => location.reload() }]);
+        setNotice("新しいアプリがあります。再読み込みしてください", [{ label: "再読み込み", onClick: () => location.reload() }]);
         return;
       }
       workerSource = await response.text();
@@ -214,6 +214,8 @@ async function startWorker({ noRestore = false } = {}) {
   workerState = "booting";
   const snapshot = await snapshotPolicy(noRestore);
   if (worker !== null) return; // 方針を決める間に、別の経路で Worker が作られた
+  cellsReached = 0; // 解錠の進み具合を、新しい Worker の段から数え直す
+  showCells();
   currentSnapshot = snapshot;
   snapshotEl.textContent = "速い起動を使えていない";
   snapshotEl.hidden = !(snapshot && snapshot.disabled);
@@ -323,22 +325,29 @@ function requestOp(type, fields = {}, transfer = []) {
   });
 }
 
+// 入力の途中なので、打った文字を残して、取り直しのボタンを出す
+function offerRefresh() {
+  const target = currentTarget;
+  setNotice("入力中なので、画面はそのままです", [
+    { label: "新しいデータで開き直す", onClick: () => navigate(target) },
+  ]);
+}
+
 // 公開データが替わった（data-updated）。取り直すのは、今の画面が殻の画面でなく、入力の途中でないときだけ
 async function onDataUpdated() {
   if (workerState !== "unlocked" || closed || haltedInfo) return;
+  if (moving > 0) {
+    refreshLater = true;
+    return;
+  }
   if (currentTarget.startsWith("/_shell/")) return; // 殻の画面は公開データを使わない
   if (inputInProgress()) {
-    const target = currentTarget;
-    setNotice("入力の途中のため、今の画面は取り直していません", [
-      { label: "新しいデータがあります（再読み込み）", onClick: () => navigate(target) },
-    ]);
+    offerRefresh();
     return;
   }
   // 出ていた知らせ（確かめ中の決着など）は、取り直した後も残す。画面は同じ位置のまま
   const note = noticeEl.hidden || noticeEl.querySelector("button") ? null : noticeEl.textContent.replace(/^!/, "");
-  const top = window.scrollY;
-  await navigate(currentTarget, { note });
-  window.scrollTo(0, top);
+  await navigate(currentTarget, { note, refresh: true });
 }
 
 function onStolen() {
@@ -356,15 +365,17 @@ function becomeClosed() {
   workerState = "booting";
   clearNotice();
   setSaveStatus(null);
-  renderPanel({ title: "別のタブに移りました", lines: ["このタブは閉じられました。別のタブで開いています"], section: "closed" });
+  renderPanel({ title: "別のタブに移りました", lines: ["このタブは閉じられました。", "別のタブで開いています。"], section: "closed" });
 }
 
 function onWorkerMessage(source, message) {
   if (source !== worker) return;
   switch (message.type) {
     case "progress": {
+      unlockStage(message.stage);
+      if (!(message.stage in STAGE_LABELS)) break; // 解錠の途中の段（vault-open・prices-open）は、区画だけで見せる
       // 準備の前に合言葉を送ってあれば、段が進んでも「準備ができたら解錠します」を消さない（起動の遅い端末で上書きされていた）
-      const stage = STAGE_LABELS[message.stage] ?? message.stage;
+      const stage = STAGE_LABELS[message.stage];
       setProgress(pendingUnlock ? `${stage}。準備ができたら解錠します` : stage);
       break;
     }
@@ -377,6 +388,7 @@ function onWorkerMessage(source, message) {
       restoring = null;
       workerState = "ready";
       mark("ready");
+      unlockStage("ready");
       setProgress("準備ができました");
       if (pendingUnlock && ownerGen !== null) {
         setProgress("解錠しています");
@@ -393,6 +405,7 @@ function onWorkerMessage(source, message) {
       registerMode = false;
       haltedInfo = null;
       mark("unlocked");
+      unlockStage("unlocked");
       {
         // 作り直した後の知らせ・確かめ中の決着は、開き直した画面が出た後も残す（次の操作の画面で消える）
         const note = restartNote || queuedNote;
@@ -412,13 +425,14 @@ function onWorkerMessage(source, message) {
       onUnlockFailed(message.reason);
       break;
     case "confirm-latest":
-      // 初めての端末: 置き場の最新を信じるしかないことを、通し番号と日時で見せてから開く（設計 5-4）
+      // 初めての端末: 置き場の最新を信じるしかないことを、保存した日時で見せてから開く（設計 5-4）
       renderPanel({
-        title: "この版で開きます",
-        lines: [`置き場の最新: ${versionText(message)}。この版で開きます`],
+        title: "開くデータの確認",
+        lines: ["置き場にある、いちばん新しいデータを開きます。"],
+        facts: [["保存した日時", savedAt(message), "version_latest"]],
         buttons: [
           { label: "開く", action: "confirm-open", primary: true },
-          { label: "やめる", action: "cancel-open" },
+          { label: "やめる", action: "cancel-open", iconName: "undo" },
         ],
         section: "confirm_latest",
       });
@@ -466,11 +480,11 @@ function onWorkerMessage(source, message) {
     }
     case "asset-missing":
       stopWorker();
-      setNotice("新しい版があります。再読み込みしてください", [{ label: "再読み込み", onClick: () => location.reload() }]);
+      setNotice("新しいアプリがあります。再読み込みしてください", [{ label: "再読み込み", onClick: () => location.reload() }]);
       break;
     case "version-mismatch":
       // 保存はしていない（Worker が止めた）。Worker は動かしたまま、新しい一式を読み込む再読み込みを促す
-      setNotice("新しい版のアプリがあります。再読み込みしてください", [{ label: "再読み込み", onClick: () => location.reload() }]);
+      setNotice("新しいアプリがあります。再読み込みしてください", [{ label: "再読み込み", onClick: () => location.reload() }]);
       break;
     case "network-error":
       stopWorker();
@@ -482,8 +496,8 @@ function onWorkerMessage(source, message) {
       stopWorker();
       setNotice(
         message.reason === "version"
-          ? "公開データが、まだこのアプリの版になっていません。アプリを新しくした後は、毎日の処理が終わるまで 2 時間ほどかかります"
-          : "公開データを取得できません。通信を確かめてから、もう一度試してください",
+          ? "新しいアプリ用のデータを作っています。2 時間ほど後で、もう一度試してください"
+          : "データを取得できません。通信を確かめて、もう一度試してください",
         [{ label: "再試行", onClick: () => restartWorker() }],
       );
       break;
@@ -560,19 +574,19 @@ function onWorkerMessage(source, message) {
 
 const UNLOCK_FAILED_TEXT = {
   // 登録のときだけ出る。認証つきの暗号では、合言葉の違いと置き場の最新の破損を見分けられない
-  "wrong-passphrase": "合言葉が違います（合っているときは、置き場の最新が壊れているおそれがあります）",
+  "wrong-passphrase": "合言葉が違います。合っていれば、置き場のデータが壊れたおそれがあります",
   // 前の合言葉で封じたトークンを開けない＝合言葉が違うか、PC の道具で合言葉を変えた後（Review Focus 5）
-  "token-unopenable": "合言葉が違うか、合言葉が変わりました。変えたときは、前の合言葉で開くと続きを確かめられます",
+  "token-unopenable": "合言葉が違うか、変わりました。変えた後は、前の合言葉で確かめられます",
   "token-invalid": "トークンが無効です。登録し直してください",
-  unreachable: "置き場に届きません",
+  unreachable: "置き場に届きません。通信を確かめてください",
   passkey: "指紋で開けませんでした。合言葉で開いてください",
-  "bad-input": "リポジトリ（owner/name）と置き場②のトークンを入れてください（置き場③のリポジトリも owner/name の形です）",
+  "bad-input": "置き場は owner/name の形で、トークンも入れてください",
   "not-registered": "この端末はまだ登録されていません",
-  unsure: "前回の書き込みが保存されたかを確かめています。通信できるときに開き直してから登録し直してください",
+  unsure: "前回の保存を確かめ中です。通信できるときに開き直してください",
   "not-ready": "準備中です。少し待ってからもう一度送ってください",
-  error: "解錠できませんでした。アプリを開けませんでした",
+  error: "アプリを開けませんでした。もう一度送ってください",
   // 配布の直後の 1 回目の再読み込みは、サービスワーカーが古い一式を出す。もう 1 回で新しい一式になる
-  version: "アプリの版と、保存したデータの版が合いません。再読み込みしてください。直らないときは、もう 1 回再読み込みしてください",
+  version: "アプリとデータが合いません。2 回まで再読み込みしてください",
 };
 
 function onUnlockFailed(reason) {
@@ -597,10 +611,10 @@ function onUnlockFailed(reason) {
 // 合言葉を変えた後の流れ（Review Focus 5・判断 16）: 前の合言葉でトークンは開けたが、置き場の版の salt が違う
 function renderNewPassphrase() {
   const body = `
-      <p class="unlock__text" data-section="rekey_text">置き場の版が、この端末と別の合言葉で保存されています（合言葉を変えたか、すり替えのおそれ）。新しい合言葉を入れてください</p>
+      <p class="part__line" data-section="rekey_text">置き場のデータは、別の合言葉で保存されています。合言葉を変えたか、すり替えのおそれがあります。</p>
       <form class="unlock__form" method="post" action="/unlock" data-shell-newpass>
         ${field("new-passphrase", "新しい合言葉", { autocomplete: "new-password" })}
-        <button class="btn btn--primary btn--block" type="submit">開く</button>
+        <button class="main unlock__go" type="submit">開く</button>
       </form>`;
   replaceScreen(unlockFrame({ title: "新しい合言葉を入れてください", body, section: "rekey" }));
   document.querySelector("#new-passphrase")?.focus();
@@ -611,47 +625,71 @@ const OP_FAILED_TEXT = {
   token: "トークンが無効です。登録し直してください",
   "no-local": "この端末の控えを開けないため、送り直せません。",
   corrupt: "置き場の最新を開けないため、受け入れられません。",
-  "version-mismatch": "新しい版のアプリがあります。再読み込みしてください",
+  "version-mismatch": "新しいアプリがあります。再読み込みしてください",
 };
 
+// 置き場と端末の食い違いは、保存した日時で言い分ける
+const versionRows = (info) => [
+  ["置き場の最新", savedAt(info.latest), "version_latest"],
+  ["この端末で確かめた", savedAt(info.confirmed), "version_device"],
+];
+
+// 止めた理由ごとの {lines: 文, facts: 表}
 const HALT_TEXT = {
-  rollback: (info) =>
-    `置き場の最新（${versionText(info.latest)}）が、この端末が最後に確かめた版（${versionText(info.confirmed)}）より古くなっています。置き場の履歴が巻き戻されたおそれがあります。`,
-  fork: (info) =>
-    `${info.variant === "nokey" ? "合言葉を変えた後の版で、この端末の控えからの続きを確かめられません（前の合言葉で開けば確かめられます）。" : ""}置き場の最新が、この端末が最後に確かめた版の続きではありません。分岐か、すり替えのおそれがあります。（置き場: ${versionText(info.latest)}／この端末: ${versionText(info.confirmed)}）`,
-  corrupt: () => "置き場の最新を開けません。壊れているか、別の合言葉で保存された版です。",
-  missing: () => "置き場が見つかりません。リポジトリの名前と、トークンの範囲を確かめてください。",
-  empty: () => "置き場にまだ個人データがありません。PC の道具（python -m tools.personal_vault seal-initial）で最初の版を置いてください。",
+  rollback: (info) => ({
+    lines: ["置き場のデータが、この端末で見たものより古くなっています。", "置き場が巻き戻されたおそれがあります。"],
+    facts: versionRows(info),
+  }),
+  fork: (info) => ({
+    lines: [
+      ...(info.variant === "nokey"
+        ? ["合言葉を変えた後のため、この端末の控えからの続きを確かめられません。", "前の合言葉で開けば確かめられます。"]
+        : []),
+      "置き場の最新が、この端末で見たものの続きではありません。",
+      "分岐か、すり替えのおそれがあります。",
+    ],
+    facts: versionRows(info),
+  }),
+  corrupt: () => ({ lines: ["置き場の最新を開けません。", "壊れているか、別の合言葉で保存されています。"] }),
+  missing: () => ({ lines: ["置き場が見つかりません。", "置き場の名前と、トークンの範囲を確かめてください。"] }),
+  empty: () => ({
+    lines: ["置き場にまだデータがありません。", "PC の道具で、最初のデータを置いてください。", "python -m tools.personal_vault seal-initial"],
+  }),
 };
 
 // 止めた画面（設計 5-4・判断 14・15）
 function renderHalted(info, messages = []) {
-  const text = (HALT_TEXT[info.reason] ?? (() => "置き場の確認で止めました。"))(info);
+  const { lines, facts } = (HALT_TEXT[info.reason] ?? (() => ({ lines: ["置き場の確認で止めました。"] })))(info);
   const buttons = [];
   if (info.reason !== "missing" && info.reason !== "empty" && info.confirmed) {
-    buttons.push({ label: "端末の控えを書き出す", action: "export" });
+    buttons.push({ label: "端末の控えを書き出す", action: "export", line: "この端末のデータをファイルにします", iconName: "save" });
   }
-  if (info.canResend) buttons.push({ label: "この端末の控えから送り直す", action: "ask-resend" });
-  if (info.canAccept) buttons.push({ label: "置き場の最新を受け入れる（この端末の控えを置き換える）", action: "ask-accept" });
+  if (info.canResend) {
+    buttons.push({ label: "この端末の控えから送り直す", action: "ask-resend", line: "次の画面で確かめてから送ります", iconName: "undo" });
+  }
+  if (info.canAccept) {
+    buttons.push({ label: "置き場の最新を受け入れる", action: "ask-accept", line: "この端末の控えを置き換えます", iconName: "done" });
+  }
   if (info.reason === "missing") buttons.push({ label: "トークンを登録し直す", action: "reregister", primary: true });
-  renderPanel({ title: "置き場の確認で止めました", lines: [text], messages, buttons, section: "halted" });
+  renderPanel({ title: "置き場の確認で止めました", lines, facts, messages, buttons, section: "halted" });
 }
 
 function renderConfirm(kind) {
   const info = haltedInfo || {};
-  const lines =
-    kind === "resend"
-      ? [
-          `この端末の控え（${versionText(info.confirmed)}）を、新しい版（通し番号 ${info.confirmed ? info.confirmed.seq + 1 : "—"}）として置き場に送ります。`,
-          "控えより後の版を見ていた端末は、開くときに止まります（その端末では「置き場の最新を受け入れる」を選んでください）。",
-        ]
-      : [`置き場の最新（${versionText(info.latest)}）を正しい版として受け入れ、この端末の控えを置き換えます。`];
+  const resend = kind === "resend";
   renderPanel({
-    title: kind === "resend" ? "控えから送り直します" : "置き場の最新を受け入れます",
-    lines,
+    title: resend ? "控えから送り直します" : "置き場の最新を受け入れます",
+    lines: resend
+      ? [
+          "この端末の控えを、置き場に送ります。",
+          "控えより後のデータを見た端末は、開くときに止まります。",
+          "その端末では「置き場の最新を受け入れる」を選んでください。",
+        ]
+      : ["置き場の最新を、正しいものとして受け入れます。", "この端末の控えは置き換わります。"],
+    facts: resend ? [["送る控え", savedAt(info.confirmed), "version_device"]] : [["置き場の最新", savedAt(info.latest), "version_latest"]],
     buttons: [
-      { label: "実行する", action: kind === "resend" ? "do-resend" : "do-accept", primary: true },
-      { label: "やめる", action: "back-to-halted" },
+      { label: "実行する", action: resend ? "do-resend" : "do-accept", primary: true },
+      { label: "やめる", action: "back-to-halted", iconName: "undo" },
     ],
     section: "halt_confirm",
   });

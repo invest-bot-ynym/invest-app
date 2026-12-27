@@ -135,14 +135,13 @@ async function submitPriceKey(button) {
 // 終わったら、まだ成績の画面にいれば、同じ位置のまま取り直して結果を出す
 async function submitPassReview(button) {
   button.disabled = true;
-  button.textContent = "値動きを取っています";
+  (button.querySelector(".act__text") ?? button).textContent = "値動きを取っています";
   const result = await requestOp("pass-review");
   if (currentTarget !== "/performance") return;
-  const top = window.scrollY;
   await navigate(currentTarget, {
     note: result && result.ok ? null : "値動きを取れませんでした。通信できるときにもう一度試してください",
+    refresh: true,
   });
-  window.scrollTo(0, top);
 }
 
 // 置き場③のリポジトリとトークンの登録。トークンは欄から取ったらすぐ欄を空にし、送ったらすぐ変数も空にする（返事を待たない）
@@ -159,9 +158,9 @@ async function submitThird(button) {
   const message =
     result && result.ok
       ? repo === ""
-        ? "置き場③を使わない設定にしました"
-        : "置き場③を登録しました"
-      : (result && result.text) || "置き場③を登録できませんでした。通信できるときにもう一度試してください";
+        ? "候補の株価の置き場を使わないようにしました"
+        : "候補の株価の置き場を登録しました"
+      : (result && result.text) || "株価の置き場を登録できませんでした。通信できるときにもう一度試してください";
   if (currentTarget === "/_shell/storage") await renderShellPage("/_shell/storage", [message]);
   else setNotice(message);
 }
@@ -188,7 +187,7 @@ async function onShellAction(action, button) {
       return;
     case "cancel-register":
       registerMode = false;
-      if (workerState === "unlocked") go(currentTarget === "/_shell/storage" ? "/_shell/storage" : "/settings");
+      if (workerState === "unlocked") go(currentTarget === "/_shell/storage" ? "/_shell/storage" : "/system");
       else renderUnlock();
       return;
     case "passkey-unlock":
@@ -260,7 +259,7 @@ document.addEventListener("click", (event) => {
     area.select();
     navigator.clipboard?.writeText(area.value).then(
       () => {
-        copyButton.textContent = "コピーしました";
+        (copyButton.querySelector(".act__text") ?? copyButton).textContent = "コピーしました";
       },
       () => {},
     );
@@ -405,6 +404,27 @@ if (TEST) {
     },
     // いまの一式の識別子で続けて失敗した回数（IndexedDB の snapshot-failures）
     failureCount: () => (currentSnapshot ? failures(currentSnapshot.identifier) : Promise.resolve(null)),
+    // 場面（35-scene.js・36-moves.js）: 今の場面の操作・描けない端末とみなしたか・解錠で光らせた区画の数
+    scene: () => sceneHandle(),
+    sceneless: () => sceneless,
+    cells: () => ({ reached: cellsReached, sent: unlockSent }),
+    // @test-hooks-begin
+    stage: (name) => unlockStage(name),
+    resetCells() {
+      cellsReached = 0;
+    },
+    // 重ね合わせの中の差し替えを、releaseSwap を呼ぶまで止める（その間に別の画面へ移る試験）
+    holdSwap() {
+      let release = null;
+      swapGate = new Promise((resolve) => {
+        release = resolve;
+      });
+      this.releaseSwap = () => {
+        swapGate = null;
+        release();
+      };
+    },
+    // @test-hooks-end
     // 読み戻し中に Worker が知らせた世代（snapshot-reading を受けてから準備ができるまで。無ければ null）
     restoringGeneration: () => (restoring ? restoring.generation : null),
     // restore:stall の Worker が、保存の本文を読み終えて止まった世代（まだなら null）
@@ -510,11 +530,15 @@ function renderDeviceError(error) {
   const newer = error && error.name === "VersionError";
   renderPanel({
     title: "この端末の記録を開けません",
-    lines: [
-      newer
-        ? "このアプリの新しい版で開いた記録があります。再読み込みして、新しい版で開いてください。"
-        : "この端末の記録を読めませんでした。再読み込みしてください。直らないときは、ブラウザの設定でこのサイトのデータを消してから登録し直してください。消すと、この端末の控えと、確かめ中の書き込みの記録も消えます（置き場②の個人データは消えません）。",
-    ],
+    lines: newer
+      ? ["新しいアプリで開いた記録があります。", "再読み込みして、新しいアプリで開いてください。"]
+      : [
+          "この端末の記録を読めませんでした。再読み込みしてください。",
+          "直らなければ、ブラウザの設定でこのサイトのデータを消します。",
+          "消した後は、この端末を登録し直してください。",
+          "この端末の控えと、確かめ中の記録も消えます。",
+          "置き場にあるあなたのデータは消えません。",
+        ],
     buttons: [{ label: "再読み込み", action: "reload", primary: true }],
     section: "device_error",
     progress: false,
@@ -535,7 +559,7 @@ async function startPersonal(steal = false) {
   if (gen === null) {
     renderPanel({
       title: "別のタブで開いています",
-      lines: ["個人データを開けるのは 1 つのタブだけです。こちらで開くと、前のタブは閉じます。"],
+      lines: ["開けるタブは 1 つだけです。", "こちらで開くと、前のタブは閉じます。"],
       buttons: [{ label: "こちらで開く", action: "take-over", primary: true }],
       section: "other_tab",
     });

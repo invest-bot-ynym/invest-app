@@ -1,0 +1,67 @@
+{#
+  主役（ゲージと、最初の画面の文字）。値は src/view/hero.py が決め、場面は殻（web/shell/35-scene.js）が
+  data-* を読んで載せる。形は docs/design/2026-12-23-p4-gauge.md の 2-3。
+
+  ⚠ 殻は、許可の一覧（web/shell/10-screen.js の ALLOWED_ELEMENTS）に無い要素を中身ごと消す。
+#}
+
+{# ゲージ 1 本ぶんの data-*。一覧の行（span）と主役（li）で同じ物を使う #}
+{% macro gauge_data(gauge) -%}
+data-kind="{{ gauge.kind }}" data-state="{{ gauge.state }}"
+{%- if gauge.lit is not none %} data-lit="{{ gauge.lit }}"{% endif %}
+{%- if gauge.cells is not none %} data-cells="{{ gauge.cells }}"{% endif %}
+{%- if gauge.over %} data-over{% endif %} data-ticker="{{ gauge.ticker }}"
+{%- endmacro %}
+
+{% macro pin(item) -%}
+<span class="pin pin--{{ item.kind }}{% if item.is_quiet %} pin--quiet{% endif %}{% if item.is_alert %} is-alert{% endif %}"
+  {%- if item.cell is not none %} data-cell="{{ item.cell }}"{% endif %}{% if item.at is not none %} data-at="{{ item.at }}"{% endif %}>
+  {%- if item.symbol %}<i>{{ item.symbol }}</i>{% endif %}
+  {%- if item.kind == "tag" %}<b>{{ item.text }}</b>{% else %}{{ item.text }}{% endif %}
+  {%- if item.value %} <b>{{ item.value }}</b>{% endif %}</span>
+{%- endmacro %}
+
+{% macro line(item) -%}
+<span{% if item.kind %} class="is-{{ item.kind }}"{% endif %}>{{ item.text }}{% if item.keep %}<span class="keep">{{ item.keep }}</span>{% endif %}</span>
+{%- endmacro %}
+
+{# 見出しの行の右端に、送ったときだけ出す状態（読み上げは主役の語がするので隠す） #}
+{% macro topbar_state(hero) -%}
+<b class="topbar__state{% if hero.is_alert %} is-alert{% endif %}" aria-hidden="true">{% if hero.symbol %}<i>{{ hero.symbol }}</i>{% endif %}{{ hero.word }}</b>
+{%- endmacro %}
+
+{% macro hero(hero) %}
+<section class="hero" data-section="hero" data-scene="gauge" data-view="{{ hero.view }}"
+  {%- if hero.is_part %} data-size="part"{% endif %}
+  {%- if hero.play_key %} data-play="enter" data-play-key="{{ hero.play_key }}"{% else %} data-play="none"{% endif %}>
+  <h1 class="hero__head">{{ hero.title }}</h1>
+  <ul class="hero__gauges" aria-hidden="true">
+    {%- for gauge in hero.gauges %}
+    <li {{ gauge_data(gauge) }}>{% for item in gauge.pins %}{{ pin(item) }}{% endfor %}</li>
+    {%- endfor %}
+  </ul>
+  <div class="hero__words">
+    <p class="edge__word{% if hero.is_alert %} is-alert{% endif %}">{% if hero.symbol %}<i aria-hidden="true">{{ hero.symbol }}</i>{% endif %}{{ hero.word }}
+      {%- if hero.is_over %}<span class="is-over"><i aria-hidden="true">▲</i>高値を更新</span>{% endif %}</p>
+    {% if hero.number %}
+    <div class="edge__value">
+      <p class="hero__num{% if hero.is_long_number %} hero__num--long{% endif %}">{{ hero.number }}</p>
+      {% if hero.number_label %}<p class="hero__label">{{ hero.number_label }}</p>{% endif %}
+    </div>
+    {% elif hero.sentence %}
+    <p class="hero__lead{% if hero.is_long_sentence %} hero__lead--long{% endif %}">{{ hero.sentence }}</p>
+    {% endif %}
+    {% if hero.lines %}
+    <p class="hero__body">{% for item in hero.lines %}{{ line(item) }}{% endfor %}</p>
+    {% endif %}
+    {% if hero.date_text or hero.rests or hero.link %}
+    <div class="edge__foot">
+      <p class="edge__date">{{ hero.date_text or "" }}{% for rest in hero.rests %}<span class="edge__other">{{ rest }}</span>{% endfor %}</p>
+      {% if hero.link %}<a class="more" href="{{ hero.link.href }}">
+        {%- if hero.link_ticker %}<span><b>{{ hero.link_ticker }}</b> の詳細</span>{% else %}{{ hero.link.label }}{% endif -%}
+        <i class="go" aria-hidden="true">›</i></a>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+</section>
+{% endmacro %}

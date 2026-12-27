@@ -1,0 +1,148 @@
+{#
+  ゲージの外の部品。形と使い分けは docs/design/2026-12-25-p4-parts.md、CSS は static/css/parts.css。
+  値と位置は Python（src/view/scale.py と各画面の View）が決め、ここは並べるだけ。
+
+  ⚠ 殻は、許可の一覧（web/shell/10-screen.js の ALLOWED_ELEMENTS）に無い要素を中身ごと消す。
+  ⚠ 光るガラス（cells・scale・pair）は読む物、黒いガラス（act・pick）は押せる物だけに使う。
+#}
+
+{# アイコン。必ず名前を添える（アイコンだけで意味を伝えない） #}
+{% macro icon(name) -%}
+<i class="icon icon--{{ name }}" aria-hidden="true"></i>
+{%- endmacro %}
+
+{# 節の題。短い名詞。symbol は良い変化（▲）と注意点（!）だけ #}
+{% macro title(text, end="", symbol="", alert=false) -%}
+<h2 class="part__title">{% if symbol %}<i{% if alert %} class="is-alert"{% endif %} aria-hidden="true">{{ symbol }}</i>{% endif %}{{ text }}{% if end %}<small>{{ end }}</small>{% endif %}</h2>
+{%- endmacro %}
+
+{# 画面の題（場面の絵の上）。line は 1 文の説明 #}
+{% macro opening(text, line="") %}
+<div class="opening" data-section="opening">
+  <h1>{{ text }}</h1>
+  {% if line %}<p>{{ line }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{# 区画の列。cells は clear・off・wait・hit の列。同じことを必ず文でも言うので、読み上げには出さない #}
+{% macro cells(cells, extra="") -%}
+<span class="cells{% if extra %} {{ extra }}{% endif %}" aria-hidden="true">{% for cell in cells %}<i data-cell="{{ cell }}"></i>{% endfor %}</span>
+{%- endmacro %}
+
+{# 灯。済んだ・まだ #}
+{% macro lamp(on) -%}
+{{ cells(["clear" if on else "off"], "lamp") }}
+{%- endmacro %}
+
+{# ものさし（ScaleView） #}
+{% macro scale(item) %}
+<div class="scale" data-state="{{ item.state }}">
+  <p class="scale__head">
+    <span class="scale__name">{{ item.name }}{% if item.note %}<small>{{ item.note }}</small>{% endif %}</span>
+    <span class="scale__value{% if item.is_words %} scale__value--words{% endif %}">
+      {%- if item.state == "bad" %}<i aria-hidden="true">!</i>{% elif item.state == "unknown" %}<i class="is-unknown" aria-hidden="true">?</i>{% endif %}{{ item.value }}</span>
+  </p>
+  {% if item.base_at is not none %}
+  <div class="scale__tube" aria-hidden="true">{% if item.at is not none %}<i class="scale__fill at-{{ item.at }}"></i>{% endif %}<i class="scale__line at-{{ item.base_at }}"></i></div>
+  <p class="scale__base at-{{ item.base_at }}">{{ item.base_text }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{# 2 本の比べ（PairRowView の列）。is_now の側だけ光る #}
+{% macro pair(rows) %}
+<dl class="pair">
+  {% for row in rows %}
+  <dt{% if row.is_now %} class="is-now"{% endif %}>{{ row.name }}</dt>
+  <dd class="bar2{% if row.is_now %} is-now{% endif %}" aria-hidden="true">{% if row.at is not none %}<i class="at-{{ row.at }}"></i>{% endif %}</dd>
+  <dd{% if row.is_now %} class="is-now"{% endif %}>{{ row.value }}</dd>
+  {% endfor %}
+</dl>
+{% endmacro %}
+
+{# 前と今（TurnView）。左が前、右が今 #}
+{% macro turn_side(side, name) %}
+<div class="{{ name }}">
+  <small>{{ side.day_text }}</small>
+  {{ cells(side.cells) }}
+  <b>{{ side.pct_text }}</b>
+  <em>{% if side.symbol %}<i aria-hidden="true">{{ side.symbol }}</i> {% endif %}{{ side.word }}</em>
+</div>
+{% endmacro %}
+{% macro turn(item) %}
+<div class="turn">{{ turn_side(item.was, "turn__was") }}<i class="turn__to" aria-hidden="true">→</i>{{ turn_side(item.now, "turn__now") }}</div>
+{% endmacro %}
+
+{# % と向き（PctView）。▲・▼ が向き、色は上と下 #}
+{% macro pct(item) -%}
+<span class="pct pct--{{ item.direction }}">{% if item.direction == "up" %}<i aria-hidden="true">▲</i>{% elif item.direction == "down" %}<i aria-hidden="true">▼</i>{% elif item.direction == "missing" %}<i aria-hidden="true">?</i> {% endif %}{{ item.text }}</span>
+{%- endmacro %}
+
+{# 銘柄の行の 1 段目: 記号・会社の名前・右端に買値比（ticker・name・pct を持つもの） #}
+{% macro stock_top(item) -%}
+<span class="stock__top"><b class="stock__ticker">{{ item.ticker }}</b><span class="stock__name">{{ item.name }}</span><span class="stock__end">{{ pct(item.pct) }}{{ icon("next") }}</span></span>
+{%- endmacro %}
+
+{# 銘柄の記号と 1 文の行（NoteRowView） #}
+{% macro note_row(item) -%}
+<a class="goes" href="{{ item.href }}"><b class="goes__ticker">{{ item.ticker }}</b><span class="goes__text">{{ item.text }}{% if item.note %}<small>{{ item.note }}</small>{% endif %}</span>{{ icon("next") }}</a>
+{%- endmacro %}
+
+{# 押せる板。ほかの画面へ行く #}
+{% macro go(href, text, line="", icon_name="", outside=false) -%}
+<a class="act" href="{{ href }}"{% if outside %} target="_blank" rel="noopener noreferrer"{% endif %}>
+  {%- if icon_name %}{{ icon(icon_name) }}{% endif %}<span class="act__text">{{ text }}{% if line %}<small>{{ line }}</small>{% endif %}</span>{{ icon("out" if outside else "next") }}</a>
+{%- endmacro %}
+
+{# やめて前の画面へ戻る板。先へ進む「›」は付けない #}
+{% macro cancel(href) -%}
+<a class="act" href="{{ href }}"><span class="act__text">やめる</span></a>
+{%- endmacro %}
+
+{# 押せる板。フォームの中で、その場で何かする。attrs は name・value など（(名前, 値) の列） #}
+{% macro do(text, line="", icon_name="", attrs=(), type="submit") -%}
+<button class="act" type="{{ type }}"{% for name, value in attrs %} {{ name }}="{{ value }}"{% endfor %}>
+  {%- if icon_name %}{{ icon(icon_name) }}{% endif %}<span class="act__text">{{ text }}{% if line %}<small>{{ line }}</small>{% endif %}</span></button>
+{%- endmacro %}
+
+{# 選ぶ帯（LinkChipView の列。4 つまで） #}
+{% macro pick(chips, label) %}
+<div class="pick" role="group" aria-label="{{ label }}">
+  {%- for chip in chips %}
+  <a{% if chip.is_current %} class="is-on" aria-current="true"{% endif %} href="{{ chip.href }}">{{ chip.label }}</a>
+  {%- endfor %}
+</div>
+{% endmacro %}
+
+{# 横に送る列（5 つ以上） #}
+{% macro tags(chips, label) %}
+<div class="tags" role="group" aria-label="{{ label }}">
+  {%- for chip in chips %}
+  <a{% if chip.is_current %} class="is-on" aria-current="true"{% endif %} href="{{ chip.href }}">{{ chip.label }}</a>
+  {%- endfor %}
+</div>
+{% endmacro %}
+
+{# 選ぶ行。line は、選ぶとどうなるか #}
+{% macro choice(name, value, text, checked, line="", type="radio") %}
+<label class="choice"><input type="{{ type }}" name="{{ name }}" value="{{ value }}"{% if checked %} checked{% endif %} /><span><b>{{ text }}</b>{% if line %}<small>{{ line }}</small>{% endif %}</span></label>
+{% endmacro %}
+
+{# 誤り。欄のすぐ下 #}
+{% macro wrong(text, section="") %}
+{% if text %}<p class="wrong"{% if section %} data-section="{{ section }}"{% endif %} role="alert"><span aria-hidden="true">!</span><span>{{ text }}</span></p>{% endif %}
+{% endmacro %}
+
+{# 終わったことの知らせ #}
+{% macro saved(text) %}
+{% if text %}<p class="saved" role="status" data-section="saved_note">{{ icon("done") }}{{ text }}</p>{% endif %}
+{% endmacro %}
+
+{# 名前と値の表（((名前, 値), …)）。基準の無い値 #}
+{% macro facts(rows) %}
+<dl class="facts">
+  {% for name, value in rows %}
+  <div><dt>{{ name }}</dt><dd>{{ value }}</dd></div>
+  {% endfor %}
+</dl>
+{% endmacro %}

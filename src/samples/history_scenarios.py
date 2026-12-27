@@ -1,4 +1,4 @@
-"""検証記録のダミーシナリオ5種。値はすべて架空（SAMPLE_DATA.md と一致させる）。"""
+"""記録の画面のダミーシナリオ5種。値はすべて架空（SAMPLE_DATA.md と一致させる）。"""
 
 from datetime import date, datetime
 
@@ -23,8 +23,8 @@ def _normal_records() -> tuple[AnalysisRecord, ...]:
                 AnswerDigest("ChatGPT", "伸びは続いている。上がりすぎではない。", _RAW),
                 AnswerDigest("Gemini", "株式数が増えており、1 株の取り分が薄まった。", _RAW),
             ),
-            headline="! 読みが割れた論点: 1／5（株価の強さ）",
-            changes=("! 読みが変わった論点: 売上と粗利益の伸び（Claude どちらとも言えない→良い）",),
+            headline="! 見方が割れた論点: 1／5（株価の強さ）",
+            changes=("! 見方が変わった論点: 売上と粗利益の伸び（Claude どちらとも言えない→良い）",),
         ),
         AnalysisRecord(
             ticker="SMPA",
@@ -46,7 +46,7 @@ def _normal_records() -> tuple[AnalysisRecord, ...]:
             kind="holding",
             basis_date=date(2026, 7, 15),
             answers=(AnswerDigest("Claude", "増配は続いているが、伸びは小さい。", _RAW),),
-            headline="? 回答は 1 社だけです（Claude）",
+            headline="? 答えは 1 社だけです（Claude）",
             changes=("－ 初回",),
         ),
         AnalysisRecord(
@@ -87,7 +87,7 @@ def _missing_records() -> tuple[AnalysisRecord, ...]:
             kind="holding",
             basis_date=date(2026, 7, 27),
             answers=(AnswerDigest("Gemini", None, _RAW),),
-            headline="? 回答は 1 社だけです（Gemini）",
+            headline="? 答えは 1 社だけです（Gemini）",
             changes=("－ 初回",),
         ),
     )
@@ -97,7 +97,7 @@ _SCENARIOS: dict[str, HistorySnapshot] = {
     "normal": HistorySnapshot(records=_normal_records(), updated_at=_UPDATED_AT),
     "loading": HistorySnapshot(is_loading=True),
     "error": HistorySnapshot(
-        updated_at=_UPDATED_AT, readable=False, error_unavailable_items=("検証記録",)
+        updated_at=_UPDATED_AT, readable=False, error_unavailable_items=("記録",)
     ),
     "empty": HistorySnapshot(updated_at=_UPDATED_AT),
     "missing": HistorySnapshot(records=_missing_records(), updated_at=_UPDATED_AT),

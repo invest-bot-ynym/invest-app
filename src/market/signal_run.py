@@ -828,11 +828,9 @@ def _keep_company_signals(session: Session, ctx: _Context, judged: _Day) -> _Day
     kinds = [
         kind
         for kind in kinds
-        if kind not in _THESIS_KINDS
-        or (
-            kind.value in kept.signals
-            and kept.signals[kind.value]["evidence"].get(THESIS_MARK) == mark
-        )
+        # 前の行に無い・形が壊れている種別は写せないので、手元の材料で判定したままにする
+        if isinstance(found := kept.signals.get(kind.value), dict)
+        and (kind not in _THESIS_KINDS or found.get("evidence", {}).get(THESIS_MARK) == mark)
     ]
     return replace(
         judged,

@@ -38,12 +38,12 @@ const SNAPSHOT_LOCK = "snapshot";
 const GENERATION_HEADER = "x-snapshot-generation";
 
 const STAGE_LABELS = {
-  pyodide: "Python を読み込んでいます",
-  parts: "部品を展開しています",
+  pyodide: "アプリを読み込んでいます",
+  parts: "部品を用意しています",
   app: "アプリを用意しています",
   python: "アプリを組み立てています",
-  "first-after-update": "更新の後の最初の起動です。少し時間がかかります",
-  saving: "更新の後の最初の起動: 次から速く起動する準備をしています",
+  "first-after-update": "更新の後の最初の起動は、少し時間がかかります",
+  saving: "次から速く開けるように準備しています",
   restore: "前回の状態を読み戻しています",
   health: "読み戻した状態を確かめています",
 };
@@ -104,7 +104,8 @@ const REFRESH_AFTER_MS = 30 * 60 * 1000;
 let refreshAfterMs = REFRESH_AFTER_MS; // 試験のときだけ縮める
 let haltedInfo = null; // Worker が最後に知らせた止めた状態
 let queuedNote = null; // 次に画面を出した後に出す知らせ（確かめ中の決着など）
-let lastWrite = null; // 書き込みの控え（入力を残す画面のため）{from, fields: [{label, value, file}]}
+let lastWrite = null; // 書き込みの控え（入力を残す画面のため）{from, action, fields: [{label, value, file}], touched: [{name, value, checked}]}
+let refill = null; // 「元の画面へ戻る」で、打った字を欄へ戻す控え（lastWrite）。次の画面を出したら捨てる
 let opSeq = 0;
 const opWaiters = new Map(); // op-result・export-result の id → resolve
 
@@ -156,6 +157,18 @@ new ResizeObserver(() => {
   document.documentElement.style.setProperty("--shell-overlay-height", `${overlay.offsetHeight}px`);
 }).observe(overlay);
 
+// 4 秒で見えなくする行（文字は DOM に残す）: 「済んだ」だけを伝えるものと、画面の中に同じ文を出す所があるもの（株価の状態）。
+// 人の操作が要るもの・続いていることを、ここだけで伝えるときには使わない
+const QUIET_AFTER_MS = 4000;
+const quietTimers = new Map();
+function showLine(el, text, { quiet = false } = {}) {
+  clearTimeout(quietTimers.get(el));
+  el.textContent = text;
+  el.hidden = !text;
+  el.classList.remove("is-quiet");
+  if (quiet && text) quietTimers.set(el, setTimeout(() => el.classList.add("is-quiet"), QUIET_AFTER_MS));
+}
+
 function setNotice(text, buttons = []) {
   noticeEl.replaceChildren();
   const line = document.createElement("p");
@@ -171,7 +184,7 @@ function setNotice(text, buttons = []) {
   for (const { label, onClick } of buttons) {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = "btn shell-notice__button";
+    button.className = "glass shell-notice__button";
     button.textContent = label;
     button.addEventListener("click", onClick);
     noticeEl.append(button);
@@ -191,15 +204,27 @@ function showNotReady() {
   setNotice("準備中です。しばらくお待ちください");
 }
 
-// ISO 8601 の日時を、この端末の時刻で "YYYY-MM-DD HH:MM" にする（読めなければ "—"）
+// 今年でなければ年を付けた「M月D日」
+const monthDay = (moment) =>
+  `${moment.getFullYear() === new Date().getFullYear() ? "" : `${moment.getFullYear()}年`}${moment.getMonth() + 1}月${moment.getDate()}日`;
+
+// ISO 8601 の日時を、この端末の時刻で「12月1日 18:00」にする（読めなければ "—"）
 function formatTime(iso) {
   const moment = new Date(String(iso ?? ""));
   if (Number.isNaN(moment.getTime())) return "—";
   const two = (n) => String(n).padStart(2, "0");
-  return `${moment.getFullYear()}-${two(moment.getMonth() + 1)}-${two(moment.getDate())} ${two(moment.getHours())}:${two(moment.getMinutes())}`;
+  return `${monthDay(moment)} ${two(moment.getHours())}:${two(moment.getMinutes())}`;
 }
 
-const versionText = (version) => (version ? `通し番号 ${version.seq}・${formatTime(version.saved_at)}` : "—");
+// YYYY-MM-DD を「12月8日（火）」にする（読めなければそのまま）
+function formatDay(day) {
+  const moment = new Date(`${day}T00:00:00`);
+  if (Number.isNaN(moment.getTime())) return String(day);
+  return `${monthDay(moment)}（${"日月火水木金土"[moment.getDay()]}）`;
+}
+
+// 保存した版は、番号ではなく保存した時刻で言い分ける
+const savedAt = (version) => (version ? formatTime(version.saved_at) : "—");
 
 // 保存の状態の 1 行（Global Constraints の文言のとおり）
 function saveStatusText(status) {
@@ -213,7 +238,7 @@ function saveStatusText(status) {
     case "token":
       return "! トークンが無効です。登録し直してください";
     case "offline":
-      return `? オフライン（見るだけ）。最新と照らしていない（控えの保存: ${formatTime(status.saved_at)}）`;
+      return `? オフライン（見るだけ）。最新か確かめていません（${formatTime(status.saved_at)} に保存）`;
     case "halted":
       return ""; // 止めた画面が理由を示すので、状態の行は出さない
     default:
@@ -223,19 +248,17 @@ function saveStatusText(status) {
 
 function setSaveStatus(status) {
   saveState = status;
-  const text = status ? saveStatusText(status) : "";
-  saveEl.textContent = text;
-  saveEl.hidden = !text;
+  showLine(saveEl, status ? saveStatusText(status) : "", { quiet: status?.kind === "saved" });
   saveEl.dataset.kind = status ? status.kind : "";
 }
 
 // 株価の状態の 1 行（ok は何も出さない）。last は前回の取引日（YYYY-MM-DD）か null
 function priceStatusText(status) {
-  switch (status.kind) {
+  switch (status?.kind) {
     case "fetching":
       return "↻ 株価を取得中…";
     case "failed":
-      return status.last ? `! 株価を取得できていません（前回: ${status.last} の取引日）` : "! 株価を取得できていません";
+      return status.last ? `! 株価を取得できていません（前回: ${formatDay(status.last)}の取引日）` : "! 株価を取得できていません";
     case "no-key":
       return "? 株価の API キーが未登録か、違います";
     case "daily-cap":
@@ -247,38 +270,44 @@ function priceStatusText(status) {
 
 function setPriceStatus(status) {
   priceState = status;
-  const text = status ? priceStatusText(status) : "";
-  priceEl.textContent = text;
-  priceEl.hidden = !text;
+  showLine(priceEl, priceStatusText(status), { quiet: true });
   priceEl.dataset.kind = status ? status.kind : "";
+  fillPriceSlot();
+}
+
+// 株価の状態を、画面の中の決まった所（ホームの「判定待ち」・詳細の「合図」・システム）にも出す。
+// 浮いた札のままにすると、ゲージや送信のボタンに重なり続けるため、続いている状態はこちらで読む
+function fillPriceSlot() {
+  const text = priceStatusText(priceState);
+  for (const slot of document.querySelectorAll("main [data-price-slot]")) {
+    slot.textContent = text;
+    slot.hidden = !text;
+  }
+}
+
+// その欄が、画面を出したときから変わっているか（打った・選んだ）
+function isTouched(control) {
+  if (control instanceof HTMLInputElement) {
+    if (control.type === "file") return (control.files?.length ?? 0) > 0;
+    if (control.type === "checkbox" || control.type === "radio") return control.checked !== control.defaultChecked;
+    return control.type !== "hidden" && control.type !== "submit" && control.value !== control.defaultValue;
+  }
+  if (control instanceof HTMLTextAreaElement) return control.value !== control.defaultValue;
+  if (control instanceof HTMLSelectElement) return [...control.options].some((option) => option.selected !== option.defaultSelected);
+  return false;
 }
 
 // 入力の途中か（今の画面のフォームに打った文字・選んだファイル・変えた選択がある、または書き込みを送っている最中）。
 // 途中なら、公開データが替わっても画面を取り直さない（打った文字を消さないため）
 function inputInProgress() {
   if (submitting || pending.size > 0) return true;
-  for (const control of document.querySelectorAll("main input, main textarea, main select")) {
-    if (control instanceof HTMLInputElement) {
-      if (control.type === "file") {
-        if (control.files && control.files.length > 0) return true;
-      } else if (control.type === "checkbox" || control.type === "radio") {
-        if (control.checked !== control.defaultChecked) return true;
-      } else if (control.type !== "hidden" && control.type !== "submit" && control.value !== control.defaultValue) {
-        return true;
-      }
-    } else if (control instanceof HTMLTextAreaElement) {
-      if (control.value !== control.defaultValue) return true;
-    } else if (control instanceof HTMLSelectElement) {
-      if ([...control.options].some((option) => option.selected !== option.defaultSelected)) return true;
-    }
-  }
-  return false;
+  if (document.querySelector('[data-section="keep_input"]')) return true; // 保存できなかった入力を残している画面。取り直すと消える
+  return [...document.querySelectorAll("main input, main textarea, main select")].some(isTouched);
 }
 
 // オフライン用の保存の状態（画面の端の小さな 1 行）。null で消す
 function setOffline(text) {
-  offlineEl.textContent = text ?? "";
-  offlineEl.hidden = text === null;
+  showLine(offlineEl, text ?? "", { quiet: text === OFFLINE_READY });
 }
 
 // ---- ?measure=1 の計測の表示 ----
@@ -306,6 +335,8 @@ function renderMeasure() {
     ["準備ができた", marks.ready],
     ["解錠した", marks.unlocked],
     ["ホームが出た", marks.home],
+    ["最後の移動: 文字が出るまで", marks.moveWords],
+    ["最後の移動: 点くまで", marks.moveLit],
   ].map(([label, value]) => `${label}: ${value === undefined ? "—" : `${(value / 1000).toFixed(2)} 秒`}`);
   if (lastSnapshot) {
     const detail = [...(lastSnapshot.blockers || []), lastSnapshot.reason].filter(Boolean).join("・");
@@ -335,11 +366,11 @@ const URL_ATTRS = ["href", "src", "srcset", "action", "formaction", "poster", "d
 // meta（refresh で外へ移る）・base・iframe・object・embed・link・style・template・video・svg の animate／set／use
 // などは、ここに無いので中身ごと取り除く。SVG の要素名は大文字小文字を区別する（localName のまま比べる）
 const ALLOWED_ELEMENTS = new Set([
-  "a", "article", "button", "dd", "details", "div", "dl", "dt", "fieldset", "form",
-  "h1", "h2", "h3", "h4", "header", "input", "label", "legend", "li", "main", "nav", "ol",
-  "option", "p", "section", "select", "span", "summary", "table", "tbody", "td", "textarea",
+  "a", "article", "b", "button", "dd", "details", "div", "dl", "dt", "em", "fieldset", "form",
+  "h1", "h2", "h3", "h4", "header", "i", "input", "label", "legend", "li", "main", "nav", "ol",
+  "option", "p", "section", "select", "small", "span", "summary", "table", "tbody", "td", "textarea",
   "th", "thead", "tr", "ul",
-  "svg", "title", "desc", "rect", "line", "polyline", "circle", "text",
+  "svg", "title", "desc", "rect", "line", "polyline", "polygon", "circle", "text",
 ]);
 
 // 値に関わらず取り除く属性。style は CSP（style-src 'self'）が止めるが url() で通信しうるので先に外す
@@ -439,21 +470,42 @@ export function sanitize(doc) {
 
 // ---- 画面の差し替え ----
 
-function replaceScreen(html) {
+// 今の画面の主役の HTML（取り除きの後・場面を載せる前の形）。同じ画面の取り直しで、主役が変わっていないかを比べる
+let heroSource = null;
+
+// 画面を差し替える。どの画面もここを通るので、場面の片付けと載せ直し（35-scene.js）もここで行う。
+// keepHero（同じ画面の取り直しのときだけ真）: 主役の HTML が前と同じなら、今の主役の要素と描く面を新しい画面へ移し、場面を捨てない
+function replaceScreen(html, { keepHero = false } = {}) {
   const doc = new DOMParser().parseFromString(html, "text/html");
   sanitize(doc);
   document.title = doc.title || document.title;
-  for (const child of [...document.body.children]) if (child !== overlay) child.remove();
+  const source = doc.body?.querySelector(HERO)?.outerHTML ?? null;
+  const kept = keepHero && source !== null && source === heroSource ? sceneNodes() : null;
+  if (!kept) sceneDrop();
+  heroSource = source;
   const nodes = [...doc.body.childNodes].map((node) => document.importNode(node, true));
   for (const link of nodes.flatMap((node) => (node.querySelectorAll ? [...node.querySelectorAll('a[target="_blank"]')] : []))) {
     link.setAttribute("rel", "noopener noreferrer");
   }
   for (const node of nodes) if (node.matches?.('a[target="_blank"]')) node.setAttribute("rel", "noopener noreferrer");
+  if (!/Android/i.test(navigator.userAgent)) nodes.forEach(plainIntents);
   // prepend(...nodes) は子が多いと引数の展開でスタックが溢れる（chaos-tester の 5 MB の例）ので、断片にまとめて 1 回で足す
   const fragment = document.createDocumentFragment();
   for (const node of nodes) fragment.append(node);
+  if (kept) fragment.querySelector(HERO).replaceWith(...kept);
+  for (const child of [...document.body.children]) if (child !== overlay) child.remove();
   document.body.prepend(fragment);
+  fillPriceSlot();
   window.scrollTo(0, 0);
+  sceneShown({ kept: kept !== null });
+}
+
+// intent: は Android の Chrome だけが開ける。ほかの端末では、同じ行をブラウザで開く URL に替える（取り除きを通った物だけが来る）
+function plainIntents(node) {
+  for (const link of node.querySelectorAll?.('a[href^="intent:"]') ?? []) {
+    const url = /;S\.browser_fallback_url=([^;]+);/.exec(link.getAttribute("href"));
+    if (url) link.setAttribute("href", decodeURIComponent(url[1]));
+  }
 }
 
 function esc(text) {
@@ -465,82 +517,127 @@ function messageLines(messages) {
     ? `<div class="unlock__status" data-section="unlock_status">${messages
         .map(
           (m) =>
-            `<p class="form-field__error unlock__message" data-section="unlock_message"><span class="sym" aria-hidden="true">!</span><span>${esc(m)}</span></p>`,
+            `<p class="unlock__message" data-section="unlock_message"><span class="sym" aria-hidden="true">!</span><span>${esc(m)}</span></p>`,
         )
         .join("")}</div>`
     : "";
 }
 
-// 解錠の画面の枠（P5 で消したサーバーの src/templates/unlock.html と同じ構造・クラス。意匠は変えない）
+const lockPage = (main) => `<!doctype html><html><head><title>解錠 — 投資の分析</title></head><body>${main}</body></html>`;
+const PROGRESS_LINE = `<p class="unlock__say" data-section="boot_progress" role="status"></p>`;
+
+// ---- 殻が組み立てる画面の部品（src/templates/macros/parts.html と同じクラス。docs/design/2026-12-25-p4-parts.md）----
+
+const PLACE = `<div class="place" aria-hidden="true"></div>`; // タブの場面の絵（parts.css）
+const iconMark = (name) => (name ? `<i class="icon icon--${name}" aria-hidden="true"></i>` : "");
+const actInner = (label, line, iconName) =>
+  `${iconMark(iconName)}<span class="act__text">${esc(label)}${line ? `<small>${esc(line)}</small>` : ""}</span>`;
+
+// 押せる板（その場で何かする）。line は押すと何が起きるか
+const actButton = (label, { action, line = "", iconName = "", disabled = false }) =>
+  `<button class="act" type="button" data-shell-action="${action}"${disabled ? " disabled" : ""}>${actInner(label, line, iconName)}</button>`;
+
+// 押せる板（ほかの画面へ行く）
+const actLink = (label, href, { iconName = "", section = "" } = {}) =>
+  `<a class="act" href="${esc(href)}"${section ? ` data-section="${section}"` : ""}>${actInner(label, "", iconName)}${iconMark("next")}</a>`;
+
+// 画面の題と 1 文
+const openingBlock = (title, line = "") =>
+  `<div class="opening" data-section="opening"><h1>${esc(title)}</h1>${line ? `<p>${esc(line)}</p>` : ""}</div>`;
+
+// 名前と値の表。rows は [名前, 値, data-section]
+const factRows = (rows) =>
+  rows.length
+    ? `<dl class="facts">${rows
+        .map(([name, value, section]) => `<div data-section="${section}"><dt>${esc(name)}</dt><dd>${esc(value)}</dd></div>`)
+        .join("")}</dl>`
+    : "";
+
+// 合言葉の画面（docs/design/2026-12-23-p4-gauge.md の 3-1）。上に消えたゲージ、下に欄とボタン。
+// 進み具合の行は、文が出ても下の要素が動かないよう、いつも同じ高さを取る（unlock.css）
+function phrasePage({ messages, extra }) {
+  return lockPage(`
+    <main class="screen" data-tone="naruhodo" data-section="unlock">
+      <section class="hero hero--unlock" data-scene="gauge" data-view="dark" data-play="none">
+        <h1 class="hero__head">解錠</h1>
+        <form class="unlock unlock__form" method="post" action="/unlock" data-shell-unlock data-mode="unlock" novalidate>
+          <label for="passphrase"><span class="keep">合言葉を</span><span class="keep">入れてください</span></label>
+          <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" enterkeyhint="go" autofocus />
+          ${messageLines(messages)}
+          ${PROGRESS_LINE}
+          <button class="more unlock__go" type="submit">開く</button>
+        </form>
+        ${extra}
+      </section>
+    </main>`);
+}
+
+// 登録・確かめ・止めた画面の枠（場面の絵の上に、題と中身。文字を打つ画面なので、描画は動かさない）。
 // progress=false: 先へ進めない画面（端末の記録を開けない）では、起動の進み具合を出さない
-function unlockFrame({ title, messages = [], body, section = "unlock", progress = true }) {
-  return `<!doctype html><html><head><title>解錠 — investment-dashboard</title></head><body>
-    <main class="scroll-area unlock" data-section="${section}">
-      <div class="seal seal--lg unlock__seal" aria-hidden="true">封</div>
-      <div class="section__head unlock__head${messages.length ? " unlock__head--status" : ""}">
-        <p class="section__label" aria-hidden="true">SEALED RECORD</p>
-        <div class="section__titles">
-          <h1 class="section__title unlock__title">${esc(title)}</h1>
+function unlockFrame({ title, line = "", messages = [], body, section = "unlock", progress = true }) {
+  return lockPage(`
+    <main class="screen lock" data-tone="naruhodo" data-section="${section}">
+      ${PLACE}
+      <div class="sheet sheet--place">
+        ${openingBlock(title, line)}
+        <div class="part">
+          ${messageLines(messages)}
+          ${body}
+          ${progress ? PROGRESS_LINE : ""}
         </div>
-        <div class="section__rule" aria-hidden="true"></div>
       </div>
-      ${messageLines(messages)}
-      ${body}
-      ${progress ? `<p class="unlock__saved sub shell-progress" data-section="boot_progress" role="status"></p>` : ""}
-    </main></body></html>`;
+    </main>`);
 }
 
 const field = (id, label, { type = "password", autocomplete = "off", value = "", hint = "" } = {}) => `
-        <div class="form-field">
-          <label class="form-field__label" for="${id}">${esc(label)}</label>
-          <input class="form-field__input" id="${id}" name="${id}" type="${type}" autocomplete="${autocomplete}" spellcheck="false" value="${esc(value)}" />
-          ${hint ? `<p class="form-field__hint sub">${esc(hint)}</p>` : ""}
+        <div class="write">
+          <label for="${id}">${esc(label)}</label>
+          <div class="write__box"><input id="${id}" name="${id}" type="${type}" autocomplete="${autocomplete}" spellcheck="false" value="${esc(value)}" /></div>
+          ${hint ? `<p class="write__help">${esc(hint)}</p>` : ""}
         </div>`;
 
 // 合言葉の画面。登録済みの端末は合言葉（とパスキー）、初めての端末・登録し直しはリポジトリとトークンも聞く（Task 9）
 function renderUnlock(messages = [], { offerReregister = false } = {}) {
   const register = registerMode || !(deviceInfo && deviceInfo.registered);
-  let body;
+  unlockReset();
   if (register) {
-    body = `
-      <form class="unlock__form" method="post" action="/unlock" data-shell-unlock data-mode="register">
-        ${field("repo", "置き場②のリポジトリ（owner/name）", { type: "text", value: deviceInfo ? deviceInfo.repo : "" })}
-        ${field("token", "置き場②のトークン")}
-        ${field("repo3", "置き場③のリポジトリ（owner/name・任意）", { type: "text", value: deviceInfo ? deviceInfo.pricesRepo : "" })}
-        ${field("token3", "置き場③のトークン（任意）")}
+    const body = `
+      <form class="unlock__form" method="post" action="/unlock" data-shell-unlock data-mode="register" novalidate>
+        ${field("repo", "あなたのデータの置き場", { type: "text", value: deviceInfo ? deviceInfo.repo : "", hint: "owner/name の形で入れます" })}
+        ${field("token", "データの置き場のトークン")}
+        ${field("repo3", "候補の株価の置き場", { type: "text", value: deviceInfo ? deviceInfo.pricesRepo : "", hint: "無くても開けます。候補の比較に使います" })}
+        ${field("token3", "株価の置き場のトークン")}
         ${field("passphrase", "合言葉", { autocomplete: "current-password" })}
-        <button class="btn btn--primary btn--block" type="submit">登録して開く</button>
+        <button class="main unlock__go" type="submit">登録して開く</button>
       </form>
-      ${deviceInfo && deviceInfo.registered ? `<button class="btn btn--outline btn--block unlock__alt" type="button" data-shell-action="cancel-register">登録し直すのをやめる</button>` : ""}`;
+      ${deviceInfo && deviceInfo.registered ? `<div class="acts">${actButton("登録し直すのをやめる", { action: "cancel-register", iconName: "undo" })}</div>` : ""}`;
+    replaceScreen(unlockFrame({ title: "この端末の登録", line: "置き場とトークンを、この端末に覚えさせます", messages, body }));
   } else {
     const passkey = deviceInfo.passkey && "PublicKeyCredential" in window;
-    body = `
-      <form class="unlock__form" method="post" action="/unlock" data-shell-unlock data-mode="unlock">
-        <div class="form-field">
-          <label class="form-field__label" for="passphrase">合言葉</label>
-          <input class="form-field__input" id="passphrase" name="passphrase" type="password" autocomplete="current-password" autofocus />
-        </div>
-        <button class="btn btn--primary btn--block" type="submit">解錠する</button>
-      </form>
-      ${passkey ? `<button class="btn btn--outline btn--block unlock__alt" type="button" data-shell-action="passkey-unlock">指紋で開く</button>` : ""}
-      <p class="unlock__version sub" data-section="confirmed_version">この端末が最後に確かめた版: ${esc(versionText(deviceInfo.confirmed))}</p>
-      ${offerReregister ? `<button class="btn btn--outline btn--block unlock__alt" type="button" data-shell-action="reregister">この端末を登録し直す</button>` : ""}`;
+    const extra = `
+        <div class="unlock__other">
+          ${passkey ? `<button class="glass unlock__alt" type="button" data-shell-action="passkey-unlock">指紋で開く</button>` : ""}
+          ${offerReregister ? `<button class="glass unlock__alt" type="button" data-shell-action="reregister">この端末を登録し直す</button>` : ""}
+          ${deviceInfo.confirmed ? `<p class="unlock__version" data-section="confirmed_version">${esc(formatTime(deviceInfo.confirmed.saved_at))} に保存したもの</p>` : ""}
+        </div>`;
+    replaceScreen(phrasePage({ messages, extra }));
   }
-  replaceScreen(unlockFrame({ title: register ? "この端末を登録します" : "合言葉を入れてください", messages, body }));
   (document.querySelector(register ? "#repo" : "#passphrase") || document.querySelector("#passphrase"))?.focus();
   mark("form");
 }
 
-// 解錠の画面の形で、文と操作のボタンだけを出す（確認・止めた状態・別のタブ など）
-function renderPanel({ title, lines = [], messages = [], buttons = [], section, progress = true }) {
-  const text = lines.map((line) => `<p class="unlock__text" data-section="${section}_text">${esc(line)}</p>`).join("");
+// 題と文と操作だけの画面（確認・止めた状態・別のタブ など）。facts は factRows の行。primary は 1 画面に 1 つまで
+function renderPanel({ title, lines = [], facts = [], messages = [], buttons = [], section, progress = true }) {
+  const text = `<div data-section="${section}_text">${lines.map((line) => `<p class="part__line">${esc(line)}</p>`).join("")}</div>`;
   const actions = buttons
-    .map(
-      ({ label, action, primary = false, disabled = false }) =>
-        `<button class="btn ${primary ? "btn--primary" : "btn--outline"} btn--block unlock__alt" type="button" data-shell-action="${action}"${disabled ? " disabled" : ""}>${esc(label)}</button>`,
+    .map(({ label, action, primary = false, line = "", iconName = "" }) =>
+      primary
+        ? `<button class="main" type="button" data-shell-action="${action}">${esc(label)}</button>`
+        : actButton(label, { action, line, iconName }),
     )
     .join("");
-  replaceScreen(unlockFrame({ title, messages, body: `${text}<div class="unlock__actions">${actions}</div>`, section, progress }));
+  const body = `${text}${factRows(facts)}<div class="acts">${actions}</div>`;
+  replaceScreen(unlockFrame({ title, messages, body, section, progress }));
 }
 
 function setProgress(text) {
@@ -551,5 +648,58 @@ function setProgress(text) {
 function setUnlockBusy(busy) {
   const form = document.querySelector("[data-shell-unlock]");
   if (!form) return;
+  form.classList.toggle("is-busy", busy); // 合言葉の画面では、欄を薄くしてボタンを隠し、区画が点いていくのを見せる
   for (const control of form.querySelectorAll("input, button")) control.disabled = busy;
+  if (busy) unlockStarted();
 }
+
+// ---- 解錠の進み具合（docs/design/2026-12-25-p4-app.md の 5-5）----
+
+// 段が始まったときに光っている区画の数。終わったと分かった段だけを光らせるので、段の始まりには前の段までの数を置く。
+// 通らない段は、次の段が始まった時点で済んだものとして数える
+const STAGE_CELLS = {
+  pyodide: 0,
+  restore: 1,
+  parts: 2,
+  app: 3,
+  health: 4,
+  python: 4,
+  "first-after-update": 4,
+  saving: 5,
+  ready: 6,
+  "vault-open": 7,
+  "prices-open": 8,
+  unlocked: 9,
+  home: 10,
+};
+let cellsReached = 0; // 今の起動で済んだ段の、光る数。減らさない
+let unlockSent = false; // 合言葉（か指紋）を送った。送るまでは、打った数だけをほのかに点ける
+
+function unlockStage(name) {
+  const cells = STAGE_CELLS[name];
+  if (cells === undefined || cells <= cellsReached) return;
+  cellsReached = cells;
+  showCells();
+}
+
+// 合言葉の画面を出し直した（合言葉が違った など）。送る前に戻り、済んだ段は「準備ができた」までにする
+function unlockReset() {
+  unlockSent = false;
+  cellsReached = Math.min(cellsReached, STAGE_CELLS.ready);
+}
+
+function unlockStarted() {
+  unlockSent = true;
+  showCells();
+}
+
+// 今の場面へ渡す。場面がまだ無ければ、載ったときに 35-scene.js が呼ぶ
+function showCells() {
+  if (!document.querySelector(".hero--unlock")) return;
+  if (unlockSent) sceneHandle()?.progress(cellsReached / 10);
+  else sceneHandle()?.typed(document.querySelector("#passphrase")?.value.length ?? 0);
+}
+
+document.addEventListener("input", (event) => {
+  if (event.target instanceof HTMLInputElement && event.target.id === "passphrase") showCells();
+});

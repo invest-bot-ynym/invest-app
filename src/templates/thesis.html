@@ -1,111 +1,141 @@
 {% extends "base.html" %}
-{% import "macros/ui.html" as ui %}
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
 {#
-  「仮説を作る」`/holdings/{ticker}/thesis`（src/view/thesis_page.py の ThesisPageView）。
+  「仮説」`/holdings/{ticker}/thesis`（src/view/thesis_page.py の ThesisPageView）。
   育成戦略の保有と候補・乗換戦略の保有に使う。3 社の下書きは社ごとに並べるだけで、まとめない。JS は使わない。
+  仮説が無いときは、下書きを 3 つの手順で出す。
 #}
-{% block title %}{{ view.ticker }} 仮説を作る{% endblock %}
-
-{% macro watch_lines(confirms, breaks) %}
-  <p class="sub">確かめる数字</p>
-  {% for line in confirms %}<p>{{ line.symbol }} {{ line.text }}</p>{% endfor %}
-  <p class="sub">崩れた条件</p>
-  {% for line in breaks %}<p>{{ line.symbol }} {{ line.text }}</p>{% endfor %}
-{% endmacro %}
+{% block title %}{{ view.ticker }} 仮説{% endblock %}
+{% block topbar_end %}
+<div class="topbar__end"><span></span>{{ lead.topbar_state(view.hero) }}</div>
+{% endblock %}
+{% block hero %}{{ lead.hero(view.hero) }}{% endblock %}
+{% block sheet_kind %}{% endblock %}
 
 {% macro folded(blocks) %}
   {% for block in blocks %}
-  <details class="card">
-    <summary class="sub">{{ block.label }}</summary>
-    <p class="ai-readings__text">{{ block.text }}</p>
+  <details class="open">
+    <summary>{{ block.label }}</summary>
+    <p class="part__more is-kept">{{ block.text }}</p>
   </details>
   {% endfor %}
 {% endmacro %}
 
-{% block content %}
-<header class="screen-head" data-section="thesis_header">
-  <h1 class="screen-head__title">{{ view.ticker }} <span class="sub">仮説を作る</span></h1>
-  <p class="sub">{{ view.name }}</p>
-  <p><a class="prompt-back" href="/holdings/{{ view.ticker }}">◂ 詳細へ戻る</a></p>
-  <p class="sub">会社の「何が伸びるか」を 1 つ決めて、決算のたびに数字で見張ります</p>
-</header>
-
-{% if view.saved_text %}
-<p class="saved-note" role="status" data-section="saved_note">{{ view.saved_text }}</p>
-{% endif %}
-
-<section class="section" id="current" data-section="thesis_current">
-  {{ ui.section_head("今の仮説", "", "", "THESIS") }}
-  {% if view.current %}
-  <p class="ai-readings__text">{{ view.current.what_grows }}</p>
-  <p class="sub">{{ view.current.source_label }}</p>
-  <p class="value-row"><span class="sub">採った日</span> <span class="num">{{ view.current.adopted_text }}</span></p>
-  <p class="value-row"><span class="sub">基準の決算期</span> <span class="num">{{ view.current.basis_text }}</span></p>
-  {{ watch_lines(view.current.confirms, view.current.breaks) }}
-  <p class="note">{{ view.company_note }}</p>
-  {{ folded(view.current.blocks) }}
-  {% else %}
-  <p class="note">{{ view.no_thesis_text }}</p>
-  {% if view.candidate_what_grows %}<p class="ai-readings__text">{{ view.candidate_what_grows }}</p>{% endif %}
-  {% endif %}
-</section>
-
-<section class="section" id="memos" data-section="thesis_memos">
-  {{ ui.section_head("資料メモ", "", "", "MEMOS") }}
-  <p class="note">{{ view.memo_text }}</p>
-  <p><a class="prompt-link" href="/holdings/{{ view.ticker }}/filings">資料を読む ▸</a></p>
-</section>
-
-<section class="section" id="watch" data-section="thesis_watch">
-  {{ ui.section_head("見張ることになる数字", "", "", "WATCH") }}
-  {% if view.watch %}
-  {% if view.rebase_text %}<p class="sub">{{ view.rebase_text }}</p>{% endif %}
-  <p class="value-row"><span class="sub">基準の決算期</span> <span class="num">{{ view.watch.basis_text }}</span></p>
-  {{ watch_lines(view.watch.confirms, view.watch.breaks) }}
-  {% for text in view.watch.notes %}<p class="note">{{ text }}</p>{% endfor %}
-  {% if not view.current %}<p class="note">{{ view.company_note }}</p>{% endif %}
-  {% else %}
-  <p class="note">{{ view.no_data_text }}</p>
-  {% endif %}
-</section>
-
-<section class="section" id="ask" data-section="thesis_ask">
-  <p><a class="prompt-link" href="/holdings/{{ view.ticker }}/thesis/prompt">下書きを 3 社に頼む ▸</a></p>
-</section>
-
-<section class="section" id="drafts" data-section="thesis_drafts">
-  {{ ui.section_head("3 社の下書き", "", "", "DRAFTS") }}
-  {% if view.none_adoptable_text %}<p class="note">{{ view.none_adoptable_text }}</p>{% endif %}
-  {% for d in view.drafts %}
-  <div class="prompt-answer" id="draft-{{ d.service }}" data-section="thesis_draft_{{ d.service }}">
-    <h3 class="prompt-answer__title">{{ d.label }}</h3>
-    {% if not d.is_pasted %}
-    <p class="sub">{{ view.not_pasted_text }}</p>
-    {% else %}
-    {% if d.what_grows %}<p class="ai-readings__text">{{ d.what_grows }}</p>{% endif %}
-    {{ folded(d.blocks) }}
-    {% for text in d.notices %}<p class="note">{{ text }}</p>{% endfor %}
-    {% if d.error_text %}
-    <p class="form-field__error"><span aria-hidden="true">!</span> {{ d.error_text }}</p>
-    {% elif d.reason_text %}
-    <p class="note">! {{ d.reason_text }}</p>
-    {% else %}
-    <form method="post" action="{{ d.action }}">
-      <button class="btn btn--primary" type="submit">この条件で見張る</button>
-    </form>
-    {% endif %}
-    {% endif %}
+{% macro watch_items(items, confirms, breaks) %}
+  {% for item in items %}
+  <div class="watch">
+    {{ part.scale(item.scale) }}
+    {% if item.note %}<p class="part__more">{{ item.note.symbol }} {{ item.note.text }}</p>{% endif %}
   </div>
   {% endfor %}
+  <details class="open">
+    <summary>決まりの文を見る</summary>
+    <p class="part__more">確かめる数字</p>
+    {% for line in confirms %}<p class="part__more">{{ line.symbol }} {{ line.text }}</p>{% endfor %}
+    <p class="part__more">崩れた条件</p>
+    {% for line in breaks %}<p class="part__more">{{ line.symbol }} {{ line.text }}</p>{% endfor %}
+  </details>
+{% endmacro %}
+
+{% block content %}
+{{ part.saved(view.saved_text) }}
+
+<section class="part" id="current" data-section="thesis_current">
+  {% if view.current %}
+  {{ part.title("今の仮説") }}
+  {% if view.current.what_grows %}<p class="part__line is-kept">{{ view.current.what_grows }}</p>{% endif %}
+  <p class="part__more">{{ view.current.source_label }}</p>
+  {{ part.facts([("選んだ日", view.current.adopted_text), ("基準の決算", view.current.basis_text)]) }}
+  {{ folded(view.current.blocks) }}
+  {% elif view.candidate_note %}
+  {{ part.title("候補の時の仮説") }}
+  <p class="part__line">{{ view.candidate_note }}</p>
+  <p class="part__more is-kept">{{ view.candidate_what_grows }}</p>
+  {% endif %}
 </section>
 
+<section class="part" id="watch" data-section="thesis_watch">
+  {{ part.title("見張る数字") }}
+  {% if view.current %}
+  {{ watch_items(view.current.items, view.current.confirms, view.current.breaks) }}
+  <p class="part__more">{{ view.company_note }}</p>
+  {% if view.watch %}
+  <details class="open">
+    <summary>作り直すときの基準</summary>
+    <p class="part__more">{{ view.rebase_text }}</p>
+    <p class="part__more">基準の決算　{{ view.watch.basis_text }}</p>
+    {% for line in view.watch.confirms %}<p class="part__more">{{ line.symbol }} {{ line.text }}</p>{% endfor %}
+    {% for line in view.watch.breaks %}<p class="part__more">{{ line.symbol }} {{ line.text }}</p>{% endfor %}
+    {% for text in view.watch.notes %}<p class="part__more">{{ text }}</p>{% endfor %}
+  </details>
+  {% else %}
+  <p class="part__more">{{ view.no_data_text }}</p>
+  {% endif %}
+  {% elif view.watch %}
+  <p class="part__more">基準の決算　{{ view.watch.basis_text }}</p>
+  {{ watch_items(view.watch.items, view.watch.confirms, view.watch.breaks) }}
+  {% for text in view.watch.notes %}<p class="part__more">{{ text }}</p>{% endfor %}
+  <p class="part__more">{{ view.company_note }}</p>
+  {% else %}
+  <p class="part__more">{{ view.no_data_text }}</p>
+  {% endif %}
+</section>
+
+{% set stepped = not view.current %}
+{% if stepped %}
+<div class="part part--head">{{ part.title("下書き") }}</div>
+<div class="steps">
+{% endif %}
+  <section class="{% if stepped %}step{% if view.has_memo %} is-done{% endif %}{% else %}part{% endif %}" id="memos" data-section="thesis_memos">
+    {% if stepped %}<b class="step__no" aria-hidden="true">1</b><h2 class="step__title">決算の資料を読む</h2>{% else %}{{ part.title("決算の資料") }}{% endif %}
+    <p class="part__more">{{ view.memo_text }}</p>
+    <div class="acts">{{ part.go("/holdings/" ~ view.ticker ~ "/filings", "決算の資料を開く", "読まなくても、下書きは頼めます" if stepped else "", "file") }}</div>
+  </section>
+
+  <section class="{% if stepped %}step{% if view.has_answers %} is-done{% else %} is-now{% endif %}{% else %}part{% endif %}" id="ask" data-section="thesis_ask">
+    {% if stepped %}<b class="step__no" aria-hidden="true">2</b><h2 class="step__title">3 社に下書きを頼む</h2>{% else %}{{ part.title("下書き") }}{% endif %}
+    <div class="acts">
+      <a class="act step-go" href="/holdings/{{ view.ticker }}/thesis/prompt">{{ part.icon("ask") }}<span class="act__text">下書きを 3 社に頼む<small>3 社に貼る文を作ります</small></span>{{ part.icon("next") }}</a>
+    </div>
+  </section>
+
+  <section class="{% if stepped %}step{% if view.has_answers %} is-now{% endif %}{% else %}part{% endif %}" id="drafts" data-section="thesis_drafts">
+    {% if stepped %}<b class="step__no" aria-hidden="true">3</b><h2 class="step__title">1 つ選ぶ</h2>{% else %}{{ part.title("3 社の下書き") }}{% endif %}
+    {% if view.none_adoptable_text %}<p class="part__more">{{ view.none_adoptable_text }}</p>{% endif %}
+    {% for d in view.drafts %}
+    <div class="draft" id="draft-{{ d.service }}" data-section="thesis_draft_{{ d.service }}">
+      {% if not d.is_pasted %}
+      <p class="part__more">{{ d.label }}：{{ view.not_pasted_text }}</p>
+      {% else %}
+      <h3 class="part__name">{{ d.label }}</h3>
+      {% if d.what_grows %}<p class="part__line is-kept">{{ d.what_grows }}</p>{% endif %}
+      {{ folded(d.blocks) }}
+      {% for text in d.notices %}<p class="part__more">{{ text }}</p>{% endfor %}
+      {% if d.error_text %}
+      {{ part.wrong(d.error_text) }}
+      {% elif d.reason_text %}
+      <p class="part__more">! {{ d.reason_text }}</p>
+      {% else %}
+      <form method="post" action="{{ d.action }}">
+        <button class="act" type="submit">{{ part.icon("check") }}<span class="act__text">この仮説で見張る</span></button>
+      </form>
+      {% endif %}
+      {% endif %}
+    </div>
+    {% endfor %}
+  </section>
+{% if stepped %}
+</div>
+{% endif %}
+
 {% if view.closed %}
-<section class="section" id="closed" data-section="thesis_closed">
-  <details class="card">
-    <summary class="sub">前の仮説（{{ view.closed|length }} 件）</summary>
+<section class="part" id="closed" data-section="thesis_closed">
+  <details class="open">
+    <summary>前の仮説<small>{{ view.closed|length }} 件</small></summary>
     {% for c in view.closed %}
-    <p class="ai-readings__text">{{ c.what_grows }}</p>
-    <p class="sub">採った日 {{ c.adopted_text }} ／ 閉じた日 {{ c.closed_text }}</p>
+    <p class="part__line is-kept">{{ c.what_grows }}</p>
+    <p class="part__more">選んだ日 {{ c.adopted_text }} ／ 閉じた日 {{ c.closed_text }}</p>
     {% endfor %}
   </details>
 </section>

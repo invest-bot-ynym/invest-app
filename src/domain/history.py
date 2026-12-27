@@ -1,4 +1,4 @@
-"""検証記録の型と状態判定（作り直し③ 設計 8-3）。1 件は、回答が 1 件以上ある本文 1 つ。"""
+"""記録の画面の型と状態判定（作り直し③ 設計 8-3）。1 件は、回答が 1 件以上ある本文 1 つ。"""
 
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -39,7 +39,7 @@ class AnalysisRecord:
 
 @dataclass(frozen=True)
 class HistorySnapshot:
-    """検証記録画面の1状態ぶんのデータ。"""
+    """記録の画面の1状態ぶんのデータ。"""
 
     records: tuple[AnalysisRecord, ...] = ()
     updated_at: datetime | None = None

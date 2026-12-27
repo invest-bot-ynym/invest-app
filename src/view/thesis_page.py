@@ -1,5 +1,6 @@
-"""「仮説を作る」の画面 `/holdings/{ticker}/thesis` の組み立て（作り直し③ 設計 11-1・11-2）。
+"""「仮説」の画面 `/holdings/{ticker}/thesis` の組み立て（作り直し③ 設計 11-1・11-2。形は作り直し④の部品の設計 3-6）。
 
+主役は見張る数字の区画、下は「見張る数字」のものさしと「下書き」。
 DB もテンプレートも触らない純粋関数。3 社の下書きは社ごとに並べるだけで、まとめず、順位も付けない。
 """
 
@@ -16,39 +17,47 @@ from src.analysis.thesis_checks import (
     ThesisNumbers,
     ThesisType,
     break_parts,
+    quarters_since,
     watchable_breaks,
     watchable_confirms,
 )
 from src.domain.clock import JST
+from src.domain.gauge import Cell
 from src.domain.labels import REGISTERED_TEXT
 from src.domain.thesis import ThesisDraft
 from src.storage.analysis_repo import StoredAnswer
 from src.storage.theses_repo import CloseReason, StoredThesis
 from src.view import format as fmt
-from src.view.holding_detail import CANDIDATE_THESIS_TEXT
-from src.view.nav import build_nav
-from src.view.sections import NavItem
+from src.view.hero import HeroLine, HeroView, count_gauge
+from src.view.inputs import CANDIDATE_THESIS_TEXT
+from src.view.nav import FrameView, Tab
+from src.view.prompt_page import today_jst
 from src.view.thesis_lines import WatchLine, break_lines, confirm_lines
+from src.view.thesis_scales import WatchItem, watch_items
 
-NO_THESIS_TEXT = "仮説はまだありません"
-COMPANY_NOTE = "見張るのは会社全体の数字で、選んだ事業の数字ではありません。決まりの値は仮です"
-NO_MEMO_TEXT = "先に会社の資料を読んでメモを残すと、下書きがよくなります（無くても頼めます）"
+COMPANY_NOTE = "見張るのは会社全体の数字です。事業ごとの数字ではありません。決まりの値は仮です"
+NO_MEMO_TEXT = "資料を読むと、下書きがよくなります"
 REBASE_TEXT = "作り直すと、この値が基準になります"
-NO_DATA_TEXT = "決算のデータがまだ無いので採れません"
-UNWATCHABLE_TEXT = "この会社は、数字で見張れる条件がありません。採っても、合図は「判定できない」のままです"
+NO_DATA_TEXT = "決算のデータがまだ無いので選べません"
+UNWATCHABLE_TEXT = "数字で見張れる条件がありません。選んでも「判定できない」のままです"
 STALL_ONLY_MARGIN_TEXT = "停滞の合図は、粗利益率が下がったときだけ出ます"
 ALREADY_BROKEN_TEXT = (
-    "! 今の数字で、もう崩れの条件に当たっています。"
-    "採ると、次の決算でもそのままなら「仮説の崩れ」の合図が出ます"
+    "! 今の数字が、もう崩れの条件に当たっています。"
+    "次の決算も同じなら「仮説の崩れ」の合図が出ます"
 )
-NOT_PASTED_TEXT = "まだ貼っていません"
-NONE_ADOPTABLE_TEXT = "選べる下書きがありません。資料メモを足して頼み直すか、もう一度貼ってください"
+NOT_PASTED_TEXT = "まだ保存していません"
+NONE_ADOPTABLE_TEXT = "選べる下書きがありません。メモを足すか、もう一度頼んでください"
+WAITING_TEXT = "次の決算を待っています"
+NO_WATCH_SENTENCE = "何が伸びる会社か、まだ決めていません"
+_HERO_LIMIT = 40  # 主役に出す仮説の文の長さ。長い文は切り、下の節に全部を出す
 
 _CLOSED_TEXT = {
     CloseReason.REPLACED: "作り直した",
-    CloseReason.SOLD: "全部売った",
-    CloseReason.CARRIED: "持ち始めて引き継いだ",
+    CloseReason.SOLD: "売却した",
+    CloseReason.CARRIED: "購入して引き継いだ",
 }
+_CELL = {"－": Cell.CLEAR, "!": Cell.OFF, "?": Cell.WAIT}
+_WATCHED = 5  # 確かめる数字 2 つと、崩れた条件 3 つ
 
 
 @dataclass(frozen=True)
@@ -70,10 +79,11 @@ class TextBlock:
 
 @dataclass(frozen=True)
 class CurrentView:
-    what_grows: str
+    what_grows: str | None  # 主役に全部は入らない長い文だけ
     source_label: str
     adopted_text: str
     basis_text: str
+    items: tuple[WatchItem, ...]
     confirms: tuple[WatchLine, ...]
     breaks: tuple[WatchLine, ...]
     blocks: tuple[TextBlock, ...]
@@ -84,6 +94,7 @@ class WatchView:
     """今採ると見張ることになる数字。今の数字を、置いた時と今の両方として渡した行。"""
 
     basis_text: str
+    items: tuple[WatchItem, ...]
     confirms: tuple[WatchLine, ...]
     breaks: tuple[WatchLine, ...]
     notes: tuple[str, ...]
@@ -120,12 +131,15 @@ class ThesisPageView:
 
     ticker: str
     name: str
-    nav: tuple[NavItem, ...]
+    frame: FrameView
+    hero: HeroView
     current: CurrentView | None
-    no_thesis_text: str
+    candidate_note: str | None  # 候補の時の仮説だけがあるときの 1 文
     candidate_what_grows: str | None  # 今の仮説が無く、候補の時の仮説だけがあるとき
     company_note: str
     memo_text: str
+    has_memo: bool
+    has_answers: bool
     watch: WatchView | None
     no_data_text: str
     rebase_text: str | None
@@ -136,9 +150,9 @@ class ThesisPageView:
     saved_text: str | None
 
 
-def _japan_date(value: datetime) -> str:
+def _day(value: datetime, today: date) -> str:
     """naive UTC の時刻を、日本の日付にする。"""
-    return fmt.ymd(value.replace(tzinfo=UTC).astimezone(JST).date())
+    return fmt.day_label(value.replace(tzinfo=UTC).astimezone(JST).date(), today=today)
 
 
 def _service_label(key: str) -> str:
@@ -155,12 +169,22 @@ def _blocks(draft: ThesisDraft) -> tuple[TextBlock, ...]:
     return tuple(TextBlock(label, text) for label, text in items if text)
 
 
-def _current(thesis: StoredThesis, now: ThesisNumbers | None) -> CurrentView:
+# ---- 今の仮説と、見張る数字 ----
+
+
+def _is_waiting(thesis: StoredThesis, basis: CompanyBasis | None) -> bool:
+    """仮説を置いた決算より後の決算がまだ無い。"""
+    return basis is not None and quarters_since(thesis.basis_period_end, basis.period_end) == 0
+
+
+def _current(thesis: StoredThesis, basis: CompanyBasis | None, today: date) -> CurrentView:
+    now = None if basis is None else basis.numbers
     return CurrentView(
-        what_grows=thesis.what_grows,
+        what_grows=thesis.what_grows if len(thesis.what_grows) > _HERO_LIMIT else None,
         source_label=f"{_service_label(thesis.source)} の下書き",
-        adopted_text=_japan_date(thesis.adopted_at),
-        basis_text=fmt.ymd(thesis.basis_period_end),
+        adopted_text=_day(thesis.adopted_at, today),
+        basis_text=fmt.fiscal_period(thesis.basis_period_end),
+        items=watch_items(thesis.baseline, now, thesis.values),
         confirms=confirm_lines(thesis.baseline, now, values=thesis.values),
         breaks=break_lines(thesis.baseline, now, values=thesis.values),
         blocks=_blocks(thesis.draft),
@@ -184,12 +208,62 @@ def _watch_notes(numbers: ThesisNumbers) -> tuple[str, ...]:
 
 def _watch(basis: CompanyBasis) -> WatchView:
     values = ThesisType()
+    numbers = basis.numbers
     return WatchView(
-        basis_text=fmt.ymd(basis.period_end),
-        confirms=confirm_lines(basis.numbers, basis.numbers, values=values),
-        breaks=break_lines(basis.numbers, basis.numbers, values=values),
-        notes=_watch_notes(basis.numbers),
+        basis_text=fmt.fiscal_period(basis.period_end),
+        items=watch_items(numbers, numbers, values),
+        confirms=confirm_lines(numbers, numbers, values=values),
+        breaks=break_lines(numbers, numbers, values=values),
+        notes=_watch_notes(numbers),
     )
+
+
+def _cells(thesis: StoredThesis | None, basis: CompanyBasis | None) -> tuple[Cell, ...]:
+    """区画 1 つ＝見張る数字 1 つ。仮説が無い・決算を待っている・値が無いときは曇る。"""
+    if thesis is None or basis is None or _is_waiting(thesis, basis):
+        return (Cell.WAIT,) * _WATCHED
+    lines = (
+        *confirm_lines(thesis.baseline, basis.numbers, values=thesis.values),
+        *break_lines(thesis.baseline, basis.numbers, values=thesis.values),
+    )
+    return tuple(_CELL[line.symbol] for line in lines)
+
+
+def _hero(
+    ticker: str, thesis: StoredThesis | None, basis: CompanyBasis | None, today: date
+) -> HeroView:
+    gauges = (count_gauge(_cells(thesis, basis)),)
+    if thesis is None:
+        word = "仮説なし"
+        return HeroView(
+            view="close",
+            title=f"{ticker} 仮説　{word}",
+            gauges=gauges,
+            symbol="?",
+            word=word,
+            sentence=NO_WATCH_SENTENCE,
+            lines=(
+                HeroLine("会社の「何が伸びるか」を 1 つ決めます"),
+                HeroLine("決算のたびに、数字で見張ります"),
+            ),
+            is_part=True,
+        )
+    word = "見張っている仮説"
+    return HeroView(
+        view="close",
+        title=f"{ticker} 仮説　{word}",
+        gauges=gauges,
+        symbol="",
+        word=word,
+        sentence=thesis.what_grows
+        if len(thesis.what_grows) <= _HERO_LIMIT
+        else f"{thesis.what_grows[:_HERO_LIMIT]}…",
+        lines=(HeroLine(WAITING_TEXT),) if _is_waiting(thesis, basis) else (),
+        is_part=True,
+    )
+
+
+# ---- 下書き ----
 
 
 def _draft(
@@ -238,18 +312,17 @@ def _draft(
     return view, adoptable
 
 
-def _closed(thesis: StoredThesis) -> ClosedView:
+def _closed(thesis: StoredThesis, today: date) -> ClosedView:
     reason = thesis.closed_reason
     text = "" if reason is None else _CLOSED_TEXT[reason]
-    day = "" if thesis.closed_at is None else _japan_date(thesis.closed_at)
-    return ClosedView(thesis.what_grows, _japan_date(thesis.adopted_at), f"{day}（{text}）")
+    day = "" if thesis.closed_at is None else _day(thesis.closed_at, today)
+    return ClosedView(thesis.what_grows, _day(thesis.adopted_at, today), f"{day}（{text}）")
 
 
 def build_thesis_page(
     *,
     ticker: str,
     name: str,
-    is_holding: bool,
     current: StoredThesis | None,
     candidate_what_grows: str | None = None,
     basis: CompanyBasis | None,
@@ -259,8 +332,10 @@ def build_thesis_page(
     private: PrivateValues,
     rejected: tuple[str, str] | None = None,
     registered: bool = False,
+    today: date | None = None,
 ) -> ThesisPageView:
     """`answers` は社ごとに 1 つまで。`rejected` は採れなかった社の鍵と理由。"""
+    day = today or today_jst()
     by_service = {answer.ai_service: answer for answer in answers}
     drafts = [
         _draft(
@@ -278,18 +353,23 @@ def build_thesis_page(
     return ThesisPageView(
         ticker=ticker,
         name=name,
-        nav=build_nav("/holdings" if is_holding else "/screening"),
-        current=None if current is None else _current(current, None if basis is None else basis.numbers),
-        no_thesis_text=NO_THESIS_TEXT if candidate_what_grows is None else CANDIDATE_THESIS_TEXT,
+        frame=FrameView(
+            Tab.ASK, "仮説", back_href=f"/holdings/{ticker}", ticker=ticker, has_hero=True
+        ),
+        hero=_hero(ticker, current, basis, day),
+        current=None if current is None else _current(current, basis, day),
+        candidate_note=None if candidate_what_grows is None else CANDIDATE_THESIS_TEXT,
         candidate_what_grows=candidate_what_grows,
         company_note=COMPANY_NOTE,
-        memo_text=f"本文に入る資料メモは {memo_count} 件です" if memo_count else NO_MEMO_TEXT,
+        memo_text=f"AI に渡す文にメモが {memo_count} 件入ります" if memo_count else NO_MEMO_TEXT,
+        has_memo=memo_count > 0,
+        has_answers=bool(by_service),
         watch=None if basis is None else _watch(basis),
         no_data_text=NO_DATA_TEXT,
         rebase_text=None if current is None else REBASE_TEXT,
         drafts=tuple(view for view, _ in drafts),
         not_pasted_text=NOT_PASTED_TEXT,
         none_adoptable_text=NONE_ADOPTABLE_TEXT if none_adoptable else None,
-        closed=tuple(_closed(thesis) for thesis in closed),
+        closed=tuple(_closed(thesis, day) for thesis in closed),
         saved_text=REGISTERED_TEXT if registered else None,
     )

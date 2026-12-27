@@ -1,25 +1,35 @@
 {% extends "base.html" %}
+{% import "macros/parts.html" as part %}
 {#
   合図の説明 `/signals/{kind}`（作り直し② C 部 Task 12。src/view/signal_guide.py）。
-  出す文は Python が決めていて、ここは並べるだけ。
+  出す文と図は Python が決めていて、ここは並べるだけ。
 #}
-{% block title %}{{ view.title }}{% endblock %}
+{% block sheet_kind %} sheet--place{% endblock %}
 {% block content %}
-<header class="screen-head">
-  <h1 class="screen-head__title">{{ view.title }}</h1>
-</header>
-
-<section class="section" data-section="signal_guide">
-  <p>決まり：{{ view.rule }}</p>
-  <p class="sub">理由</p>
-  <p>{{ view.reason }}</p>
-  <p class="sub">外れ</p>
-  <p>{{ view.miss }}</p>
-  <details class="card">
-    <summary class="sub">試した結果</summary>
-    {% for line in view.result_lines %}
-    <p>{{ line }}</p>
-    {% endfor %}
-  </details>
-</section>
+{{ part.opening(view.title) }}
+<div data-section="signal_guide">
+  {% if view.figure %}<div class="part">{{ view.figure }}</div>{% endif %}
+  <section class="part part--tight">
+    {{ part.title("決まり") }}
+    <p class="part__line">{{ view.rule }}</p>
+  </section>
+  <section class="part part--tight">
+    {{ part.title("理由") }}
+    <p class="part__line">{{ view.reason }}</p>
+  </section>
+  <section class="part part--tight">
+    {{ part.title("外れる場合") }}
+    <p class="part__line">{{ view.miss }}</p>
+  </section>
+  <div class="part">
+    <details class="open">
+      <summary>試した結果</summary>
+      <div>
+        {% for line in view.result_lines %}
+        <p class="part__more">{{ line }}</p>
+        {% endfor %}
+      </div>
+    </details>
+  </div>
+</div>
 {% endblock %}

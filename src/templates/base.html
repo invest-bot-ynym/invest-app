@@ -8,51 +8,66 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
     <meta name="color-scheme" content="dark" />
-    <title>{% block title %}法廷{% endblock %} — investment-dashboard</title>
+    <title>{% block title %}{{ view.frame.title }}{% endblock %} — 投資の分析</title>
     <link rel="icon" type="image/svg+xml" href="{{ static_prefix }}/favicon.svg" />
     <link rel="stylesheet" href="{{ static_prefix }}/css/tokens.css" />
-    <link rel="stylesheet" href="{{ static_prefix }}/css/layout.css" />
-    <link rel="stylesheet" href="{{ static_prefix }}/css/home.css" />
-    <link rel="stylesheet" href="{{ static_prefix }}/css/holdings.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/frame.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/hero.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/at.css" />
+    <link rel="stylesheet" href="{{ static_prefix }}/css/parts.css" />
     <link rel="stylesheet" href="{{ static_prefix }}/css/settings.css" />
     <link rel="stylesheet" href="{{ static_prefix }}/css/screening.css" />
     <link rel="stylesheet" href="{{ static_prefix }}/css/history.css" />
     <link rel="stylesheet" href="{{ static_prefix }}/css/chart.css" />
     <link rel="stylesheet" href="{{ static_prefix }}/css/prompt.css" />
-    <link rel="stylesheet" href="{{ static_prefix }}/css/tokens-utilities.css" />
   </head>
+  {#
+    data-tone は、画面のタブの色。殻は差し込む HTML の <body> の属性を外すので、<main> に書く
+    （殻が <body> へ写す。docs/design/2026-12-25-p4-app.md の 1 節）。
+  #}
   <body>
-    {#
-      保存の仕組み（マイグレーション）が未適用のときだけ出す帯。
-      ⚠ 全画面で出す。特定の画面でしか出ないと、その画面を開くまで気づけない。
-      ⚠ 記号（!）を必ず併記する（CLAUDE.md「色だけで状態を示さない」）。
-      migration_notice は app.py が lifespan で入れる Jinja のグローバル。
-      view には載せない——base.html は全ルート共通で、各ルートの view に
-      この項目を足して回ると付け忘れが起きるため。
-    #}
-    {% if migration_notice %}
-    <p class="migration-banner" role="status">
-      {{ ui.system_notice(migration_notice) }}
-    </p>
-    {% endif %}
+    <main class="screen" data-tone="{{ view.frame.tab }}">
+      {# 主役の無い画面は、タブの場面の絵を敷く（parts.css） #}
+      {% if not view.frame.has_hero %}<div class="place" aria-hidden="true"></div>{% endif %}
+      <header class="topbar">
+        {% if view.frame.back_href %}
+        <a class="topbar__back" href="{{ view.frame.back_href }}" data-back aria-label="戻る">‹</a>
+        {% endif %}
+        {# 見出し（h1）は、主役か、画面の題（parts.html の opening）が持つ #}
+        <p class="topbar__title">
+          {%- if view.frame.ticker %}<span class="topbar__ticker">{{ view.frame.ticker }}</span> {% endif -%}
+          <span class="topbar__name">{{ view.frame.title }}</span></p>
+        {% block topbar_end %}
+        {% if view.frame.end_text %}
+        <div class="topbar__end"><span>{{ view.frame.end_text }}</span></div>
+        {% endif %}
+        {% endblock %}
+      </header>
 
-    <main class="scroll-area">{% block content %}{% endblock %}</main>
+      {#
+        保存の仕組み（マイグレーション）が未適用のときだけ出す帯。
+        ⚠ 全画面で出す。特定の画面でしか出ないと、その画面を開くまで気づけない。
+        ⚠ 記号（!）を必ず併記する（CLAUDE.md「色だけで状態を示さない」）。
+        migration_notice は app.py が lifespan で入れる Jinja のグローバル。
+      #}
+      {% if migration_notice %}
+      <p class="migration-banner" role="status">
+        {{ ui.system_notice(migration_notice) }}
+      </p>
+      {% endif %}
 
-    {#
-      ボトムナビは全状態で表示し、操作できるようにする。
-      取得に失敗したときこそ「データ・設定」へ行きたい場面なので、
-      ここを無効化してはいけない。
-    #}
-    <nav class="bottom-nav" aria-label="主要な画面">
-      {% for item in view.nav %}
-      <a
-        class="bottom-nav__item{% if item.is_current %} is-current{% endif %}"
-        href="{{ item.href }}"
-        {% if item.is_current %}aria-current="page"{% endif %}
-      >
-        <span class="bottom-nav__label">{{ item.label }}</span>
-      </a>
-      {% endfor %}
-    </nav>
+      {% block hero %}{% endblock %}
+
+      {# 主役の無い画面は「 sheet--place」 #}
+      <div class="sheet{% block sheet_kind %}{% endblock %}">{% block content %}{% endblock %}</div>
+
+      {# どの画面でも出し、操作できるようにする（取得に失敗したときこそ、ほかの画面へ行きたい） #}
+      <nav class="dock" aria-label="主要な画面">
+        {%- for item in view.frame.nav %}
+        <a{% if item.is_current %} class="is-on" aria-current="page"{% endif %} href="{{ item.href }}">{{ item.label }}</a>
+        {%- endfor %}
+      </nav>
+      <a class="ask{% if view.frame.is_ask %} is-on{% endif %}" href="{{ view.frame.ask_href }}">{{ view.frame.ask_label }}</a>
+    </main>
   </body>
 </html>

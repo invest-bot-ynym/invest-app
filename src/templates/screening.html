@@ -1,147 +1,131 @@
 {% extends "base.html" %}
-{% block title %}銘柄捜査{% endblock %}
-{% block content %}
-<header class="screen-head">
-  <h1 class="screen-head__title">銘柄捜査</h1>
-  {% if view.is_sample %}
-  <p class="screen-head__sample">サンプルデータ</p>
-  {% endif %}
-</header>
-
-{% include "_data_status.html" %}
-
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
 {#
-  出すものと文は Python（view/screening.py）が決める。ここの if は
-  「どの節を描くか」を View のフィールドの有無で見ているだけ。
+  候補の画面（src/view/screening.py の ScreeningView）。出すものと文は Python が決める。
+  ここの if は「どの節を描くか」を View のフィールドの有無で見ているだけ。
+  日本株は案内だけで、主役が無い。
 #}
-<section class="section" data-section="market_tabs">
-  {% with chips = view.tabs, group_label = "市場" %}{% include "partials/link_chips.html" %}{% endwith %}
-</section>
-
-{% if view.jp_notice_text %}
-<section class="section" data-section="jp_notice">
-  <div class="card">
-    <p class="jp-notice">{{ view.jp_notice_text }}</p>
-  </div>
-</section>
-{% else %}
-
-<section class="section" data-section="segment_chips">
-  {% with chips = view.segments, group_label = "枠" %}{% include "partials/link_chips.html" %}{% endwith %}
-</section>
-
-<section class="section" data-section="summary_section">
-  <p class="cand-summary">{{ view.summary_text }}</p>
-  {% if view.limit_text %}
-  <p class="sub">{{ view.limit_text }}</p>
-  {% endif %}
-  {% for note in view.notes %}
-  <p class="sub cand-line" data-section="note">{{ note }}</p>
-  {% endfor %}
-</section>
-
-{% if view.held_lines %}
-<section class="section" data-section="held_section">
-  {% for line in view.held_lines %}
-  <p class="cand-line">{{ line }}</p>
-  {% endfor %}
-</section>
-{% endif %}
+{% block hero %}{% if view.hero %}{{ lead.hero(view.hero) }}{% endif %}{% endblock %}
+{% block topbar_end %}{% if view.hero %}<div class="topbar__end"><span>{{ view.frame.end_text or "" }}</span>{{ lead.topbar_state(view.hero) }}</div>{% endif %}{% endblock %}
+{% block sheet_kind %}{% if not view.hero %} sheet--place{% endif %}{% endblock %}
 
 {% macro candidate(row) %}
-<li class="cand" data-row="{{ row.symbol }}">
-  {% if row.href %}
-  <a class="cand__link tap-row" href="{{ row.href }}">
-    <span class="cand__symbol">{{ row.symbol }}</span>
-    <span class="cand__name">{{ row.name or "" }}</span>
-  </a>
-  {% else %}
-  <p class="cand__link"><span class="cand__symbol">{{ row.symbol }}</span></p>
-  {% endif %}
-  {% if row.value_text %}<p class="cand-line num">{{ row.value_text }}</p>{% endif %}
-  {% if row.new_industry_text %}<p class="cand-line sub">{{ row.new_industry_text }}</p>{% endif %}
-  {% if row.note_text %}<p class="cand-line sub">{{ row.note_text }}</p>{% endif %}
-  {% if row.checks %}
-  <ul class="cand__checks">
-    {% for check in row.checks %}
-    <li><span class="sub">{{ check.name }}</span> <span>{{ check.state_text }}</span></li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-  {% if row.earnings_text %}<p class="cand-line sub num">{{ row.earnings_text }}</p>{% endif %}
-  {% if row.reason_text %}<p class="cand-line">{{ row.reason_text }}</p>{% endif %}
-  {% if row.passed_text %}<p class="cand-line sub">{{ row.passed_text }}</p>{% endif %}
-  {% if row.pass_action %}
-  <form method="post" action="{{ row.pass_action }}">
-    <input type="hidden" name="segment" value="{{ view.segment_value }}" />
-    <button class="btn btn--outline" type="submit">見送る</button>
-  </form>
-  {% endif %}
+<li data-row="{{ row.symbol }}">
+  {% if row.href %}<a class="stock" href="{{ row.href }}">{% else %}<div class="stock">{% endif %}
+    <p class="stock__top">
+      <span class="stock__ticker">{{ row.symbol }}</span>
+      <span class="stock__name">{{ row.name or "" }}</span>
+      <span class="stock__end">{% if row.value_name %}<span class="sr-only">{{ row.value_name }}</span>{% endif %}{{ row.value_text or "" }}{% if row.href %}{{ part.icon("next") }}{% endif %}</span>
+    </p>
+    {% if row.coverage_text %}<p class="part__more">{{ row.coverage_text }}</p>{% endif %}
+    {% if row.new_industry_text %}<p class="stock__line">{{ row.new_industry_text }}</p>{% endif %}
+    {% if row.issues %}<p class="stock__line">{% for issue in row.issues %}<span class="issue">{{ issue }}</span>{% endfor %}</p>{% endif %}
+    {% if row.note_text %}<p class="part__more">{{ row.note_text }}</p>{% endif %}
+    {% if row.earnings_text %}<p class="part__more">{{ row.earnings_text }}</p>{% endif %}
+    {% if row.reason_text %}<p class="stock__line">{{ row.reason_text }}</p>{% endif %}
+    {% if row.passed_text %}<p class="part__more">{{ row.passed_text }}</p>{% endif %}
+  {% if row.href %}</a>{% else %}</div>{% endif %}
 </li>
 {% endmacro %}
 
+{% block content %}
+{% if view.jp_notice_text %}
+{{ part.opening("日本株", view.jp_notice_text) }}
+<section class="part" data-section="jp_notice">
+  <div class="acts">{{ part.go(view.other_market.href, view.other_market.label, view.other_market_note, "list") }}</div>
+</section>
+{% else %}
+{% if view.is_sample %}<p class="part part--tight part__more">サンプルデータ</p>{% endif %}
+
+<div class="part part--tight" data-section="segment_chips">
+  {{ part.pick(view.segments, "枠") }}
+</div>
+
+{% include "_data_status.html" %}
+
 {% if view.rows %}
-<section class="section" data-section="results_section">
-  <p class="sub">{{ view.order_text }}</p>
-  <ul class="cand-list">
+<section class="part" data-section="results_section">
+  {{ part.title("候補", end=view.order_text) }}
+  <ul>
     {% for row in view.rows %}{{ candidate(row) }}{% endfor %}
   </ul>
 </section>
 {% endif %}
 
-{% if view.overextended %}
-<section class="section" data-section="overextended_section">
-  <details class="card">
-    <summary class="sub">{{ view.overextended_heading }}</summary>
-    <ul class="cand-list">
-      {% for row in view.overextended %}{{ candidate(row) }}{% endfor %}
-    </ul>
-  </details>
+<section class="part" data-section="summary_section">
+  {% if view.rebound_text %}<p class="part__line" data-section="note">{{ view.rebound_text }}</p>{% endif %}
+  {% if view.limit_text %}<p class="part__more">{{ view.limit_text }}</p>{% endif %}
+  <p class="part__more" data-section="note">{{ view.caution_text }}</p>
+</section>
+
+{% if view.held_bars or view.held_note %}
+<section class="part" data-section="held_section">
+  {{ part.title("今の銘柄") }}
+  {% if view.held_bars %}
+  <p class="part__name">対 S&amp;P 500</p>
+  {{ part.pair(view.held_bars) }}
+  {% endif %}
+  {% if view.held_note %}<p class="part__more">{{ view.held_note }}</p>{% endif %}
 </section>
 {% endif %}
 
-<section class="section" data-section="unknown_section">
-  <details class="card">
-    <summary class="sub">{{ view.unknown.heading }}</summary>
-    {% if view.unknown.stock_text %}
-    <p class="cand-line">{{ view.unknown.stock_text }}</p>
-    {% endif %}
-    <ul class="cand-list">
-      {% for stock in view.unknown.stocks %}
-      <li class="cand" data-unknown-row="{{ stock.symbol }}">
-        {% if stock.href %}
-        <a class="cand__link tap-row" href="{{ stock.href }}"><span class="cand__symbol">{{ stock.symbol }}</span></a>
-        {% else %}
-        <p class="cand__link"><span class="cand__symbol">{{ stock.symbol }}</span></p>
-        {% endif %}
-        <p class="cand-line sub">{{ stock.conditions_text }}</p>
-        {% if stock.note_text %}
-        <p class="cand-line sub">{{ stock.note_text }}</p>
-        {% endif %}
-      </li>
-      {% endfor %}
-    </ul>
-    <p class="cand-line">{{ view.unknown.company_text }}</p>
-    {% for reason in view.unknown.reasons %}
-    <p class="cand-line sub num">{{ reason }}</p>
-    {% endfor %}
-    {% if view.unknown.note_text %}
-    <p class="cand-line sub">{{ view.unknown.note_text }}</p>
-    {% endif %}
-  </details>
-</section>
+<div class="part folds">
+  {% if view.overextended %}
+  <section data-section="overextended_section">
+    <details class="open">
+      <summary>{{ view.overextended_heading }}</summary>
+      <div>
+        <p class="part__more">右の値は {{ view.value_name }} です</p>
+        <ul>
+          {% for row in view.overextended %}{{ candidate(row) }}{% endfor %}
+        </ul>
+      </div>
+    </details>
+  </section>
+  {% endif %}
 
-<section class="section" data-section="rules_section">
-  <details class="card">
-    <summary class="sub">条件の決まり</summary>
-    {% for rule in view.rules %}
-    <p class="cand-line">{{ rule.name }}</p>
-    <p class="cand-line sub">{{ rule.text }}</p>
-    {% endfor %}
-  </details>
-</section>
+  {% if view.unknown %}
+  <section data-section="unknown_section">
+    <details class="open">
+      <summary>{{ view.unknown.heading }}</summary>
+      <div>
+        {% if view.unknown.stock_text %}<p class="part__line">{{ view.unknown.stock_text }}</p>{% endif %}
+        <ul>
+          {% for stock in view.unknown.stocks %}
+          <li data-unknown-row="{{ stock.symbol }}">
+            {% if stock.href %}<a class="goes" href="{{ stock.href }}">{% else %}<div class="goes">{% endif %}
+              <span class="goes__text"><b>{{ stock.symbol }}</b><small class="part__more">{{ stock.conditions_text }}{% if stock.note_text %}・{{ stock.note_text }}{% endif %}</small></span>
+              {% if stock.href %}{{ part.icon("next") }}{% endif %}
+            {% if stock.href %}</a>{% else %}</div>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        <p class="part__line">{{ view.unknown.company_text }}</p>
+        {% for reason in view.unknown.reasons %}
+        <p class="part__more">{{ reason }}</p>
+        {% endfor %}
+        {% if view.unknown.note_text %}<p class="part__more">{{ view.unknown.note_text }}</p>{% endif %}
+      </div>
+    </details>
+  </section>
+  {% endif %}
 
-<section class="section" data-section="data_source_section">
+  <section data-section="rules_section">
+    <details class="open">
+      <summary>条件の決まり</summary>
+      <div>
+        {% for rule in view.rules %}
+        <p class="part__name">{{ rule.name }}</p>
+        <p class="part__more">{{ rule.text }}</p>
+        {% endfor %}
+      </div>
+    </details>
+  </section>
+</div>
+
+<section class="part" data-section="market_tabs">
+  <div class="acts">{{ part.go(view.other_market.href, view.other_market.label, view.other_market_note, "list") }}</div>
   {% include "_data_source.html" %}
 </section>
 {% endif %}

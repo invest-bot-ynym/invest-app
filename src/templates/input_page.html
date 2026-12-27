@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% import "macros/parts.html" as part %}
+{#
+  銘柄ごとの入力（src/view/inputs.py の InputPageView）。形は docs/design/2026-12-25-p4-parts.md の 3-8。
+  打ち込む欄への入口はここに集める。行の順と値は Python が決める。
+#}
+{% block title %}{{ view.ticker }} 入力{% endblock %}
+{% block sheet_kind %} sheet--place{% endblock %}
+
+{% macro row_body(row) %}
+<span class="goes__text">{{ row.name }}{% if row.line %}<small>{{ row.line }}</small>{% endif %}</span>
+<span class="goes__value{% if row.is_missing %} is-missing{% endif %}">{% if row.is_missing %}<i aria-hidden="true">?</i> {% endif %}{{ row.value }}</span>
+{% endmacro %}
+
+{% block content %}
+{{ part.opening("入力", ("? " if view.is_missing else "") ~ view.line) }}
+{{ part.saved(view.saved_text) }}
+<section class="part" data-section="inputs">
+  {% for row in view.rows %}
+  {% if row.href %}
+  <a class="goes" href="{{ row.href }}" data-input="{{ row.key }}">{{ row_body(row) }}{{ part.icon("next") }}</a>
+  {% else %}
+  <div class="goes" data-input="{{ row.key }}">{{ row_body(row) }}</div>
+  {% endif %}
+  {% endfor %}
+</section>
+
+<section class="part" data-section="records">
+  {{ part.title("新しい入力") }}
+  <div class="acts">
+    {% for item in view.records %}{{ part.go(item.href, item.text, item.line, item.icon) }}{% endfor %}
+  </div>
+</section>
+
+<div class="part">
+  <details class="open" data-section="undo_and_delete">
+    <summary>{% if view.undos %}取り消しと削除{% else %}銘柄の削除{% endif %}</summary>
+    <div class="acts">
+      {% for undo in view.undos %}
+      <form method="post" action="{{ undo.action }}">
+        {% for name, value in undo.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}" />{% endfor %}
+        {{ part.do(undo.text, undo.line, "undo") }}
+      </form>
+      {% endfor %}
+      {{ part.go(view.delete_path, "銘柄の削除", "消えるものを確かめてから消します", "trash") }}
+    </div>
+  </details>
+</div>
+{% endblock %}

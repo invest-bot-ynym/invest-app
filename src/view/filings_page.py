@@ -19,9 +19,9 @@ from src.market.filing_documents import FilingDocument
 from src.market.sec_daily.filings_8k import item_labels
 from src.storage.filing_memos_repo import StoredMemo
 from src.view import format as fmt
-from src.view.holding_detail import FILING_NO_ITEMS, FILING_UNKNOWN_ITEMS
-from src.view.nav import build_nav
-from src.view.sections import NavItem
+from src.view.nav import FrameView, Tab, prompt_href
+from src.view.prompt_page import today_jst, when_text
+from src.view.signal_evidence import FILING_NO_ITEMS, FILING_UNKNOWN_ITEMS
 
 MEMO_MAX = 1000
 PLACE_MAX = 200
@@ -57,6 +57,7 @@ class RejectedMemo:
 @dataclass(frozen=True)
 class DocumentView:
     label: str
+    filed_text: str
     detail: str | None  # 8-K の項目の名前
     href: str
     is_selected: bool
@@ -103,7 +104,7 @@ class FilingsPageView:
 
     ticker: str
     name: str
-    nav: tuple[NavItem, ...]
+    frame: FrameView
     back_href: str
     etf_text: str | None
     empty_text: str | None
@@ -115,8 +116,21 @@ class FilingsPageView:
     saved_text: str | None
 
 
-def _document_label(document: FilingDocument) -> str:
-    return f"{document.form} {fmt.ymd(document.filed)} 提出"
+_FORM_NAMES = {
+    "10-K": "年の決算書（10-K）",
+    "10-Q": "四半期の決算書（10-Q）",
+    "8-K": "会社の発表（8-K）",
+    "8-K/A": "会社の発表の訂正（8-K/A）",
+}
+
+
+def _form_name(form: str) -> str:
+    return _FORM_NAMES.get(form, form)
+
+
+def _filed_text(filed: date, today: date) -> str:
+    year = "" if filed.year == today.year else f"{filed.year}年"
+    return f"{year}{fmt.month_day(filed)}"
 
 
 def _detail(document: FilingDocument) -> str | None:
@@ -127,15 +141,21 @@ def _detail(document: FilingDocument) -> str | None:
     return "・".join(item_labels(document.items)) or FILING_NO_ITEMS
 
 
-def _saved_text(memos: Sequence[StoredMemo], accn: str, question_key: str) -> str | None:
+def _saved_text(
+    memos: Sequence[StoredMemo], accn: str, question_key: str, today: date
+) -> str | None:
     saved = [m.created_at for m in memos if (m.accn, m.question_key) == (accn, question_key)]
     if not saved:
         return None
-    return f"✓ 保存済み（{len(saved)} 件・{fmt.ymd_hm(max(saved))}）。下の「資料メモ」で読めます"
+    return f"✓ 保存済み（{len(saved)} 件・{when_text(max(saved), today=today)}）。下の「メモ」で読めます"
 
 
 def _questions(
-    segment: Segment, document: FilingDocument, memos: Sequence[StoredMemo], rejected: RejectedMemo | None
+    segment: Segment,
+    document: FilingDocument,
+    memos: Sequence[StoredMemo],
+    rejected: RejectedMemo | None,
+    today: date,
 ) -> tuple[QuestionView, ...]:
     questions = list(questions_for(segment, document.form))
     if rejected is not None and rejected.question_key not in {q.key for q in questions}:
@@ -150,7 +170,7 @@ def _questions(
             QuestionView(
                 key=question.key,
                 text=question.text,
-                saved_text=_saved_text(memos, document.accn, question.key),
+                saved_text=_saved_text(memos, document.accn, question.key, today),
                 copy_text=question_text(question),
                 memo_text="" if kept is None else kept.memo_text,
                 place="" if kept is None else kept.place,
@@ -160,19 +180,19 @@ def _questions(
     return tuple(views)
 
 
-def _memo(ticker: str, memo: StoredMemo, in_prompt: bool) -> MemoView:
+def _memo(ticker: str, memo: StoredMemo, in_prompt: bool, today: date) -> MemoView:
     base = f"/holdings/{ticker}/filings/memos/{memo.id}"
     used = memo.use_in_prompt
     return MemoView(
-        title=f"{memo.form} {fmt.ymd(memo.filed)} 提出",
+        title=f"{_form_name(memo.form)}・{_filed_text(memo.filed, today)}",
         question=question_label(memo.question_key) or memo.question_key,
         text=memo.memo_text,
         place=memo.place,
-        use_text=f"AI への本文に入れる: {'入れている' if used else '入れていない'}",
-        next_text="次の本文に入ります" if in_prompt else None,
+        use_text=f"AI に渡す文に{'入れています' if used else '入れていません'}",
+        next_text="次に作る文に入ります" if in_prompt else None,
         use_action=f"{base}/use",
         use_value="0" if used else "1",
-        use_button="本文に入れない" if used else "本文に入れる",
+        use_button="AI に渡す文から外す" if used else "AI に渡す文に入れる",
         delete_action=f"{base}/delete",
     )
 
@@ -190,21 +210,30 @@ def build_filings_page(
     doc: str | None = None,
     rejected: RejectedMemo | None = None,
     registered: bool = False,
+    today: date | None = None,
 ) -> FilingsPageView:
     """`doc` は選んだ書類の番号。一覧に無ければ先頭（10-K、無ければ 10-Q、無ければ新しい 8-K）を選ぶ。"""
+    day = today or today_jst()
     if is_etf:
         documents, memos = (), ()
     selected = next((d for d in documents if d.accn == doc), documents[0] if documents else None)
     return FilingsPageView(
         ticker=ticker,
         name=name,
-        nav=build_nav("/holdings" if is_holding else "/screening"),
+        frame=FrameView(
+            Tab.STOCKS if is_holding else Tab.PICKS,
+            "決算の資料",
+            back_href=f"/holdings/{ticker}",
+            ticker=ticker,
+            ask_href=prompt_href(ticker, is_etf=is_etf),
+        ),
         back_href=f"/holdings/{ticker}",
         etf_text=ETF_TEXT if is_etf else None,
         empty_text=None if documents else NO_DOCUMENTS_TEXT,
         documents=tuple(
             DocumentView(
-                label=_document_label(d),
+                label=_form_name(d.form),
+                filed_text=f"{_filed_text(d.filed, day)} 提出",
                 detail=_detail(d),
                 href=f"/holdings/{ticker}/filings?doc={d.accn}",
                 is_selected=selected is not None and d.accn == selected.accn,
@@ -214,7 +243,7 @@ def build_filings_page(
         selected=None
         if selected is None
         else SelectedView(
-            label=_document_label(selected),
+            label=f"{_form_name(selected.form)}・{_filed_text(selected.filed, day)}",
             form=selected.form,
             filed=selected.filed.isoformat(),
             accn=selected.accn,
@@ -222,7 +251,9 @@ def build_filings_page(
             index_url=selected.index_url,
         ),
         memo_action=f"/holdings/{ticker}/filings/memos",
-        questions=() if selected is None else _questions(segment, selected, memos, rejected),
-        memos=tuple(_memo(ticker, memo, memo.id in prompt_memo_ids) for memo in memos),
+        questions=()
+        if selected is None
+        else _questions(segment, selected, memos, rejected, day),
+        memos=tuple(_memo(ticker, memo, memo.id in prompt_memo_ids, day) for memo in memos),
         saved_text=REGISTERED_TEXT if registered else None,
     )

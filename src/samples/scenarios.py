@@ -166,7 +166,7 @@ def _txn() -> Holding:
 
 
 def _acme() -> Holding:
-    """育成戦略（MULTIBAGGER）の保有銘柄。架空のティッカー・架空の企業。
+    """育成戦略（MULTIBAGGER）の持っている銘柄。架空のティッカー・架空の企業。
 
     チップ3種類（長期保有・乗換戦略・育成戦略）を normal シナリオで並べて
     確認できるようにするために足す（設計書 3-4）。
@@ -375,7 +375,7 @@ def get_scenario(name: str) -> PortfolioSnapshot:
     return SCENARIOS[name]()
 
 
-# --- 保有・候補画面（/holdings）のサンプル ----------------------------------------
+# --- 銘柄の一覧の画面（/holdings）のサンプル ---------------------------------------
 # すべて架空の値（docs/design/SAMPLE_DATA.md）。実データを混ぜないこと。
 
 HOLDINGS_DEFAULT_SCENARIO = "normal"
@@ -397,7 +397,6 @@ class _CandidateOverrides(TypedDict, total=False):
     planned_segment: Segment
     category_label: str
     price: Decimal | None
-    target_buy_price: Decimal | None
     dividend_yield: Decimal | None
     analysis: Analysis | None
     missing_notes: tuple[str, ...]
@@ -418,7 +417,6 @@ def _ko(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         planned_segment=Segment.CORE,
         category_label="長期保有・高配当個別株",
         price=Decimal("64.20"),
-        target_buy_price=Decimal("60.00"),
         dividend_yield=Decimal("3.1"),
         analysis=Analysis(last_analyzed=date(2026, 7, 18), has_previous=False),
     )
@@ -433,7 +431,6 @@ def _msft(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         planned_segment=Segment.MULTIBAGGER,
         category_label="育成戦略・成長株",
         price=Decimal("412.00"),
-        target_buy_price=Decimal("380.00"),
         dividend_yield=Decimal("0.7"),
         analysis=Analysis(last_analyzed=date(2026, 7, 21), has_previous=False),
     )
@@ -448,7 +445,6 @@ def _jnj(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         planned_segment=Segment.CORE,
         category_label="長期保有・高配当個別株",
         price=Decimal("158.40"),
-        target_buy_price=Decimal("150.00"),
         dividend_yield=Decimal("3.4"),
         analysis=None,  # 未分析
     )
@@ -463,7 +459,6 @@ def _schd(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         planned_segment=Segment.CORE,
         category_label="長期保有・配当ETF",
         price=Decimal("82.10"),
-        target_buy_price=Decimal("78.00"),
         dividend_yield=Decimal("3.6"),
         analysis=Analysis(last_analyzed=None, has_previous=False),  # 分析日不明
     )
@@ -512,27 +507,15 @@ def _list_candidates_only() -> PortfolioSnapshot:
 
 
 def _list_missing() -> PortfolioSnapshot:
-    """並べ替えで末尾に行くものを、保有にも候補にも入れておく。"""
+    """値の欠けた銘柄を、保有にも候補にも入れておく。"""
     return _list_base(
         holdings=(_pfe(), _without_close(_vti()), _txn()),
         candidates=(
             _ko(),
-            _msft(target_buy_price=None),
+            _msft(),
             _jnj(dividend_yield=None),
             _schd(price=None),
         ),
-    )
-
-
-def _list_reached() -> PortfolioSnapshot:
-    """想定買値に到達した候補を含む。KO が買値を下回っている。"""
-    return _list_base(
-        candidates=(
-            _ko(price=Decimal("57.30")),  # 想定買値 60.00 を下回った
-            _msft(),
-            _jnj(),
-            _schd(),
-        )
     )
 
 
@@ -554,7 +537,6 @@ HOLDINGS_SCENARIOS: dict[str, Callable[[], PortfolioSnapshot]] = {
     "holdings_only": _list_holdings_only,
     "candidates_only": _list_candidates_only,
     "missing": _list_missing,
-    "reached": _list_reached,
     "candidates_unreadable": _list_candidates_unreadable,
     "candidates_unreadable_no_holdings": _list_candidates_unreadable_no_holdings,
 }

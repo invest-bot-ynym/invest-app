@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% import "macros/parts.html" as part %}
+{# AI の開き先の入力（src/view/ai_links_form.py の AiLinksView）。 #}
+{% block sheet_kind %} sheet--place{% endblock %}
+{% block content %}
+{{ part.opening("AI の開き先", "専用のプロジェクトの URL を入れます。空なら、ふつうのチャットが開きます") }}
+<form class="part" method="post" action="/system/ai-links" data-section="ai_links_form">
+  {% for field in view.fields %}
+  <div class="write">
+    <label for="{{ field.key }}">{{ field.label }}</label>
+    <div class="write__box"><input id="{{ field.key }}" name="{{ field.key }}" inputmode="url" autocomplete="off" placeholder="{{ field.example }}" value="{{ field.value }}" /></div>
+    {{ part.wrong(field.error, field.key ~ "_error") }}
+  </div>
+  {% endfor %}
+  <div class="write">
+    <h2 class="part__name">Gemini</h2>
+    <p class="write__help">スキル「株投資用」が、どのチャットでも働きます。働かないときは、文の頭で / を打って選びます</p>
+  </div>
+  <button class="main" type="submit">保存する</button>
+  <div class="acts">{{ part.cancel("/system") }}</div>
+</form>
+{% endblock %}

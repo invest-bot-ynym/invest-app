@@ -4,6 +4,7 @@
 """
 
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -13,7 +14,7 @@ from typing import Any
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
-from src.analysis.signals import SignalKind
+from src.analysis.signals import SignalKind, SignalState
 from src.storage.models import DailyEvaluation, Instrument, SignalEvent
 
 # 比率の文字列の小数の桁（`company_materials` の材料の比率と同じ）
@@ -68,6 +69,16 @@ class StoredEvent:
     id: int | None = None
 
 
+@dataclass(frozen=True)
+class PriceDay:
+    """判定の 1 行のうち、株価の列だけ。値はマイクロ単位の整数。"""
+
+    day: date
+    close: int
+    entry_value: int | None
+    high_date: date | None
+
+
 def _dump(value: Mapping[str, Any]) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
@@ -80,6 +91,45 @@ def _load(text: str, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise ValueError(f"{where} の JSON が辞書でない")
     return value
+
+
+_SIGNAL_STATES = frozenset(state.value for state in SignalState)
+# 根拠のうち、画面が数として読む鍵と、`src/analysis/signals.py` がその値を書く形（指数・分数・NaN は書かない）
+_NUMBER_KEYS = frozenset(
+    "close line high entry_value level held_days limit gap share_change share_pct dps revenue_growth"
+    " revenue_growth_prior baseline_revenue_growth gross_margin baseline_gross_margin".split()
+)
+_NUMBER = re.compile(r"-?[0-9]{1,15}(\.[0-9]{1,6})?")
+
+
+def _as_written(key: str, value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    if key == "diffs":  # 数を「,」でつないだもの。分からない回は空
+        return all(not part or _NUMBER.fullmatch(part) for part in value.split(","))
+    return key not in _NUMBER_KEYS or _NUMBER.fullmatch(value) is not None
+
+
+def _evidence(raw: Mapping[str, Any]) -> dict[str, str]:
+    """根拠の値。書いた形でないものは落とす（画面は「値が無い」として扱う）。"""
+    return {key: value for key, value in raw.items() if _as_written(key, value)}
+
+
+def _signals(text: str, where: str) -> dict[str, Any]:
+    """合図の JSON。種別 1 つの形か値だけが壊れていれば、その種別を None にする（画面では「判定できない」になる）。"""
+
+    def usable(raw: object) -> bool:
+        if not isinstance(raw, dict):
+            return False
+        state, evidence = raw.get("state"), raw.get("evidence", {})
+        return (
+            isinstance(state, str)
+            and state in _SIGNAL_STATES
+            and isinstance(evidence, dict)
+            and _evidence(evidence) == evidence
+        )
+
+    return {kind: raw if usable(raw) else None for kind, raw in _load(text, where).items()}
 
 
 def _ratio_text(value: Fraction | None) -> str | None:
@@ -114,7 +164,7 @@ def _evaluation(row: DailyEvaluation) -> StoredEvaluation:
         entry_value_micros=row.entry_value_micros,
         high_micros=row.high_micros,
         high_date=row.high_date,
-        signals=_load(row.signals, f"daily_evaluations の id={row.id} の signals"),
+        signals=_signals(row.signals, f"daily_evaluations の id={row.id} の signals"),
         rules_version=row.rules_version,
         settings_source=row.settings_source,
         materials_accepted=row.materials_accepted,
@@ -140,7 +190,7 @@ def _event(row: SignalEvent) -> StoredEvent:
         basis_key=row.basis_key,
         basis_accepted=row.basis_accepted,
         dividend_change=_ratio(row.dividend_change, f"{where} dividend_change"),
-        evidence=_load(row.evidence, f"{where} evidence"),
+        evidence=_evidence(_load(row.evidence, f"{where} evidence")),
         resolved_on=row.resolved_on,
         decision=row.decision,
         decided_at=row.decided_at,
@@ -175,6 +225,21 @@ def evaluation_on_or_before(
         .limit(1)
     ).first()
     return None if row is None else _evaluation(row)
+
+
+def price_days(session: Session, instrument_id: int, run_no: int) -> tuple[PriceDay, ...]:
+    """その回の全部の行の株価。新しい順。合図の JSON は読まない。"""
+    rows = session.execute(
+        select(
+            DailyEvaluation.trade_date,
+            DailyEvaluation.close_micros,
+            DailyEvaluation.entry_value_micros,
+            DailyEvaluation.high_date,
+        )
+        .where(DailyEvaluation.instrument_id == instrument_id, DailyEvaluation.run_no == run_no)
+        .order_by(DailyEvaluation.trade_date.desc())
+    )
+    return tuple(PriceDay(*row) for row in rows)
 
 
 def save_evaluation(session: Session, row: StoredEvaluation) -> None:

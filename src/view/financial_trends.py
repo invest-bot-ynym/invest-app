@@ -24,18 +24,16 @@ from src.scoring.fy_series import (
 )
 from src.view import format as fmt
 
-_LEAD = (
-    "通年（FY）の決算を最大5期。表示した時点で提出済みの決算書の値で、"
-    "修正があれば修正後の値です。金額は米ドル（売上・FCF のグラフの目盛りは億ドル）。"
-)
+_LEAD = "年ごとの決算を最大 5 期。金額は米ドル"
+_ROWS_NOTE = "修正された決算は、修正後の値です。図の金額の目盛りは億ドル"
 _ETF_TEXT = "ETF には企業の業績（売上・利益）を当てません。"
 _NO_DATA_NOTE = "? データ不足（この銘柄の財務データがありません）"
 _NO_TAG_TEXT = "採用タグ: なし"
 
-_TITLE_REVENUE = "売上"
+_TITLE_REVENUE = "売上高"
 _TITLE_MARGIN = "営業利益率"
-_TITLE_EPS = "EPS（希薄化後）"
-_TITLE_FCF = "FCF（営業CF − 設備投資）"
+_TITLE_EPS = "1 株利益"
+_TITLE_FCF = "フリーキャッシュフロー"
 
 _NOTE_BY_REASON = {
     REASON_NO_FYE: "? データ不足（決算期末を決められません）",
@@ -61,7 +59,7 @@ class FinancialRowView:
 class FinancialChartView:
     """業績推移の指標1つ分（売上・営業利益率・EPS・FCF のどれか）。"""
 
-    title: str             # "売上" / "営業利益率" / "EPS（希薄化後）" / "FCF（営業CF − 設備投資）"
+    title: str             # "売上高" / "営業利益率" / "1 株利益" / "フリーキャッシュフロー"
     svg: Markup | None
     note: str | None       # 描けないときの理由の文
     rows: tuple[FinancialRowView, ...]   # 新しい順
@@ -75,6 +73,15 @@ class FinancialTrendsView:
     charts: tuple[FinancialChartView, ...]   # ETF のときは空
     lead: str
     etf_text: str | None
+    rows_note: str = _ROWS_NOTE  # 数値の表の前に添える文
+
+    @property
+    def shared_note(self) -> str | None:
+        """どの指標も同じ理由で描けないときの、1 回だけ出す理由。"""
+        notes = {chart.note for chart in self.charts if chart.svg is None}
+        if len(notes) != 1 or any(chart.svg or chart.rows for chart in self.charts):
+            return None
+        return notes.pop()
 
 
 def build_financial_trends(trends: FinancialTrends | None, *, is_etf: bool) -> FinancialTrendsView:

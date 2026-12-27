@@ -1,65 +1,59 @@
 {% extends "base.html" %}
-{% import "macros/ui.html" as ui %}
-{% block title %}保有・候補{% endblock %}
-{% block content %}
-<header class="screen-head">
-  <h1 class="screen-head__title">保有・候補</h1>
-  {% if view.updated_at_text %}
-  <p class="screen-head__updated num">最終更新 {{ view.updated_at_text }}</p>
-  {% endif %}
-  {% if view.is_sample %}
-  <p class="screen-head__sample">サンプルデータ</p>
-  {% endif %}
-</header>
-
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
 {#
-  出すものは Python（domain/list_state.py）が決める。ここに基本状態の
-  分岐を増やさないこと。下の if は「どの節を描くか」だけを見ている。
+  銘柄の一覧（src/view/holdings.py の HoldingsView）。形は docs/design/2026-12-23-p4-gauge.md の 3-3。
+  1 枚の canvas に、行ごとのゲージ（row__gauge）を描き、頁と一緒に流す。合図のある行だけ高くする。
 #}
-{% if view.show_skeleton %}
-{% include "partials/skeleton.html" %}
+{% block hero %}
+{% if view.hero %}{{ lead.hero(view.hero) }}{% else %}
+<section class="hero hero--rows" data-section="holdings_section" data-scene="gauge" data-view="rows" data-play="none">
+  <h1 class="hero__head">{{ view.frame.title }}</h1>
+  {% for group in view.groups %}
+  <section class="rows">
+    <h2><b>{{ group.label }}</b>{% if group.day_text %}<span>{{ group.day_text }}</span>{% endif %}</h2>
+    {% for row in group.rows %}
+    <a class="row{% if row.is_alert %} row--alert{% endif %}" href="{{ row.href }}">
+      <span class="row__top"><b class="row__ticker">{{ row.ticker }}</b><span class="state{% if row.is_alert %} is-alert{% endif %}">{% if row.symbol %}<i aria-hidden="true">{{ row.symbol }}</i>{% endif %}{{ row.word }}</span><span class="row__pct"><small>買値比</small>{{ part.pct(row.pct) }}</span></span>
+      <span class="row__sub"><span class="row__name">{% if row.signal_name %}<b class="row__why">{{ row.signal_name }}</b>{% endif %}<small>{{ row.name }}</small></span><span class="row__high">{% if not group.day_text %}{{ row.day_text }}{% elif row.high_pct.direction != "missing" %}高値比 {{ row.high_pct.text }}{% endif %}</span></span>
+      <span class="row__gauge" {{ lead.gauge_data(row.gauge) }}></span>
+    </a>
+    {% endfor %}
+  </section>
+  {% endfor %}
+</section>
 {% endif %}
-
-{% if view.error %}
-{% include "partials/error_card.html" %}
-{% endif %}
-
-{% if view.empty %}
-{% include "partials/empty_card.html" %}
-{% endif %}
-
-{% if view.holdings %}
-{% set section = view.holdings %}
-<section class="section" data-section="holdings_section">
-  {{ ui.section_head("保有銘柄", section.count_text, "num", "EXHIBIT") }}
-  {% with industry_lines = section.industry_lines %}{% include "partials/industry_notes.html" %}{% endwith %}
-  {% if section.chips %}
-    {% with chips = section.chips %}{% include "partials/sort_chips.html" %}{% endwith %}
-  {% endif %}
-  {% if section.empty %}
-    {% with empty = section.empty %}{% include "partials/section_empty.html" %}{% endwith %}
-  {% endif %}
-  {% include "partials/holding_rows.html" %}
+{% endblock %}
+{% block sheet_kind %}{% endblock %}
+{% block content %}
+{% if view.error_items %}
+<section class="part" data-section="error_card">
+  {{ part.title("読めなかったもの") }}
+  {% for item in view.error_items %}<p class="part__line">{{ item }}</p>{% endfor %}
 </section>
 {% endif %}
 
-{% if view.candidates %}
-{% set section = view.candidates %}
-<section class="section" data-section="candidates_section">
-  {{ ui.section_head("要調査銘柄", section.count_text, "num", "WATCHLIST") }}
-  {% if section.chips %}
-    {% with chips = section.chips %}{% include "partials/sort_chips.html" %}{% endwith %}
-  {% endif %}
-  {% if section.empty %}
-    {% with empty = section.empty %}{% include "partials/section_empty.html" %}{% endwith %}
-  {% endif %}
-  {% if section.unreadable %}
-  <div class="card section-unreadable" data-section="candidates_unreadable">
-    {{ ui.status_badge(section.unreadable.badge) }}
-    <p class="section-unreadable__message">{{ section.unreadable.message }}</p>
-  </div>
-  {% endif %}
-  {% include "partials/candidate_rows.html" %}
+{% if view.notes %}
+<section class="part" data-section="same_industry">
+  {{ part.title("注意点", symbol="!", alert=true) }}
+  {% for note in view.notes %}<p class="part__line">{{ note }}</p>{% endfor %}
 </section>
 {% endif %}
+
+{% if view.candidates or view.candidates_error %}
+<section class="part" data-section="candidates_section">
+  {{ part.title("登録した候補") }}
+  {% if view.candidates_error %}<p class="part__line"><span aria-hidden="true">?</span> {{ view.candidates_error }}</p>{% endif %}
+  {% for item in view.candidates %}
+  <a class="goes" href="{{ item.href }}"><b class="goes__ticker">{{ item.ticker }}</b><span class="goes__text"><small>{{ item.name }}</small></span><span class="goes__end">{{ item.segment }}</span>{{ part.icon("next") }}</a>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if not view.hero %}
+<section class="part" data-section="operations">
+  <div class="acts">{{ part.go("/settings/instruments/new/holding", "銘柄を登録する", "買った銘柄を足すと、合図を判定します", "add") }}</div>
+</section>
+{% endif %}
+{% if view.is_sample %}<p class="part__more source">すべて架空のサンプルデータです</p>{% endif %}
 {% endblock %}

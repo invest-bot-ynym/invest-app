@@ -27,6 +27,13 @@ SEGMENT_LABEL: dict[Segment, str] = {
     Segment.MULTIBAGGER: "育成戦略",
 }
 
+# 枠を選ぶ行に添える役割の 1 行
+SEGMENT_ROLE: dict[Segment, str] = {
+    Segment.CORE: "配当を受け取りながら、長く持つ",
+    Segment.ROTATION: "強い 1 銘柄に乗り換えていく",
+    Segment.MULTIBAGGER: "大きく伸びる会社を、長い目で持つ",
+}
+
 # 候補の一覧と、候補について AI に渡す本文に、必ず添える断り
 PROVISIONAL_CAUTION = "この条件の値は仮で、過去のデータでは確かめていません"
 SEGMENT_CAUTION: dict[Segment, str] = {
@@ -35,7 +42,7 @@ SEGMENT_CAUTION: dict[Segment, str] = {
     Segment.MULTIBAGGER: "これは 10 倍になった銘柄に共通していた特徴で、事前に当てる力は確かめられていません",
 }
 
-# 持っていない銘柄の画面のボタンで候補に登録して移った先（資料を読む・仮説を作る・AI に聞く）に出す知らせ
+# 持っていない銘柄の画面のボタンで候補に登録して移った先（決算の資料・仮説・AI 解説）に出す知らせ
 REGISTERED_TEXT = "候補に登録しました"
 
 # 買値の出どころの表示名。約定以外は「参考」の印を付け、実際に買った値段と見分けられるようにする
@@ -46,39 +53,36 @@ ENTRY_PRICE_SOURCE_LABEL: dict[EntryPriceSource, str] = {
     EntryPriceSource.UNKNOWN: "不明（参考）",
 }
 
-# 明朝の見出し（`.screen-head__title`）に出る文言。
-# ⚠ ここへ集めるのは、見出し用フォントのサブセットが拾える場所を1つに保つため。
-# ルート（app.py）へ直接書くと `tools/subset_font.py` の収集先から外れ、
-# **その文言だけ豆腐（□）になる**（2026-09-10 の再レビューで判明）。
+# 登録・編集の画面の見出し
 INSTRUMENT_FORM_TITLE: dict[str, str] = {
-    "new_holding": "銘柄を登録する",
-    "new_candidate": "要調査銘柄を追加する",
-    "edit_holding": "銘柄を編集する",
-    "edit_candidate": "要調査銘柄を編集する",
+    "new_holding": "銘柄の登録",
+    "new_candidate": "候補の登録",
+    "edit_holding": "銘柄の編集",
+    "edit_candidate": "候補の編集",
 }
 
 
 def compare_title(held: str, other: str) -> str:
-    """2 銘柄の比べの画面の見出し（これも見出し用フォントの対象）。"""
+    """2 銘柄の比べの画面の見出し。"""
     return f"{held} と {other}"
 
 
-# 持っている銘柄の操作の画面の見出し（これも見出し用フォントの対象）
+# 保有銘柄の操作の画面の見出し
 POSITION_TITLE: dict[str, str] = {
-    "sold": "全部売った",
-    "segment": "枠を付け替える",
-    "hold": "持ち始める",
+    "sold": "売却の記録",
+    "segment": "枠の変更",
+    "hold": "購入の記録",
     "undo_sold": "売却の取り消し",
-    "undo_segment": "付け替えの取り消し",
+    "undo_segment": "枠の変更の取り消し",
 }
 
 SIGNAL_KIND_LABEL: dict[SignalKind, str] = {
-    SignalKind.STOP: "損切りの線",
-    SignalKind.TRAIL: "利益を守る線",
+    SignalKind.STOP: "損切り線",
+    SignalKind.TRAIL: "利益保護線",
     SignalKind.TIMEOUT: "時間切れ",
     SignalKind.DRAWDOWN: "急落",
     SignalKind.GROWTH_WORSE: "育ち方の悪化",
-    SignalKind.VTI_LAG: "VTI との比べ",
+    SignalKind.VTI_LAG: "VTI との比較",
     SignalKind.THESIS_BROKEN: "仮説の崩れ",
     SignalKind.THESIS_STALLED: "仮説の停滞",
     SignalKind.DIVIDEND_CUT: "減配",
@@ -115,7 +119,7 @@ CONDITION_RULE: dict[str, str] = {
     "growth": "売上と粗利益が、前の年の同じ四半期より増えている",
     "strength": (
         f"終値が 1 年の高値から {_percent(MIN_DISTANCE_FROM_HIGH)} 以内で、"
-        "指数（SPY）と比べた上昇率と、同じ業種の上昇率がプラス"
+        "S&P 500 と比べた上昇率と、同じ業種の上昇率がプラス"
     ),
     NOT_OVEREXTENDED: (
         f"終値が 50 日平均の +{_percent(MAX_OVER_SMA)} 以内で、"
@@ -128,7 +132,7 @@ CONDITION_RULE: dict[str, str] = {
     "revenue": "売上が、前の年の同じ四半期より増えている",
     "streak": f"増配が {MIN_STREAK_YEARS} 年以上続いている",
     "no_loss": "直近 4 四半期の純利益が赤字でない",
-    "covered": "FCF が、配当の支払い以上ある（銀行と保険は、FCF が本業の稼ぎを表さないことがあります）",
+    "covered": "本業で残る現金（FCF）が、配当の支払い以上ある（銀行と保険には当てはまらないことがあります）",
 }
 
 # 枠ごとに使う条件
@@ -156,4 +160,4 @@ def second_rotation_notice(count: int) -> str | None:
     """
     if count < 1:
         return None
-    return f"{SEGMENT_LABEL[Segment.ROTATION]}は 1 銘柄ずつの決まりです（今 {count} 銘柄あります）"
+    return f"{SEGMENT_LABEL[Segment.ROTATION]}の決まりは 1 銘柄です（今 {count} 銘柄）"

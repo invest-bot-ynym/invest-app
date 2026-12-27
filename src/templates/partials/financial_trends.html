@@ -3,38 +3,46 @@
   設計 docs/specs/2026-09-24-3d-charts-design.md）。SVG は src/charts/svg.py が作った
   Markup をそのまま出す（エスケープを外すフィルタは使わない。テンプレートにそのフィルタが
   無いことは tests/test_no_unsafe_markup.py で固定する）。
-  呼び出し側が {% with trends = ... %} で変数名を渡す。
+  呼び出し側が {% with trends = ... %} で変数名を渡し、節の題（業績）も呼び出し側が付ける。
 #}
-<h3 class="sub">業績の推移</h3>
-<p class="note">{{ trends.lead }}</p>
+<p class="part__name">年ごとの推移</p>
+<p class="part__more">{{ trends.lead }}</p>
 {% if trends.etf_text %}
-<p class="note">{{ trends.etf_text }}</p>
+<p class="part__more">{{ trends.etf_text }}</p>
+{% elif trends.shared_note %}
+<p class="part__more">{{ trends.shared_note }}</p>
 {% else %}
 {% for chart in trends.charts %}
-<h4 class="sub">{{ chart.title }}</h4>
+<p class="part__name">{{ chart.title }}</p>
 {% if chart.svg %}
 {{ chart.svg }}
 {% endif %}
 {% if chart.note %}
-<p class="note">{{ chart.note }}</p>
-{% endif %}
-{% if chart.rows %}
-<details class="card">
-  <summary class="sub">{{ chart.title }}の数値</summary>
-  <div class="chart-table-wrap">
-    <table class="chart-table">
-      <thead>
-        <tr><th scope="col">年度</th><th scope="col">値</th></tr>
-      </thead>
-      <tbody>
-        {% for row in chart.rows %}
-        <tr><td>{{ row.period_text }}</td><td>{{ row.value_text }}</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
-  </div>
-  <p class="note">{{ chart.tag_text }}</p>
-</details>
+<p class="part__more">{{ chart.note }}</p>
 {% endif %}
 {% endfor %}
+{% if trends.charts|selectattr("rows")|list %}
+<details class="open">
+  <summary>数値</summary>
+  <div>
+    <p class="part__more">{{ trends.rows_note }}</p>
+    {% for chart in trends.charts if chart.rows %}
+    <p class="part__name">{{ chart.title }}</p>
+    <div class="chart-table-wrap">
+      <table class="chart-table">
+        <thead>
+          <tr><th scope="col">年度</th><th scope="col">値</th></tr>
+        </thead>
+        <tbody>
+          {% for row in chart.rows %}
+          <tr><td>{{ row.period_text }}</td><td>{{ row.value_text }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="part__more">{{ chart.tag_text }}</p>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
 {% endif %}

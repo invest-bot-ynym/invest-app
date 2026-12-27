@@ -16,13 +16,11 @@ from src.domain.signal_board import (
     Action,
     ActionRank,
     OpenEvent,
-    SignalBoard,
     Undecided,
     WaitReason,
 )
 from src.domain.types import Settings
 from src.view import format as fmt
-from src.view.badge import Status, StatusBadge
 
 MAX_SENTENCE = 40
 
@@ -58,8 +56,8 @@ def _number(source: Mapping[str, object], key: str) -> str | None:
 
 
 def basis_name(rebased: bool) -> str:
-    """損切りの線の起点の呼び名。枠を付け替えた保有は、買値ではなく付け替えた日の終値から数える。"""
-    return "付け替えた日の値" if rebased else "買値"
+    """損切り線の起点の呼び名。枠を変えた保有は、買値ではなく、変えた日の終値から数える。"""
+    return "枠変更日の値" if rebased else "買値"
 
 
 def _growth_reason(evidence: Mapping[str, object]) -> str:
@@ -130,15 +128,15 @@ def _event_texts(ticker: str, event: OpenEvent, rebased: bool) -> ActionText:
     sell_next = "決まりでは、次の取引日に SBI で売ります"
     if kind is SignalKind.STOP:
         pct = _number(event.settings, "rotation_stop_pct")
-        line = "損切りの線" if pct is None else f"{basis_name(rebased)}から −{pct}% の線"
-        return ActionText(f"{t}：損切りの線を割りました", sell_next, f"終値が{line}以下です")
+        line = "損切り線" if pct is None else f"{basis_name(rebased)}から −{pct}% の線"
+        return ActionText(f"{t}：損切り線を割りました", sell_next, f"終値が{line}以下です")
     if kind is SignalKind.TRAIL:
         pct = _number(event.settings, "rotation_trail_pct")
-        line = "利益を守る線" if pct is None else f"高値から −{pct}% の線"
-        return ActionText(f"{t}：利益を守る線を割りました", sell_next, f"終値が{line}以下です")
+        line = "利益保護線" if pct is None else f"高値から −{pct}% の線"
+        return ActionText(f"{t}：利益保護線を割りました", sell_next, f"終値が{line}以下です")
     if kind is SignalKind.TIMEOUT:
         days = _number(event.evidence, "held_days")
-        since = "付け替えて" if rebased else "持ち始めて"
+        since = "枠を変えて" if rebased else "持ち始めて"
         what = f"{since}時間がたちました" if days is None else f"{since} {days} 取引日たちました"
         return ActionText(
             f"{t}：{what}", "持ち続けるかを見直します", "決めた日数の間、売りの線に当たっていません"
@@ -163,7 +161,7 @@ def _event_texts(ticker: str, event: OpenEvent, rebased: bool) -> ActionText:
         return ActionText(
             f"{t}：{what}",
             "持ち続ける理由を見直します",
-            f"{'付け替えて' if rebased else '買って'}からの成績が、同じ期間の VTI より下です",
+            f"{'枠を変えて' if rebased else '買って'}からの成績が、同じ期間の VTI より下です",
         )
     if kind is SignalKind.DIVIDEND_CUT:
         return ActionText(
@@ -191,7 +189,7 @@ def rule_text(kind: SignalKind, settings: Settings, *, rebased: bool = False) ->
         case SignalKind.TRAIL:
             return f"終値が、高値から −{settings.rotation_trail_pct}% の線以下になったら"
         case SignalKind.TIMEOUT:
-            since = "付け替えて" if rebased else "持ち始めて"
+            since = "枠を変えて" if rebased else "持ち始めて"
             return f"{since} {settings.rotation_timeout_days} 取引日たったら"
         case SignalKind.DRAWDOWN:
             return f"終値が、高値から {settings.multibagger_drawdown_pct}% 以上下がったら"
@@ -200,7 +198,7 @@ def rule_text(kind: SignalKind, settings: Settings, *, rebased: bool = False) ->
             return f"資産の伸びが利益の伸びを上回るか、株式数が {pct}% を超えて増えたら"
         case SignalKind.VTI_LAG:
             years = settings.multibagger_vti_lag_years
-            since = "付け替えて" if rebased else "買って"
+            since = "枠を変えて" if rebased else "買って"
             return f"{since}からの成績が VTI を下回る回が {years} 年続いたら"
         case SignalKind.DIVIDEND_CUT:
             return "1 株の配当が、前の年の同じ時期を下回ったら"
@@ -226,7 +224,7 @@ _RECOVERED_TEXT = {
     SignalKind.TIMEOUT: "日数の合図がなくなりました",
     SignalKind.DRAWDOWN: "下げ幅が決まりの中に戻りました",
     SignalKind.GROWTH_WORSE: "育ち方の合図がなくなりました",
-    SignalKind.VTI_LAG: "VTI との比べの合図がなくなりました",
+    SignalKind.VTI_LAG: "VTI との比較の合図がなくなりました",
     SignalKind.DIVIDEND_CUT: "減配の合図がなくなりました",
     SignalKind.THESIS_BROKEN: "崩れた条件の合図がなくなりました",
     SignalKind.THESIS_STALLED: "停滞の合図がなくなりました",
@@ -251,7 +249,7 @@ def action_text(action: Action) -> ActionText:
     if event.kind in SELL_KINDS:
         if action.late:
             what = (
-                f"{action.ticker}：{fmt.slash_day(event.occurred_on)} の引けで線を割っていました"
+                f"{action.ticker}：{fmt.slash_day(event.occurred_on)} の終値で線を割っていました"
             )
         if action.rank is ActionRank.SELL_KEPT:
             next_step = "確認済み・まだ線の下です"
@@ -260,33 +258,6 @@ def action_text(action: Action) -> ActionText:
         elif action.late:
             note = "今も線の下です"
     return ActionText(what, next_step, base.reason, note)
-
-
-def action_badge(action: Action) -> StatusBadge:
-    if action.rank in (ActionRank.SELL_DECIDED, ActionRank.SELL_KEPT):
-        return StatusBadge(Status.UNCHANGED, "確認済み")
-    return StatusBadge(Status.CAUTION, "合図")
-
-
-def headline(board: SignalBoard) -> StatusBadge:
-    """行動が無いときの文。行動があるときに添える文は `sell_lines_note`。"""
-    note = sell_lines_note(board)
-    if note is not None:
-        return note
-    if board.not_current > 0:
-        return StatusBadge(
-            Status.MISSING, f"見直しの合図は{board.not_current}銘柄でまだ判定できていません"
-        )
-    day = fmt.month_day(board.expected_day)
-    return StatusBadge(Status.UNCHANGED, f"今日することはありません（{day}の引けで判定）")
-
-
-def sell_lines_note(board: SignalBoard) -> StatusBadge | None:
-    if board.sell_lines_complete:
-        return None
-    return StatusBadge(
-        Status.MISSING, f"売りの合図は{board.sell_lines_open}銘柄でまだ判定できていません"
-    )
 
 
 def _input_text(item: Undecided) -> UndecidedText:
@@ -306,9 +277,11 @@ def undecided_text(item: Undecided, *, trade_date: date | None) -> UndecidedText
     day = "" if signal.day is None else f"{fmt.slash_day(signal.day)} "
     match signal.reason:
         case WaitReason.FETCHING:
-            previous = "" if trade_date is None else f"（前の判定は {fmt.slash_day(trade_date)}）"
             # 取得の途中・キーが無い・失敗のどれかは、画面の端の株価の状態が示す（ここでは分からない）
-            return UndecidedText(f"{t}：株価をまだ取れていません{previous}")
+            return UndecidedText(
+                f"{t}：株価をまだ取れていません",
+                note=None if trade_date is None else f"前の判定は {fmt.month_day(trade_date)}です",
+            )
         case WaitReason.BEFORE_ENTRY:
             return UndecidedText(f"{t}：買った日の株価を待っています")
         case WaitReason.MISSING_BAR:

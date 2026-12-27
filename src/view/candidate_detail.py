@@ -1,70 +1,99 @@
 """持っていない銘柄の画面 `/holdings/{ticker}` の組み立て（作り直し② C 部 Task 9）。
 
-節の順は `CLAUDE.md` の表示順。値を集めるのは `src/market/candidate_list.py` で、文と並びはここで決める。
+形は `docs/design/2026-12-25-p4-parts.md` の 3-4。値を集めるのは `src/market/candidate_list.py` で、文と並びはここで決める。
 """
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
+from fractions import Fraction
 from urllib.parse import quote, urlencode
 
 from src.analysis.candidates import CandidateState
 from src.analysis.judgement import Verdict
 from src.analysis.segments import Segment
-from src.domain.labels import (
-    CONDITION_LABEL,
-    CONDITION_RULE,
-    SEGMENT_CONDITIONS,
-    SEGMENT_LABEL,
-)
+from src.domain.gauge import Cell
+from src.domain.labels import CONDITION_RULE, SEGMENT_CONDITIONS, SEGMENT_LABEL
 from src.domain.types import InstrumentStatus
-from src.market.candidate_list import CandidateDetail, SegmentCandidate
-from src.market.holding_materials import CompanyReport
+from src.market.candidate_list import (
+    CandidateDetail,
+    Earnings,
+    EarningsSource,
+    SegmentCandidate,
+)
+from src.market.holding_materials import CompanyReport, HoldingMaterials
 from src.market.signal_inputs import COMPARE_SYMBOL
+from src.market.us_market_time import to_new_york
+from src.storage.input_facts import InputFacts
 from src.storage.instruments_repo import StoredInstrument
 from src.storage.models import ClosedTrade
 from src.view import format as fmt
 from src.view.ai_readings import AiReadingsView
 from src.view.financial_trends import FinancialTrendsView
-from src.view.holding_detail import FilingView, filing_notes, filing_views
-from src.view.material_rows import (
-    ETF_NO_COMPANY,
-    MaterialRow,
-    basis_text,
-    company_rows,
-)
-from src.view.nav import build_nav
+from src.view.hero import HeroLine, HeroView, count_gauge
+from src.view.inputs import InputLinkView, input_link
+from src.view.nav import ASK_LABEL, ASK_PATH, FrameView, Tab, prompt_href
 from src.view.prompt_page import compare_path
-from src.view.screening import check_state_text, earnings_day_text, earnings_reason_text
-from src.view.sections import LinkView, NavItem
-from src.view.thesis_section import THESIS_EMPTY_TEXT, thesis_rows
+from src.view.scale import ScaleState, ScaleView, company_scales
+from src.view.screening import (
+    SHORT_CONDITION_LABEL,
+    earnings_reason_text,
+    today_new_york,
+)
+from src.view.signal_evidence import FilingView, filing_notes, filing_views
+from src.view.thesis_section import thesis_rows
 
-NONE_TEXT = "ありません"
-NO_PREVIOUS_TEXT = "持っていない銘柄は、前回と比べる記録がありません"
-NOT_IN_SET_TEXT = "? 候補の一式に入っていません"
-ETF_NO_CONDITIONS = "ETF には個別企業の条件を当てません"
-_NO_QUALIFIED = "条件がそろう枠はありません"
-_NOT_DECIDED = "条件がそろった枠はありません（判定できない枠があります）"
-_EXCLUDED_SUMMARY = "候補の対象に入らない銘柄です"
-_ETF_SUMMARY = "ETF です。個別企業の条件は当てません"
-_MARKET_ETF_SUMMARY = "市場全体の ETF です。個別企業の条件は当てません"
+NOT_IN_SET_TEXT = "候補のデータに入っていません"
+_NOT_A_BUY_SIGNAL = "買いの合図ではありません"
+_EXCLUDED_TEXT = "候補の対象に入らない銘柄です"
+_ETF_TEXT = "ETF です。個別企業の条件は当てません"
+_MARKET_ETF_TEXT = "市場全体の ETF です。個別企業の条件は当てません"
+_REGISTER_LINE = "候補に登録して開きます"
+_OVEREXTENDED_NOTE = "上がりすぎ"
 # 見送れる状態
 PASSABLE_STATES = frozenset({CandidateState.QUALIFIED, CandidateState.OVEREXTENDED})
-REGISTER_NOTE = "押すと、この銘柄を候補に登録します"
+
+_MARKS: dict[str, tuple[str, Cell]] = {
+    Verdict.MET.value: ("✓", Cell.CLEAR),
+    Verdict.UNMET.value: ("×", Cell.OFF),
+    Verdict.UNKNOWN.value: ("?", Cell.WAIT),
+}
 
 
 @dataclass(frozen=True)
 class ConditionLineView:
+    mark: str
     name: str
-    state_text: str
     rule: str
+    cell: Cell
+    note: str = ""
 
 
 @dataclass(frozen=True)
 class SegmentConditionsView:
     label: str
     lines: tuple[ConditionLineView, ...]
+
+    @property
+    def met(self) -> int:
+        return sum(line.cell is Cell.CLEAR for line in self.lines)
+
+    @property
+    def is_blind(self) -> bool:
+        """どの条件も、まだ判定できない。"""
+        return all(line.cell is Cell.WAIT for line in self.lines)
+
+    @property
+    def count_text(self) -> str:
+        """「2/3」。全部判定できないときは「?」（0/3 と書くと、条件を満たさない銘柄に見える）。"""
+        return "?" if self.is_blind else f"{self.met}/{len(self.lines)}"
+
+
+@dataclass(frozen=True)
+class EarningsView:
+    days: int | None  # あと何日か。日が分からない・過ぎたときは None
+    date_text: str | None
 
 
 @dataclass(frozen=True)
@@ -74,14 +103,17 @@ class PassButtonView:
 
 
 @dataclass(frozen=True)
-class RegisterButtonView:
-    """候補に登録して、その画面へ移るボタン。`next_page` は移る先（`filings`・`thesis`・`prompt`）。
+class OperationView:
+    """押せる板 1 枚。`href` があれば画面を移る。無ければ、候補に登録して `next_page` へ移るボタン。
 
     `segment` は登録する枠。None なら登録の側が既定の枠を決める。
     """
 
-    next_page: str
-    label: str
+    text: str
+    line: str
+    icon: str
+    href: str | None = None
+    next_page: str | None = None
     segment: str | None = None
 
 
@@ -89,66 +121,37 @@ class RegisterButtonView:
 class CandidateDetailView:
     ticker: str
     name: str
-    nav: tuple[NavItem, ...]
-    summary_text: str
+    frame: FrameView
+    hero: HeroView
+    is_etf: bool
     error_text: str | None
-    links: tuple[LinkView, ...]
-    ask_note: str | None  # どの枠の候補として聞くか（登録してある個別株だけ）
-    compare_links: tuple[LinkView, ...]  # 今持っている乗換戦略の銘柄ごと
-    register_action: str
-    register_buttons: tuple[RegisterButtonView, ...]  # 登録の無い個別株だけ
-    register_note: str
-    pass_action: str
-    pass_buttons: tuple[PassButtonView, ...]
-    good: tuple[str, ...]
     cautions: tuple[str, ...]
-    changes_text: str
-    next_lines: tuple[str, ...]
-    show_thesis: bool  # 登録してある銘柄だけ
-    thesis_rows: tuple[tuple[str, str], ...]
-    thesis_empty_text: str | None
     conditions: tuple[SegmentConditionsView, ...]
-    conditions_note: str | None
-    materials: tuple[MaterialRow, ...]
-    materials_basis: str | None
-    materials_etf_text: str | None
-    show_filings: bool
+    scales: tuple[ScaleView, ...]
+    basis_text: str | None
+    financial_trends: FinancialTrendsView
     filings_since_text: str | None
     filings: tuple[FilingView, ...]
     filings_notes: tuple[str, ...]
-    financial_trends: FinancialTrendsView
+    earnings: EarningsView | None  # ETF は None
+    input: InputLinkView | None  # 登録してある銘柄の「入力」の板
+    main_operations: tuple[OperationView, ...]  # 登録が無い銘柄の、候補の登録・購入の記録
+    research_operations: tuple[OperationView, ...]  # 決算の資料・AI 解説
+    other_operations: tuple[OperationView, ...]  # 仮説・比べ
+    register_action: str
+    pass_action: str
+    pass_buttons: tuple[PassButtonView, ...]
+    undo_action: str | None
     ai_readings: AiReadingsView | None  # 登録してある個別株だけ
+    ask_note: str | None  # どの枠の候補として聞くか（登録してある個別株だけ）
+    thesis_rows: tuple[tuple[str, str], ...]
+    thesis_empty_text: str | None  # この画面では、書いてあるときだけメモを出す
     trade_lines: tuple[str, ...]
     pass_lines: tuple[str, ...]
-    undo_action: str | None
-
-
-def _day(value: date) -> str:
-    return f"{value.year}/{value.month}/{value.day}"
-
-
-def _undecided(item: SegmentCandidate) -> bool:
-    """条件がそろうかを決められない枠。そろわない条件が 1 つでもあれば、決まっている。"""
-    if item.state is None:
-        return Verdict.UNMET.value not in item.checks.values()
-    return item.state is CandidateState.UNKNOWN
-
-
-def _summary(found: CandidateDetail) -> str:
-    if found.is_etf:
-        return _MARKET_ETF_SUMMARY if found.ticker == COMPARE_SYMBOL else _ETF_SUMMARY
-    if found.excluded:
-        return _EXCLUDED_SUMMARY
-    met = [s for s in found.segments if s.state is CandidateState.QUALIFIED]
-    if not met:
-        return _NOT_DECIDED if any(_undecided(s) for s in found.segments) else _NO_QUALIFIED
-    labels = "・".join(SEGMENT_LABEL[s.segment] for s in met)
-    day = next((s.trade_date for s in met if s.trade_date is not None), None)
-    on = "" if day is None else f"（{fmt.slash_day(day)} の引け）"
-    return f"{labels}の条件がそろっています{on}"
 
 
 def _conditions(found: CandidateDetail) -> tuple[SegmentConditionsView, ...]:
+    """枠ごとの条件。そろった数の割合が高い順（同じなら、枠の順）。"""
     views = []
     for item in found.segments:
         lines = []
@@ -157,22 +160,80 @@ def _conditions(found: CandidateDetail) -> tuple[SegmentConditionsView, ...]:
             # 「株価」は、確かめられないときだけ一式に入る鍵
             if state is None and (key == "price" or item.state is not None):
                 continue
-            text = NOT_IN_SET_TEXT if state is None else check_state_text(key, state)
-            lines.append(ConditionLineView(CONDITION_LABEL[key], text, CONDITION_RULE[key]))
+            if state is None:
+                mark, cell, note = "?", Cell.WAIT, NOT_IN_SET_TEXT
+            else:
+                mark, cell = _MARKS[state]
+                over = key == "not_overextended" and state == Verdict.UNMET.value
+                note = _OVEREXTENDED_NOTE if over else ""
+            lines.append(
+                ConditionLineView(mark, SHORT_CONDITION_LABEL[key], CONDITION_RULE[key], cell, note)
+            )
         views.append(SegmentConditionsView(SEGMENT_LABEL[item.segment], tuple(lines)))
-    return tuple(views)
+    return tuple(
+        sorted(views, key=lambda v: -Fraction(v.met, len(v.lines)) if v.lines else Fraction(0))
+    )
 
 
-def _marks(found: CandidateDetail) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """（良い点, 注意点）。そろった条件と、それ以外の条件。"""
-    good: list[str] = []
-    cautions: list[str] = []
-    met = check_state_text("", Verdict.MET.value)
-    for segment in _conditions(found):
-        for line in segment.lines:
-            text = f"{segment.label}・{line.name}：{line.state_text}"
-            (good if line.state_text == met else cautions).append(text)
-    return tuple(good), tuple(cautions)
+def _trade_day(segments: Sequence[SegmentCandidate]) -> date | None:
+    return next((s.trade_date for s in segments if s.trade_date is not None), None)
+
+
+def _hero(
+    found: CandidateDetail, conditions: Sequence[SegmentConditionsView], today: date
+) -> HeroView:
+    name = f"{found.ticker} {found.name}".strip()
+    if found.is_etf:
+        text = _MARKET_ETF_TEXT if found.ticker == COMPARE_SYMBOL else _ETF_TEXT
+        return HeroView(
+            view="close",
+            title=f"{name}　ETF",
+            gauges=(count_gauge((Cell.OFF,)),),
+            symbol="",
+            word="ETF",
+            lines=(HeroLine(text),),
+            is_part=True,
+        )
+    front = conditions[0]
+    cells = {line.cell for line in front.lines}
+    if cells <= {Cell.CLEAR}:
+        symbol, word = "", "条件がそろった"
+    elif Cell.OFF in cells:
+        symbol, word = "", "そろわない条件がある"
+    elif front.is_blind:
+        symbol, word = "?", "判定できない"
+    else:
+        symbol, word = "?", "判定できない条件がある"
+    lines = [HeroLine(_NOT_A_BUY_SIGNAL)]
+    if found.excluded:
+        lines.append(HeroLine(_EXCLUDED_TEXT))
+    day = _trade_day(found.segments)
+    return HeroView(
+        view="rack",
+        title=f"{name}　{word}",
+        gauges=tuple(
+            count_gauge([line.cell for line in view.lines], tag=f"{view.label} {view.count_text}")
+            for view in conditions
+        ),
+        symbol=symbol,
+        word=word,
+        number=None if front.is_blind else front.count_text,
+        number_label=f"{front.label}の条件",
+        sentence="データが足りません" if front.is_blind else None,
+        lines=tuple(lines),
+        date_text=None if day is None else f"{fmt.day_label(day, today=today)}の終値で判定",
+        is_part=True,
+    )
+
+
+def _earnings_view(value: Earnings, today: date) -> EarningsView:
+    if value.day is None:
+        return EarningsView(None, None)
+    suffix = "・入力した日" if value.source is EarningsSource.ENTERED else "ごろ"
+    days = (value.day - today).days
+    return EarningsView(
+        days if days >= 0 else None, f"{fmt.day_label(value.day, today=today)}{suffix}"
+    )
 
 
 def _default_segment(found: CandidateDetail, instrument: StoredInstrument | None) -> Segment | None:
@@ -192,44 +253,65 @@ def register_segment(found: CandidateDetail) -> Segment:
     return _default_segment(found, None) or Segment.MULTIBAGGER
 
 
-def _register_buttons(
+def _main_operations(
     found: CandidateDetail, instrument: StoredInstrument | None
-) -> tuple[RegisterButtonView, ...]:
-    if found.is_etf or instrument is not None:
-        return ()
-    buttons = [RegisterButtonView("filings", "資料を読む（候補に登録して開く）▸")]
-    if register_segment(found) is Segment.MULTIBAGGER:
-        buttons.append(RegisterButtonView("thesis", "仮説を作る（候補に登録して開く）▸"))
-    # 枠で論点が変わるので、どの枠の目で聞くかを押すときに選んでもらう
-    asked = [item.segment for item in found.segments if item.state in PASSABLE_STATES]
-    for segment in asked or [register_segment(found)]:
-        label = f"AI に聞く（{SEGMENT_LABEL[segment]}の候補に登録して開く）▸"
-        buttons.append(RegisterButtonView("prompt", label, segment.value))
-    return tuple(buttons)
+) -> tuple[OperationView, ...]:
+    query = {"ticker": found.ticker, "name": found.name}
+    segment = _default_segment(found, instrument)
+    if segment is not None:
+        query["segment"] = segment.value
+    params = urlencode(query)
+    buy_line = "買った日と値段を残します"
+    if instrument is None:
+        return (
+            OperationView(
+                "候補に登録",
+                "見張る銘柄に加えます",
+                "add",
+                href=f"/settings/instruments/new/candidate?{params}",
+            ),
+            OperationView(
+                "購入の記録", buy_line, "check", href=f"/settings/instruments/new/holding?{params}"
+            ),
+        )
+    return ()  # 登録してある銘柄は、購入の記録も「入力」の画面から
 
 
-def _reading_links(found: CandidateDetail, instrument: StoredInstrument) -> tuple[LinkView, ...]:
-    """登録してある個別株の「資料を読む」「仮説を作る」「AI に聞く」。"""
+def _research_operations(
+    found: CandidateDetail, instrument: StoredInstrument | None
+) -> tuple[OperationView, ...]:
+    """決算の資料と AI 解説への入口。登録の無い個別株は、候補に登録してから開く。
+
+    登録してある銘柄の AI 解説の入口は、「AI 解説」の節の下にあるので、ここには出さない。
+    """
     if found.is_etf:
         return ()
     base = f"/holdings/{quote(found.ticker, safe='')}"
-    links = [LinkView("資料を読む ▸", f"{base}/filings")]
-    if instrument.segment is Segment.MULTIBAGGER:
-        links.append(LinkView("仮説を作る ▸", f"{base}/thesis"))
-    links.append(LinkView("AI に聞く ▸", f"{base}/prompt"))
-    return tuple(links)
+    if instrument is not None:
+        if instrument.status is not InstrumentStatus.CANDIDATE:
+            return ()
+        return (OperationView("決算の資料", "質問と答えのメモ", "file", href=f"{base}/filings"),)
+    operations = [OperationView("決算の資料", _REGISTER_LINE, "file", next_page="filings")]
+    # 枠で論点が変わるので、どの枠の目で聞くかを押すときに選んでもらう
+    asked = [item.segment for item in found.segments if item.state in PASSABLE_STATES]
+    for segment in asked or [register_segment(found)]:
+        line = f"{SEGMENT_LABEL[segment]}の候補に登録して開きます"
+        operations.append(
+            OperationView(ASK_LABEL, line, "ask", next_page="prompt", segment=segment.value)
+        )
+    return tuple(operations)
 
 
 def _ask_note(found: CandidateDetail, instrument: StoredInstrument | None) -> str | None:
     if found.is_etf or instrument is None:
         return None
     label = SEGMENT_LABEL[instrument.segment]
-    return f"AI には{label}の候補として聞きます。枠は、銘柄の編集で変えられます"
+    return f"AI には{label}の候補として頼みます。枠は「入力」で変えられます"
 
 
-def _compare_links(
+def _compare_operations(
     found: CandidateDetail, instrument: StoredInstrument | None, held_rotation: Sequence[str]
-) -> tuple[LinkView, ...]:
+) -> tuple[OperationView, ...]:
     """乗換戦略の候補になりうる個別株だけに出す、今持っている乗換戦略の銘柄との比べ。"""
     if found.is_etf:
         return ()
@@ -241,43 +323,59 @@ def _compare_links(
     if not (registered or matched):
         return ()
     return tuple(
-        LinkView(f"今の {held} と比べる ▸", compare_path(held, found.ticker))
+        OperationView(
+            f"{held} と比べる",
+            "今の乗換戦略の銘柄と材料を並べます",
+            "scales",
+            href=compare_path(held, found.ticker),
+        )
         for held in held_rotation
     )
 
 
-def _links(found: CandidateDetail, instrument: StoredInstrument | None) -> tuple[LinkView, ...]:
-    query = {"ticker": found.ticker, "name": found.name}
-    segment = _default_segment(found, instrument)
-    if segment is not None:
-        query["segment"] = segment.value
-    params = urlencode(query)
-    if instrument is None:
-        return (
-            LinkView("候補に登録する", f"/settings/instruments/new/candidate?{params}"),
-            LinkView("持ち始めた", f"/settings/instruments/new/holding?{params}"),
-        )
-    if instrument.status is not InstrumentStatus.CANDIDATE:
-        return ()
-    return (
-        LinkView("持ち始めた", f"/settings/instruments/{instrument.id}/hold"),
-        LinkView("銘柄を編集する", f"/settings/instruments/{instrument.id}/edit"),
-        *_reading_links(found, instrument),
-    )
+def _other_operations(
+    found: CandidateDetail, instrument: StoredInstrument | None, held_rotation: Sequence[str]
+) -> tuple[OperationView, ...]:
+    """仮説（まだ登録していない、育成戦略になる個別株）と比べ。登録した後の仮説は「入力」の画面から。"""
+    thesis: tuple[OperationView, ...] = ()
+    if (
+        not found.is_etf
+        and instrument is None
+        and register_segment(found) is Segment.MULTIBAGGER
+    ):
+        thesis = (OperationView("仮説を作る", _REGISTER_LINE, "target", next_page="thesis"),)
+    return (*thesis, *_compare_operations(found, instrument, held_rotation))
 
 
-def _trade_lines(trade: ClosedTrade | None) -> tuple[str, ...]:
+def _trade_lines(trade: ClosedTrade | None, today: date) -> tuple[str, ...]:
     if trade is None:
         return ()
     detail = SEGMENT_LABEL[Segment(trade.segment)]
     if trade.entry_date is not None:
-        detail = f"買った日 {_day(trade.entry_date)}・{detail}"
-    lines = [f"{_day(trade.exit_date)} に売りました（{detail}）"]
+        detail = f"買った日 {fmt.day_label(trade.entry_date, today=today)}・{detail}"
     entry, exit_price = trade.entry_value_at_exit_micros, trade.exit_price_micros
+    # 入れた売値も出す（打ち間違いに、ここで気づけるように）
+    price = "" if exit_price is None else f"、1 株 {fmt.unit_price(Decimal(exit_price) / 1_000_000)} で"
+    lines = [f"{fmt.day_label(trade.exit_date, today=today)}に{price}売りました", detail]
     if entry and exit_price is not None:
         change = (Decimal(exit_price) / Decimal(entry) - 1) * 100
         lines.append(f"買ってから {fmt.signed_percent(change)}")
     return tuple(lines)
+
+
+def _scales(materials: HoldingMaterials) -> tuple[ScaleView, ...]:
+    """会社の材料。全部の値が無いときは、空のものさしを並べず、呼び出し側が 1 文にする。"""
+    scales = company_scales(materials)
+    return () if all(item.state is ScaleState.UNKNOWN for item in scales) else scales
+
+
+def _basis_text(materials: HoldingMaterials, today: date) -> str | None:
+    """会社の材料がいつの決算のものか。"""
+    end, accepted = materials.company.basis_period_end, materials.company.basis_accepted
+    if materials.is_etf or end is None or accepted is None:
+        return None
+    filed = fmt.day_label(to_new_york(accepted).date(), today=today)
+    return f"{fmt.day_label(end, today=today)}までの決算・{filed}提出"
 
 
 def build_candidate_detail(
@@ -291,67 +389,82 @@ def build_candidate_detail(
     ai_readings: AiReadingsView | None = None,
     held_rotation: Sequence[str] = (),
     error: str | None = None,
+    today: date | None = None,
 ) -> CandidateDetailView:
     """`held_rotation` は、今持っている乗換戦略の個別株の ticker。"""
+    day = today_new_york() if today is None else today
     base = f"/candidates/{quote(found.ticker, safe='')}/pass"
-    good, cautions = _marks(found)
-    next_lines: list[str] = []
+    conditions = _conditions(found)
+    if instrument is not None:  # 登録してある銘柄は、一覧や入力の画面と同じ名前で呼ぶ
+        found = replace(found, name=instrument.name)
+
+    cautions: tuple[str, ...] = ()
     if found.earnings is not None:
-        next_lines.append(earnings_day_text(found.earnings))
         reason = earnings_reason_text(found.earnings, risk_days)
         if reason is not None:
-            next_lines.append(reason)
-            cautions = (*cautions, reason)
+            cautions = (reason.removeprefix("! "),)
 
     materials = report.materials
     since = materials.company.basis_period_end
     filings: tuple[FilingView, ...] = ()
     notes: tuple[str, ...] = ()
     if not found.is_etf:
-        filings = filing_views(report.cik, report.filings)
+        filings = filing_views(report.cik, report.filings, today=day)
         notes = filing_notes(
-            bool(filings), filings_from=report.filings_from, sec_through=sec_through, since=since
+            bool(filings),
+            filings_from=report.filings_from,
+            sec_through=sec_through,
+            since=since,
+            today=day,
         )
 
     return CandidateDetailView(
         ticker=found.ticker,
         name=found.name,
-        nav=build_nav("/screening"),
-        summary_text=_summary(found),
+        frame=FrameView(
+            Tab.PICKS,
+            found.name,
+            back_href="/screening",
+            ticker=found.ticker,
+            # 本文を作れるのは、登録してある個別株だけ
+            ask_href=ASK_PATH
+            if instrument is None or found.is_etf
+            else prompt_href(instrument.ticker),
+            has_hero=True,
+        ),
+        hero=_hero(found, conditions, day),
+        is_etf=found.is_etf,
         error_text=error,
-        links=_links(found, instrument),
-        ask_note=_ask_note(found, instrument),
-        compare_links=_compare_links(found, instrument, held_rotation),
+        cautions=cautions,
+        conditions=conditions,
+        scales=_scales(materials),
+        basis_text=_basis_text(materials, day),
+        financial_trends=trends,
+        filings_since_text=None
+        if since is None
+        else f"{fmt.day_label(since, today=day)}より後の分",
+        filings=filings,
+        filings_notes=notes,
+        earnings=None if found.earnings is None else _earnings_view(found.earnings, day),
+        input=None if instrument is None else input_link(instrument, InputFacts(), today=day),
+        main_operations=_main_operations(found, instrument),
+        research_operations=_research_operations(found, instrument),
+        other_operations=_other_operations(found, instrument, held_rotation),
         register_action=f"/candidates/{quote(found.ticker, safe='')}/register",
-        register_buttons=_register_buttons(found, instrument),
-        register_note=REGISTER_NOTE,
         pass_action=base,
         pass_buttons=tuple(
             PassButtonView(s.segment.value, f"{SEGMENT_LABEL[s.segment]}の候補として見送る")
             for s in found.segments
             if s.state in PASSABLE_STATES
         ),
-        good=good,
-        cautions=cautions,
-        changes_text=NO_PREVIOUS_TEXT,
-        next_lines=tuple(next_lines),
-        show_thesis=instrument is not None,
-        thesis_rows=() if instrument is None else thesis_rows(instrument),
-        thesis_empty_text=THESIS_EMPTY_TEXT,
-        conditions=_conditions(found),
-        conditions_note=ETF_NO_CONDITIONS if found.is_etf else None,
-        materials=company_rows(materials),
-        materials_basis=basis_text(materials),
-        materials_etf_text=ETF_NO_COMPANY if found.is_etf else None,
-        show_filings=not found.is_etf,
-        filings_since_text=None if since is None else f"{fmt.ymd(since)} より後の分",
-        filings=filings,
-        filings_notes=notes,
-        financial_trends=trends,
-        ai_readings=ai_readings,
-        trade_lines=_trade_lines(found.trade),
-        pass_lines=tuple(
-            f"{_day(p.passed_on)} に{SEGMENT_LABEL[p.segment]}の候補を見送り" for p in found.passes
-        ),
         undo_action=f"{base}/{found.passes[0].id}/undo" if found.passes else None,
+        ai_readings=ai_readings,
+        ask_note=_ask_note(found, instrument),
+        thesis_rows=() if instrument is None else thesis_rows(instrument),
+        thesis_empty_text=None,
+        trade_lines=_trade_lines(found.trade, day),
+        pass_lines=tuple(
+            f"{fmt.day_label(p.passed_on, today=day)}に{SEGMENT_LABEL[p.segment]}の候補を見送り"
+            for p in found.passes
+        ),
     )

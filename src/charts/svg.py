@@ -7,9 +7,9 @@
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
 from markupsafe import Markup
 
@@ -41,6 +41,16 @@ def _validate_cls(cls: str) -> None:
         raise ValueError(f"cls が不正です（受け取った値: {cls!r}）")
 
 
+def reading_parts(*, top: float, bottom: float) -> list[str]:
+    """なぞった日の終値を出す物（縦の線・点・値・日付）。初めは隠し、`web/scene/chart.js` が動かす。"""
+    return [
+        f'<line class="chart__scan" x1="0" x2="0" y1="{coord(top)}" y2="{coord(bottom)}" hidden />',
+        '<circle class="chart__spot" cx="0" cy="0" r="4.50" hidden />',
+        f'<text class="chart__tip" x="0" y="{coord(top - 6)}" hidden></text>',
+        f'<text class="chart__tip chart__tip--day" x="0" y="{coord(top - 21)}" hidden></text>',
+    ]
+
+
 def line(x1: float, y1: float, x2: float, y2: float, cls: str) -> str:
     """`<line>` 要素。座標は `coord` を通す。"""
     _validate_cls(cls)
@@ -50,13 +60,28 @@ def line(x1: float, y1: float, x2: float, y2: float, cls: str) -> str:
     )
 
 
+def _points_text(name: str, points: Sequence[tuple[float, float]], least: int) -> str:
+    if len(points) < least:
+        raise ValueError(f"{name} は{least}点以上が必要です（受け取った点数: {len(points)}）")
+    return " ".join(f"{coord(x)},{coord(y)}" for x, y in points)
+
+
 def polyline(points: Sequence[tuple[float, float]], cls: str) -> str:
     """`<polyline>` 要素。点が2未満なら `ValueError`。"""
-    if len(points) < 2:
-        raise ValueError(f"polyline は2点以上が必要です（受け取った点数: {len(points)}）")
     _validate_cls(cls)
-    points_text = " ".join(f"{coord(x)},{coord(y)}" for x, y in points)
-    return f'<polyline points="{points_text}" class="{cls}" />'
+    return f'<polyline points="{_points_text("polyline", points, 2)}" class="{cls}" />'
+
+
+def polygon(points: Sequence[tuple[float, float]], cls: str) -> str:
+    """`<polygon>` 要素。点が3未満なら `ValueError`。"""
+    _validate_cls(cls)
+    return f'<polygon points="{_points_text("polygon", points, 3)}" class="{cls}" />'
+
+
+def circle(cx: float, cy: float, r: float, cls: str) -> str:
+    """`<circle>` 要素。座標と半径は `coord` を通す。"""
+    _validate_cls(cls)
+    return f'<circle cx="{coord(cx)}" cy="{coord(cy)}" r="{coord(r)}" class="{cls}" />'
 
 
 def rect(x: float, y: float, width: float, height: float, cls: str) -> str:
@@ -86,16 +111,30 @@ def text(
 
 
 def render_svg(
-    *, width: int, height: int, title: str, desc: str, body: Sequence[str]
+    *,
+    width: int,
+    height: int,
+    title: str,
+    desc: str,
+    body: Sequence[str],
+    cls: str = "chart",
+    data: Mapping[str, str] | None = None,
 ) -> Markup:
     """SVG 全体を組み立てる。`Markup` を返すのはこの関数だけ。
 
-    `<title>`・`<desc>` はここでエスケープする。⚠ `body` の各要素は上の要素関数が
-    作った文字列である前提で、ここでは再エスケープしない（二重エスケープになるため）。
+    `<title>`・`<desc>` と `data`（`data-*` の値。画面の JS が読む）はここでエスケープする。
+    ⚠ `body` の各要素は上の要素関数が作った文字列である前提で、ここでは再エスケープしない
+    （二重エスケープになるため）。
     """
+    _validate_cls(cls)
+    for name in data or {}:
+        _validate_cls(name)
+    attributes = "".join(
+        f" data-{name}={quoteattr(value)}" for name, value in (data or {}).items()
+    )
     head = (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
-        f'width="100%" role="img" class="chart">'
+        f'width="100%" role="img" class="{cls}"{attributes}>'
         f"<title>{text_escape(title)}</title>"
         f"<desc>{text_escape(desc)}</desc>"
     )

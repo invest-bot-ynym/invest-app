@@ -35,8 +35,8 @@ ALLOWED_DIRECTIONS: dict[Segment, tuple[Segment, ...]] = {
     Segment.MULTIBAGGER: (Segment.ROTATION, Segment.CORE),
 }
 
-NO_FRESH_ROW = "株価を取得してから付け替えてください"
-THESIS_REQUIRED = "育成戦略へ付け替えるには、先に仮説を作ってください"
+NO_FRESH_ROW = "新しい株価が入ってから、枠を変えてください"
+THESIS_REQUIRED = "育成戦略へ移すには、先に仮説を作ってください"
 THESIS_NOT_CHOSEN = "「候補の時の仮説を使う」に印を付けるか、先に新しい仮説を作ってください"
 UNDO_SEGMENT_REASON = "付け替えの取り消し"
 
@@ -61,7 +61,7 @@ def _row_of(session: Session, instrument_id: int, status: InstrumentStatus) -> I
     row = session.get(Instrument, instrument_id)
     if row is None or row.status != status.value:
         raise PositionError(
-            "持っている銘柄ではありません"
+            "保有銘柄ではありません"
             if status is InstrumentStatus.HOLDING
             else "候補の銘柄ではありません"
         )
@@ -290,7 +290,7 @@ def change_segment(
     instrument = _stored(session, instrument_id)
     before = instrument.segment
     if to_segment not in ALLOWED_DIRECTIONS[before]:
-        raise PositionError("その向きの付け替えはできません")
+        raise PositionError("その枠へは変えられません")
     carry_thesis = (
         to_segment is Segment.MULTIBAGGER
         and instrument.kind is not SecurityKind.ETF
@@ -470,7 +470,7 @@ def undo_segment_change(
         raise PositionError("この後に全部売っているので、取り消せません")
     change = latest_segment_change(session, row.ticker, row.position_no)
     if change is None:
-        raise PositionError("取り消せる付け替えがありません")
+        raise PositionError("取り消せる枠の変更がありません")
     if row.segment != change.to_segment:
         raise PositionError(_LATER_OPERATION)
     if (change.position_no, change.changed_on) != (position_no, changed_on):

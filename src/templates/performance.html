@@ -1,95 +1,92 @@
 {% extends "base.html" %}
-{% import "macros/ui.html" as ui %}
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
 {#
   成績の画面（作り直し② C 部 Task 11。src/view/performance.py の PerformanceView）。
-  出す文・値・並びは Python が決めていて、ここは今の部品に並べるだけ。
+  出す文・値・並びは Python が決めていて、ここは部品に並べるだけ。
 #}
-{% block title %}成績{% endblock %}
-{% macro value_rows(values) %}
-{% for label, value in values %}
-<p class="value-row"><span class="sub">{{ label }}</span> <span class="num">{{ value }}</span></p>
-{% endfor %}
-{% endmacro %}
+{% block hero %}{{ lead.hero(view.hero) }}{% endblock %}
+{% block topbar_end %}<div class="topbar__end">{{ lead.topbar_state(view.hero) }}</div>{% endblock %}
+{% block sheet_kind %}{% endblock %}
 {% block content %}
-<header class="screen-head">
-  <h1 class="screen-head__title">成績</h1>
-  <p class="sub">{{ view.as_of_text }}</p>
-</header>
-
-<section class="section" data-section="performance_summary">
-  {{ ui.section_head("要約", "", "", "SUMMARY") }}
-  <p>{{ view.record_text }}</p>
-  <p>{{ view.brake_text }}</p>
-  {% if view.average_text %}<p>{{ view.average_text }}</p>{% endif %}
-  {% if view.streak_text %}<p>{{ view.streak_text }}</p>{% endif %}
-</section>
-
 {% if view.trades %}
-<section class="section" data-section="trades">
-  {{ ui.section_head("売買ごと", "", "", "TRADES") }}
+<section class="part part--tight" data-section="performance_summary">
+  {{ part.title("売買") }}
+  <p class="part__line">{{ view.record_text }}</p>
+  {% if view.average_text %}<p class="part__more">{{ view.average_text }}</p>{% endif %}
+  {% if view.streak_text %}<p class="part__more">{{ view.streak_text }}</p>{% endif %}
+  <p class="part__more">売買の「自分」は、手数料と税を引いた値です</p>
+</section>
+
+<section class="part" data-section="trades">
   {% for row in view.trades %}
-  <div class="card">
-    <p>{{ row.symbol }}</p>
-    <p class="sub">{{ row.period_text }}</p>
-    {{ value_rows(row.values) }}
+  <div class="trade">
+    <p class="trade__head"><b>{{ row.symbol }}</b><span>{{ row.period_text }}</span></p>
+    {{ part.pair(row.pair) }}
+    <p class="part__more">{{ row.price_text }}</p>
+    {% if row.vti_note %}<p class="part__more">? {{ row.vti_note }}</p>{% endif %}
   </div>
   {% endfor %}
 </section>
 
-<section class="section" data-section="totals">
-  {{ ui.section_head("積み上げ", "", "", "TOTAL") }}
-  <div class="card">
-    {{ value_rows(view.totals) }}
+<section class="part" data-section="totals">
+  {{ part.title("合計" if view.totals else "計算の決まり") }}
+  {% if view.totals %}
+  <div class="trade">
+    {{ part.pair(view.totals) }}
+    <p class="part__more">{{ view.total_price_text }}</p>
+    {% if view.total_vti_note %}<p class="part__more">? {{ view.total_vti_note }}</p>{% endif %}
   </div>
-  {% for note in view.total_notes %}
-  <p class="note">{{ note }}</p>
-  {% endfor %}
+  {% endif %}
+  <p class="part__more">{{ view.total_notes }}</p>
 </section>
 {% endif %}
 
 {% if view.holdings %}
-<section class="section" data-section="performance_holdings">
-  {{ ui.section_head("持っている銘柄", "", "", "HOLDINGS") }}
+<section class="part" data-section="performance_holdings">
+  {{ part.title("保有銘柄") }}
   {% for row in view.holdings %}
-  <div class="card">
-    <p>{{ row.title }}</p>
-    <p class="sub">{{ row.since_text }}</p>
-    {{ value_rows(row.values) }}
-    {% if row.yield_text %}<p>{{ row.yield_text }}</p>{% endif %}
+  <div class="trade">
+    <p class="trade__head"><b>{{ row.symbol }}</b><span>{{ row.segment_text }}・{{ row.since_text }}</span></p>
+    {{ part.pair(row.pair) }}
+    {% if row.vti_note %}<p class="part__more">? {{ row.vti_note }}</p>{% endif %}
+    {% if row.yield_text %}<p class="part__more">{{ row.yield_text }}</p>{% endif %}
   </div>
   {% endfor %}
-  {% if view.yield_note %}<p class="note">{{ view.yield_note }}</p>{% endif %}
+  {% if view.yield_note %}<p class="part__more">{{ view.yield_note }}</p>{% endif %}
 </section>
 {% endif %}
 
-<section class="section" data-section="signal_review">
-  <details class="card">
-    <summary class="sub">{{ view.signals_title }}</summary>
-    {% if view.signals_empty_text %}<p class="note">{{ view.signals_empty_text }}</p>{% endif %}
-    {% for row in view.signals %}
-    <p>{{ row.title }}</p>
-    <p class="sub">{{ row.date_text }} ／ {{ row.decision_text }}</p>
-    <p>{{ row.move_text }}</p>
-    {% endfor %}
+<div class="part">
+  <details class="open" data-section="signal_review">
+    <summary>{{ view.signals_title }}</summary>
+    <div>
+      {% if view.signals_empty_text %}<p class="part__more">{{ view.signals_empty_text }}</p>{% endif %}
+      {% for row in view.signals %}
+      <p class="part__line">{{ row.title }}</p>
+      <p class="part__more">{{ row.date_text }}・{{ row.decision_text }}・{{ row.move_text }}</p>
+      {% endfor %}
+    </div>
   </details>
-</section>
-
-<section class="section" data-section="pass_review">
-  <details class="card"{% if view.passes_open %} open{% endif %}>
-    <summary class="sub">{{ view.passes_title }}</summary>
-    {% if view.passes_empty_text %}
-    <p class="note">{{ view.passes_empty_text }}</p>
-    {% else %}
-    {% for row in view.passes %}
-    <p>{{ row.title }}</p>
-    <p class="sub">{{ row.date_text }}</p>
-    {% if row.result_text %}<p>{{ row.result_text }}</p>{% endif %}
-    {% endfor %}
-    {% if is_browser() %}
-    <button class="btn btn--outline btn--block" type="button" data-shell-action="pass-review">その後の値動きを取る</button>
-    {% endif %}
-    <p class="note">{{ view.passes_note }}</p>
-    {% endif %}
+  <details class="open" data-section="pass_review"{% if view.passes_open %} open{% endif %}>
+    <summary>{{ view.passes_title }}</summary>
+    <div>
+      {% if view.passes_empty_text %}
+      <p class="part__more">{{ view.passes_empty_text }}</p>
+      {% else %}
+      {% for row in view.passes %}
+      <p class="part__line">{{ row.title }}</p>
+      <p class="part__more">{{ row.date_text }}</p>
+      {% if row.result_text %}<p class="part__more">{{ row.result_text }}</p>{% endif %}
+      {% endfor %}
+      {% if is_browser() %}
+      <div class="acts">
+        {{ part.do("その後の値動きを取る", "見送った銘柄の株価を取ります", "time", (("data-shell-action", "pass-review"),), "button") }}
+      </div>
+      {% endif %}
+      <p class="part__more">{{ view.passes_note }}</p>
+      {% endif %}
+    </div>
   </details>
-</section>
+</div>
 {% endblock %}

@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
+{# 「AI 解説」の入口 `/ask`（src/view/ask_page.py の AskPageView）。下のメニューは、どれも選ばれない。 #}
+{% block title %}{{ view.frame.title }}{% endblock %}
+{% block topbar_end %}
+<div class="topbar__end"><span></span>{{ lead.topbar_state(view.hero) }}</div>
+{% endblock %}
+{% block hero %}{{ lead.hero(view.hero) }}{% endblock %}
+{% block sheet_kind %}{% endblock %}
+
+{% macro stock(row) %}
+<a class="stock" href="{{ row.href }}">
+  <p class="stock__top">
+    <span class="stock__ticker">{{ row.ticker }}</span>
+    <span class="stock__name">{{ row.name }}</span>
+    <span class="stock__end">{{ part.lamp(row.is_asked) }}{{ part.icon("next") }}</span>
+  </p>
+  <p class="stock__line">{{ row.line }}</p>
+</a>
+{% endmacro %}
+
+{% block content %}
+{% if view.rows %}
+<section class="part" data-section="ask_stocks">
+  {{ part.title("銘柄") }}
+  <p class="part__more">選ぶと、3 社に渡す文ができます。答えを貼って保存すると、読み比べられます</p>
+  {% for row in view.rows %}{{ stock(row) }}{% endfor %}
+  {% if view.etf_text %}<p class="part__more">{{ view.etf_text }}</p>{% endif %}
+</section>
+{% endif %}
+
+{% if view.thesis_rows %}
+<section class="part" data-section="ask_thesis">
+  {{ part.title("仮説") }}
+  {% for row in view.thesis_rows %}{{ stock(row) }}{% endfor %}
+</section>
+{% endif %}
+
+{% if view.empty %}
+<section class="part" data-section="ask_empty">
+  {% if view.etf_text %}<p class="part__more">{{ view.etf_text }}</p>{% endif %}
+  <div class="acts">{{ part.go(view.register_href, "銘柄を登録する", "持っている個別株を足します", "add") }}</div>
+</section>
+{% endif %}
+{% endblock %}

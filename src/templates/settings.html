@@ -1,27 +1,37 @@
 {% extends "base.html" %}
-{% import "macros/ui.html" as ui %}
-{% block title %}資料室{% endblock %}
-{% block content %}
-<header class="screen-head">
-  <h1 class="screen-head__title">資料室</h1>
-  {% if view.updated_at_text %}
-  <p class="screen-head__updated num">最終更新 {{ view.updated_at_text }}</p>
-  {% endif %}
-  {% if view.is_sample %}
-  <p class="screen-head__sample">サンプルデータ</p>
-  {% endif %}
-</header>
-
-{% if view.saved_text %}
-<p class="saved-note" role="status" data-section="saved_note">{{ view.saved_text }}</p>
-{% endif %}
-
-{% with show_heading = true %}{% include "_data_status.html" %}{% endwith %}
-
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
 {#
-  出すものは Python（view/settings.py）が決める。ここの if は
-  「どの節を描くか」を View のフィールドの有無で見ているだけ。
+  「入力」のタブの、株の側（`/settings`。src/view/settings.py）。形は docs/design/2026-12-25-p4-parts.md の 3-8。
+  システムの入力（system.html）とは、上の帯で行き来する。出すものは Python が決め、
+  ここの if は「どの節を描くか」を View のフィールドの有無で見ているだけ。
 #}
+
+{# 銘柄の 1 行（記号・会社の名前・枠・まだの欄）。押すと、その銘柄の入力へ。枠は色ではなく文字で示す #}
+{% macro stocks(rows) %}
+{% for row in rows %}
+<a class="stock setting-stock" href="{{ row.href }}" data-ticker="{{ row.ticker }}">
+  <span class="stock__top">
+    <span class="stock__ticker">{{ row.ticker }}</span>
+    <span class="stock__name">{{ row.name }}</span>
+    <span class="stock__end"><span class="setting-stock__segment">{{ row.segment_text }}</span>{{ part.icon("next") }}</span>
+  </span>
+  {% if row.missing %}<span class="stock__line is-missing"><i aria-hidden="true">?</i>{{ row.missing|join("・") }}が、まだです</span>{% endif %}
+</a>
+{% endfor %}
+{% endmacro %}
+
+{% block hero %}{% if view.hero %}{{ lead.hero(view.hero) }}{% endif %}{% endblock %}
+{% block topbar_end %}
+{% if view.hero %}<div class="topbar__end">{{ lead.topbar_state(view.hero) }}</div>{% endif %}
+{% endblock %}
+{% block sheet_kind %}{% if not view.hero %} sheet--place{% endif %}{% endblock %}
+{% block content %}
+{% if not view.hero %}{{ part.opening("入力") }}{% endif %}
+{{ part.saved(view.saved_text) }}
+{% if view.is_sample %}<div class="part part--tight"><p class="part__more">サンプルデータ</p></div>{% endif %}
+<div class="part part--tight" data-section="input_halves">{{ part.pick(view.halves, "入力の種類") }}</div>
+
 {% if view.show_skeleton %}
 {% include "partials/skeleton.html" %}
 {% endif %}
@@ -30,91 +40,26 @@
 {% include "partials/error_card.html" %}
 {% endif %}
 
-{% if view.rules %}
-<section class="section" data-section="rules_section">
-  {{ ui.section_head("運用ルール", "", "", "RULES") }}
-
-  <div class="card">
-    {% for group in view.rule_groups %}
-    <h3 class="section__subtitle">{{ group.title }}</h3>
-    {% for item in group.items %}
-    <div class="rule-item rule-item--two-line" data-section="rule_{{ item.name }}">
-      <span class="rule-item__label">{{ item.label }}<span class="rule-item__sub">{{ item.basis }}</span>
-        {%- if item.guide_href %}<a class="rule-edit-link" href="{{ item.guide_href }}">この値の根拠</a>{% endif %}</span>
-      <span class="rule-item__value">{{ item.shown }}{% if item.default_text %}<span class="rule-item__sub">{{ item.default_text }}</span>{% endif %}</span>
-    </div>
-    {% endfor %}
-    {% endfor %}
-    <a class="rule-edit-link" href="/settings/rules/edit" data-section="rules_edit_link">編集する</a>
-  </div>
-
-  <h3 class="section__subtitle">保有</h3>
-  {% if view.rules.holdings_empty_text %}
-  <p class="rule-empty sub">{{ view.rules.holdings_empty_text }}</p>
-  {% endif %}
-  {% with rows = view.rules.holdings_rows %}{% include "partials/rule_rows.html" %}{% endwith %}
-
-  <h3 class="section__subtitle">要調査（想定）</h3>
-  {% if view.rules.candidates_empty_text %}
-  <p class="rule-empty sub">{{ view.rules.candidates_empty_text }}</p>
-  {% endif %}
-  {% with rows = view.rules.candidates_rows %}{% include "partials/rule_rows.html" %}{% endwith %}
-</section>
-{% endif %}
-
-{% if view.changes %}
-<section class="section" data-section="changes_section">
-  {{ ui.section_head("変更の記録", "運用ルールが動いた履歴", "", "CHANGES") }}
-  <div class="card">
-    {% if view.changes.empty_text %}
-    <p class="rule-empty sub">{{ view.changes.empty_text }}</p>
-    {% endif %}
-    {% if view.changes.error_text %}
-    <p class="form-field__error" data-section="rule_changes_error">
-      <span aria-hidden="true">!</span> {{ view.changes.error_text }}
-    </p>
-    {% endif %}
-    {% with rows = view.changes.rows %}
-    {% include "partials/rule_change_rows.html" %}
-    {% endwith %}
-  </div>
-</section>
-{% endif %}
-
-{% if view.rules %}
-{# ブラウザで公開データがあるときは、上の「データの状態」の日付の行に替える（PC のサーバーは今のまま） #}
-{% if not current_data_status() %}
-<section class="section" data-section="price_section">
-  <div class="card">
-    <div class="rule-item">
-      <span class="rule-item__label">価格の最終取得</span>
-      <span class="rule-item__value num" data-section="price_as_of">{{ view.price_as_of_text }}</span>
-    </div>
-  </div>
-</section>
-{% endif %}
-
-<section class="section" data-section="register_section">
-  <div class="card">
-    <a class="btn btn--primary btn--block" href="/settings/instruments/new/holding">銘柄を登録する</a>
-    <a class="btn btn--outline btn--block register-candidate" href="/settings/instruments/new/candidate">要調査銘柄を追加する</a>
-  </div>
+{% if view.stocks %}
+<section class="part" data-section="holdings_inputs">
+  {{ part.title("保有銘柄", view.stocks.holdings|length or "") }}
+  {% if view.stocks.holdings_empty_text %}<p class="part__more">{{ view.stocks.holdings_empty_text }}</p>{% endif %}
+  {{ stocks(view.stocks.holdings) }}
 </section>
 
-{% if is_browser() %}
-{#
-  ブラウザで動くときだけ。個人データの保存の状態・控えの書き出し・指紋で開く・この端末の登録は、
-  殻が出す画面（/_shell/storage。Python に渡さない）にある（P2 計画 Task 9）
-#}
-<section class="section" data-section="storage_link_section">
-  <div class="card">
-    <a class="btn btn--outline btn--block" href="/_shell/storage" data-section="storage_link">保存と端末</a>
-  </div>
+<section class="part" data-section="candidate_inputs">
+  {{ part.title("登録した候補", view.stocks.candidates|length or "") }}
+  {% if view.stocks.candidates_empty_text %}<p class="part__more">{{ view.stocks.candidates_empty_text }}</p>{% endif %}
+  {{ stocks(view.stocks.candidates) }}
 </section>
-{% endif %}
 
-<section class="section" data-section="about_section">
-  <p class="sub">このアプリは判断材料を出すだけです。最終的な投資判断はあなた自身が行います。</p>
+<section class="part" data-section="register_section">
+  {{ part.title("新しい入力") }}
+  <div class="acts">
+    {{ part.go("/settings/instruments/new/holding", "保有銘柄の登録", "銘柄・買った日・買値を入れます", "add") }}
+    {{ part.go("/settings/instruments/new/candidate", "候補の登録", "買う前に見ておく銘柄を入れます", "add") }}
+    {{ part.go("/ask", "AI の答え", "銘柄を選んで、3 社の答えを貼ります", "paste") }}
+  </div>
 </section>
 {% endif %}
 {% endblock %}

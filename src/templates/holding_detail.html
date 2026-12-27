@@ -1,138 +1,131 @@
 {% extends "base.html" %}
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
 {% import "macros/ui.html" as ui %}
 {#
-  銘柄の詳細 `/holdings/{ticker}`（作り直し② B 部 Task 11。src/view/holding_detail.py の DetailView）。
-  節の順は CLAUDE.md の表示順。出す文・値・並びは Python が決めていて、ここは今の部品に並べるだけ。
+  銘柄の詳細 `/holdings/{ticker}`（src/view/holding_detail.py の DetailView）。
+  形は docs/design/2026-12-25-p4-parts.md の 3-2。出す文・値・並びは Python が決めていて、ここは並べるだけ。
   SVG は src/charts/ が作った Markup をそのまま出す（エスケープを外すフィルタは使わない。
   tests/test_no_unsafe_markup.py が固定する）。
 #}
 {% block title %}{{ view.ticker }} 銘柄詳細{% endblock %}
-{% block content %}
-<header class="screen-head" data-section="general_header">
-  <h1 class="screen-head__title">{{ view.ticker }}</h1>
-  <p class="sub">{{ view.name }}</p>
-  {% if view.ai_readings.prompt_href %}<p><a class="prompt-link" href="{{ view.ai_readings.prompt_href }}">AI に聞く ▸</a></p>{% endif %}
-  <p class="value-row"><span class="sub">種類</span><span class="num">{{ view.kind_text }}</span></p>
-  <p class="value-row"><span class="sub">枠</span><span class="num">{{ view.segment_text }}</span></p>
-  {% for label, value in view.entry_rows %}
-  <p class="value-row"><span class="sub">{{ label }}</span>{{ ui.row_value(value) }}</p>
-  {% endfor %}
-</header>
+{% block topbar_end %}
+<div class="topbar__end"><span>{{ view.frame.end_text or "" }}</span>{{ lead.topbar_state(view.hero) }}</div>
+{% endblock %}
+{% block hero %}{{ lead.hero(view.hero) }}{% endblock %}
+{% block sheet_kind %}{% endblock %}
 
-<section class="section" data-section="summary">
-  {{ ui.section_head("30秒要約", "", "", "SUMMARY") }}
-  <p>{{ ui.status_badge(view.overall) }}</p>
-  {% if view.no_action_text %}<p class="note">{{ view.no_action_text }}</p>{% endif %}
-  {% for action in view.actions %}
-  <div class="card">
-    <p class="alerts__row-desc">
-      {{ ui.status_symbol(action.badge) }}<span class="sr-only">{{ action.badge.screen_reader_label }}</span>
-      {{ action.what }}
-    </p>
-    <p class="alerts__row-desc">{{ action.next_step }}</p>
-    <p class="sub">{{ action.reason }}</p>
-    {% if action.note %}<p class="sub">{{ action.note }}</p>{% endif %}
-    {% if action.ask %}<p><a class="rule-edit-link" href="{{ action.ask.href }}">{{ action.ask.label }}</a></p>{% endif %}
-    <form class="rules-form" method="post" action="{{ action.decision_path }}">
-      <p class="sub">{{ action.decision_heading }}</p>
-      <div class="rules-form__actions">
-        <button class="btn btn--outline" type="submit" name="decision" value="keep">確認した・持ち続ける</button>
-        <button class="btn btn--outline" type="submit" name="decision" value="sell">売ることにした</button>
-      </div>
-    </form>
-  </div>
-  {% endfor %}
-  <p><a class="rule-edit-link" href="{{ view.sold_path }}">全部売った</a></p>
-  {% if view.segment_path %}
-  <p><a class="rule-edit-link" href="{{ view.segment_path }}">枠を付け替える</a></p>
-  {% endif %}
-  {% if view.undo_segment %}
-  <form class="rules-form__actions" method="post" action="{{ view.undo_segment.action }}">
-    <input type="hidden" name="position_no" value="{{ view.undo_segment.position_no }}" />
-    <input type="hidden" name="changed_on" value="{{ view.undo_segment.changed_on }}" />
-    <button class="btn btn--outline" type="submit">付け替えを取り消す</button>
-  </form>
-  {% endif %}
-</section>
-
-<section class="section" data-section="improvements">
-  {{ ui.section_head("良い変化", "", "", "GOOD") }}
-  {% for text in view.improvements %}
-  <p>{{ text }}</p>
+{# 判断の 2 枚。どちらかを勧めないよう、大きさも並びも同じにする #}
+{% macro decision(item) %}
+<form class="acts acts--two" method="post" action="{{ item.path }}">
+  {% if item.is_sold %}
+  {{ part.go(view.sold_path, "売却を記録する", "SBI で売った日付と値段を残します") }}
   {% else %}
-  <p class="note">{{ view.no_improvement_text }}</p>
-  {% endfor %}
-</section>
-
-<section class="section" data-section="cautions">
-  {{ ui.section_head("注意点", "", "", "CAUTION") }}
-  {% if quarantine_text %}
-  <p class="data-notice" role="status" data-section="quarantine_notice" data-kind="warning">{{ quarantine_text }}</p>
+  {# 「売る」だけだと、ここで売り注文が出るように読める #}
+  {{ part.do("売ることにした", "SBI で売った後に、日付と値段を記録します", attrs=(("name", "decision"), ("value", "sell"))) }}
   {% endif %}
-  {% for caution in view.cautions %}
-  <p>{{ caution.text }}</p>
-  {% if caution.note %}<p class="sub">{{ caution.note }}</p>{% endif %}
-  {% if caution.edit_path %}<p><a class="rule-edit-link" href="{{ caution.edit_path }}">銘柄を編集する</a></p>{% endif %}
-  {% if caution.thesis_path %}<p><a class="rule-edit-link" href="{{ caution.thesis_path }}">仮説を作る ▸</a></p>{% endif %}
-  {% endfor %}
-  {% if not view.cautions and not quarantine_text %}<p class="note">ありません</p>{% endif %}
-</section>
+  {{ part.do("持ち続ける", "この合図を「確認済み」にします", attrs=(("name", "decision"), ("value", "keep"))) }}
+</form>
+{% if item.current_text %}<p class="part__more">{{ item.current_text }}</p>{% endif %}
+{% if item.ask %}<div class="acts">{{ part.go(item.ask.href, item.ask.label, "資料と数字の説明を読めます。売るかどうかは聞けません", "ask") }}</div>{% endif %}
+{% endmacro %}
 
-<section class="section" data-section="changes">
-  {{ ui.section_head("前回からの変化", "", "", "CHANGES") }}
-  {% if view.changes.message %}
-  <p class="note">{{ view.changes.message }}</p>
-  {% else %}
-  <p class="sub">前の判定：{{ view.changes.previous_day }}</p>
-  <p class="value-row"><span class="sub">買値から（前）</span>{{ ui.row_value(view.changes.pct_before) }}</p>
-  <p class="value-row"><span class="sub">買値から（今）</span>{{ ui.row_value(view.changes.pct_now) }}</p>
-  {% for text in view.changes.states %}
-  <p>{{ text }}</p>
-  {% endfor %}
-  {% endif %}
-</section>
-
-<div data-section="next_checks">
-  {% if view.earnings_form %}{% include "partials/earnings_form_block.html" %}{% endif %}
-  {% if view.filings_path %}<p><a class="rule-edit-link" href="{{ view.filings_path }}">資料を読む ▸</a></p>{% endif %}
-  {% if view.thesis and view.thesis.section %}
-  <section class="section" data-section="thesis" id="thesis">
-    {{ ui.section_head("仮説", "", "", "HYPOTHESIS") }}
-    {% if view.thesis.what_grows %}
-    <dl class="thesis-notes">
-      <dt class="sub">何が伸びるか</dt>
-      <dd>{{ view.thesis.what_grows }}</dd>
-    </dl>
-    <p class="sub">{{ view.thesis.basis_text }}</p>
-    <p class="sub">見張る数字（会社全体の数字。決まりの値は仮です）</p>
-    {% for line in view.thesis.lines %}
-    <p>{{ line.symbol }} {{ line.text }}</p>
+{% macro past_signals() %}
+{% if view.past_signals %}
+<details class="open" data-section="past_signals">
+  <summary>過去の合図<small>{{ view.past_signals|length }} 件</small></summary>
+  <ul class="checks">
+    {% for past in view.past_signals %}
+    <li>{{ past.kind_text }}<small>{{ past.span_text }}</small><small>{{ past.decision_text }}</small></li>
     {% endfor %}
-    {% if view.thesis.wait_text %}<p class="note">{{ view.thesis.wait_text }}</p>{% endif %}
-    {% endif %}
-    {% if view.thesis.note %}<p class="note">{{ view.thesis.note }}</p>{% endif %}
-    <p><a class="rule-edit-link" href="{{ view.thesis.path }}">{{ view.thesis.link_text }}</a></p>
+  </ul>
+</details>
+{% endif %}
+{% endmacro %}
+
+{% block content %}
+{% if view.decisions %}
+<div data-section="summary">
+  {% for item in view.decisions if item.is_hero %}
+  <section class="part part--first">{{ decision(item) }}</section>
+  {% endfor %}
+  {% if view.decisions|rejectattr("is_hero")|list %}
+  <section class="part">
+    {{ part.title(view.decisions_title) }}
+    {% for item in view.decisions if not item.is_hero %}
+    <h3 class="part__name">{{ item.name }}</h3>
+    <p class="part__line">{{ item.what }}</p>
+    <p class="part__line">{{ item.next_step }}</p>
+    <p class="part__more">{{ item.reason }}</p>
+    {% if item.note %}<p class="part__more">{{ item.note }}</p>{% endif %}
+    {{ decision(item) }}
+    {% endfor %}
   </section>
-  {% elif view.thesis %}
-  {% if view.thesis.note %}<p class="note">{{ view.thesis.note }}</p>{% endif %}
-  <p><a class="rule-edit-link" href="{{ view.thesis.path }}">{{ view.thesis.link_text }}</a></p>
   {% endif %}
-  {% include "partials/thesis_section.html" %}
+</div>
+{% endif %}
+
+{# 打ち込む欄への入口はこの 1 枚だけ（docs/design/2026-12-25-p4-parts.md の 3-8） #}
+<div class="part" data-section="input_link">
+  <div class="acts">{{ part.go(view.input.href, "入力", ("? " if view.input.is_missing else "") ~ view.input.line, "edit") }}</div>
 </div>
 
-<section class="section" data-section="evidence">
-  {{ ui.section_head("根拠", "", "", "EVIDENCE") }}
+<section class="part{% if not view.improvements %} part--none{% endif %}" data-section="improvements">
+  {{ part.title("良い変化", symbol="▲" if view.improvements else "") }}
+  {% for text in view.improvements %}
+  <p class="part__line">{{ text }}</p>
+  {% else %}
+  <p class="part__more">{{ view.no_improvement_text }}</p>
+  {% endfor %}
+</section>
 
-  <h3 class="sub">株価</h3>
-  {% with chips = view.charts.period_chips, group_label = "期間" %}{% include "partials/link_chips.html" %}{% endwith %}
-  {% if view.charts.price_svg %}{{ view.charts.price_svg }}{% endif %}
-  {% if view.charts.legend %}<p class="chart-legend">{% for item in view.charts.legend %}<span>{{ item }}</span> {% endfor %}</p>{% endif %}
+<section class="part{% if not view.cautions and not quarantine_text %} part--none{% endif %}" data-section="cautions">
+  {{ part.title("注意点", symbol="!" if view.cautions or quarantine_text else "", alert=true) }}
+  {% if quarantine_text %}
+  <p class="part__line" role="status" data-section="quarantine_notice" data-kind="warning">{{ quarantine_text }}</p>
+  {% endif %}
+  {% for caution in view.cautions %}
+  <p class="part__line">{{ caution.text }}</p>
+  {% if caution.note %}<p class="part__more">{{ caution.note }}</p>{% endif %}
+  {% endfor %}
+  {% if not view.cautions and not quarantine_text %}<p class="part__more">ありません</p>{% endif %}
+</section>
+
+<section class="part" data-section="changes">
+  {{ part.title("前回比") }}
+  {% if view.changes.turn %}
+  {{ part.turn(view.changes.turn) }}
+  {% for text in view.changes.states %}
+  <p class="part__more">{{ text }}</p>
+  {% endfor %}
+  {% else %}
+  <p class="part__more">{{ view.changes.message }}</p>
+  {% endif %}
+</section>
+
+{% if view.next_earnings %}
+<section class="part" data-section="next_checks">
+  {{ part.title("次の決算") }}
+  {% if view.next_earnings.days is none %}
+  <p class="part__line">{{ view.next_earnings.day_text }}</p>
+  {% else %}
+  <p class="count">
+    {%- if view.next_earnings.days %}<span>あと</span><b>{{ view.next_earnings.days }}</b><span>日</span>{% else %}<span>今日です</span>{% endif -%}
+    <small>{{ view.next_earnings.day_text }}</small></p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="part" data-section="price">
+  {{ part.title("株価") }}
+  {{ part.pick(view.charts.period_chips, "期間") }}
+  {% if view.charts.price_svg %}<div class="chart-box">{{ view.charts.price_svg }}</div>{% endif %}
   {% for note in view.charts.price_notes %}
-  <p class="note">{{ note }}</p>
+  <p class="part__more">{{ note }}</p>
   {% endfor %}
   {% if view.charts.price_rows %}
-  <details class="card">
-    <summary class="sub">株価の数値</summary>
+  <details class="open">
+    <summary>数値</summary>
     <div class="chart-table-wrap">
       <table class="chart-table">
         <thead>
@@ -147,44 +140,83 @@
     </div>
   </details>
   {% endif %}
+</section>
 
-  {% if view.evidence %}
-  <h3 class="sub">合図ごとの根拠</h3>
-  {% if view.evidence_day_text %}<p class="sub">{{ view.evidence_day_text }}</p>{% endif %}
+{% if view.evidence %}
+<section class="part" data-section="evidence">
+  {{ part.title("合図", end=view.evidence_day_text or "") }}
+  {% if view.evidence_note %}<p class="part__more">{{ view.evidence_note }}</p>
+  <p class="part__more" data-price-slot hidden></p>{% endif %}
   {% for item in view.evidence %}
-  <div class="card">
-    <p>{{ item.title }} {{ ui.status_badge(item.badge) }}</p>
-    <p class="sub">決まり：{{ item.rule }}</p>
-    <p>{{ item.value_text }}</p>
-    {% if item.occurred_text %}<p class="sub">{{ item.occurred_text }}</p>{% endif %}
-    {% if item.note %}<p class="note">{{ item.note }}</p>{% endif %}
+  <div class="gap">
+    {% if item.is_single %}
+    {{ part.scale(item.scales[0]) }}
+    {% else %}
+    <h3 class="part__name">{{ item.title }}<small>{{ item.badge.symbol }} {{ item.badge.label }}</small></h3>
+    {% for scale in item.scales %}{{ part.scale(scale) }}{% endfor %}
+    {% endif %}
+    {% if item.sentence %}<p class="part__more">{{ item.sentence }}</p>{% endif %}
+    {% if item.occurred_text %}<p class="part__more">{{ item.occurred_text }}</p>{% endif %}
     {% if item.drawdown %}
-    <p>{{ item.drawdown.spy_text }}</p>
+    <p class="part__more">{{ item.drawdown.index_text }}</p>
     {% for filing in item.drawdown.filings %}
-    <p>{{ filing.date_text }} 8-K：{{ filing.items_text }}
-      <a class="rule-edit-link" href="{{ filing.href }}" target="_blank" rel="noopener noreferrer">原文（EDGAR）</a></p>
+    <a class="goes" href="{{ filing.href }}" target="_blank" rel="noopener noreferrer"><span class="goes__text">{{ filing.items_text }}<small>会社の発表（8-K） {{ filing.date_text }}</small></span>{{ part.icon("out") }}</a>
     {% endfor %}
     {% for note in item.drawdown.notes %}
-    <p class="note">{{ note }}</p>
+    <p class="part__more">{{ note }}</p>
     {% endfor %}
     {% endif %}
-    <p><a class="rule-edit-link" href="{{ item.guide_href }}">この合図の説明</a></p>
   </div>
   {% endfor %}
-  {% endif %}
+  <details class="open">
+    <summary>合図の決まり</summary>
+    <div>
+      {% for item in view.evidence %}
+      <a class="goes" href="{{ item.guide_href }}"><span class="goes__text"><b>{{ item.title }}</b><small>{{ item.rule }}</small><small>{{ item.value_text }}</small>{% if item.note %}<small>{{ item.note }}</small>{% endif %}</span>{{ part.icon("next") }}</a>
+      {% endfor %}
+    </div>
+  </details>
+  {{ past_signals() }}
+</section>
+{% elif view.past_signals %}
+<section class="part">
+  {{ part.title("合図") }}
+  {{ past_signals() }}
+</section>
+{% endif %}
 
-  <h3 class="sub">材料</h3>
-  {% if view.materials_etf_text %}
-  <p class="note">{{ view.materials_etf_text }}</p>
-  {% else %}
-  {% for row in view.materials %}
-  <p class="value-row"><span class="sub">{{ row.name }}</span> <span class="num">{{ row.value }}</span></p>
-  <p class="note">{{ row.note }}</p>
+{% if view.thesis %}
+<section class="part" data-section="thesis" id="thesis">
+  {{ part.title("仮説") }}
+  {% if view.thesis.what_grows %}
+  <p class="part__line is-kept">{{ view.thesis.what_grows }}</p>
+  <h3 class="part__name">見張る数字</h3>
+  {% for item in view.thesis.items %}
+  <div class="watch">
+    {{ part.scale(item.scale) }}
+    {% if item.note %}<p class="part__more">{{ item.note.symbol }} {{ item.note.text }}</p>{% endif %}
+  </div>
   {% endfor %}
-  {% if view.materials_basis %}<p class="sub">{{ view.materials_basis }}</p>{% endif %}
-  {% if view.materials_note %}<p class="note">{{ view.materials_note }}</p>{% endif %}
+  {% if view.thesis.wait_text %}<p class="part__more">{{ view.thesis.wait_text }}</p>{% endif %}
+  <p class="part__more">{{ view.thesis.basis_text }}。値は仮です</p>
+  {% else %}
+  <p class="part__line">? 何が伸びる会社か、まだ決めていません</p>
   {% endif %}
+</section>
+{% endif %}
 
+<section class="part" data-section="materials">
+  {{ part.title("材料") }}
+  {% for group in view.materials %}
+  {% if group.name %}<h3 class="part__name">{{ group.name }}</h3>{% endif %}
+  {% for item in group.scales %}{{ part.scale(item) }}{% endfor %}
+  {% endfor %}
+  {% if view.materials %}<p class="part__more gap">{% if view.materials_basis %}{{ view.materials_basis }}。{% endif %}基準は、候補の条件と同じです</p>{% endif %}
+  {% if view.materials_note %}<p class="part__more">{{ view.materials_note }}</p>{% endif %}
+</section>
+
+<section class="part" data-section="financials">
+  {{ part.title("業績") }}
   {% with trends = view.financial_trends %}{% include "partials/financial_trends.html" %}{% endwith %}
   {% include "_data_source.html" %}
 </section>
@@ -193,14 +225,21 @@
   {% include "partials/ai_readings_block.html" %}
 </div>
 
-{% if view.past_signals %}
-<section class="section" data-section="past_signals">
-  <details class="card">
-    <summary class="sub">過去の合図と判断（{{ view.past_signals|length }} 件）</summary>
-    {% for past in view.past_signals %}
-    <p>{{ past.kind_text }}：{{ past.occurred_text }} ／ {{ past.resolved_text }} ／ {{ past.decision_text }}</p>
-    {% endfor %}
-  </details>
+<section class="part" data-section="thesis_notes">
+  {{ part.title("メモ") }}
+  {{ part.facts(view.entry_rows) }}
+  {% for label, text in view.thesis_rows %}
+  <h3 class="part__name">{{ label }}</h3>
+  <p class="part__line is-kept">{{ text }}</p>
+  {% else %}
+  <p class="part__more gap">買う理由や見直す条件は、まだ書いていません</p>
+  {% endfor %}
+</section>
+
+{% if view.filings_path %}
+<section class="part" data-section="operations">
+  {{ part.title("資料") }}
+  <div class="acts">{{ part.go(view.filings_path, "決算の資料", "Gemini に読ませて、答えをメモに残します", "file") }}</div>
 </section>
 {% endif %}
 {% endblock %}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% import "macros/parts.html" as part %}
+{# 次の決算日の入力（src/view/earnings_form.py の EarningsFormView）。 #}
+{% block sheet_kind %} sheet--place{% endblock %}
+{% block content %}
+{{ part.opening("次の決算日", "会社が発表した日を入れると、近づいたときに知らせます") }}
+<form method="post" action="{{ view.action }}">
+  <div class="part" data-section="earnings_form">
+    <div class="write">
+      <label for="earnings_date">決算日</label>
+      <div class="write__box"><input class="is-number" type="date" id="earnings_date" name="earnings_date" value="{{ view.value }}" /></div>
+      {% if view.settled_text %}<p class="write__help">{{ view.settled_text }}</p>{% endif %}
+      {{ part.wrong(view.error_text, "earnings_date_error") }}
+    </div>
+    <button class="main" type="submit">保存する</button>
+    <div class="acts">{{ part.cancel(view.cancel_path) }}</div>
+  </div>
+</form>
+{% endblock %}

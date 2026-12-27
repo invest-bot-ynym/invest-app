@@ -1,85 +1,152 @@
-/* 解錠ページ（/unlock）。意匠は docs/design/UNLOCK_SCREEN.md。
-   既存の部品（.seal・.section__*・.form-field*・.btn・.sym・.sub・.num）をそのまま使い、
-   ここにはこの画面だけの余白と字の差分だけを書く。色はトークンのみ。 */
+/* 合言葉の画面と、登録・確かめ・止めた画面（web/shell/10-screen.js が描く）。
+   形は docs/design/2026-12-23-p4-gauge.md の 3-1 と、docs/design/2026-12-25-p4-app.md の 6-3。色は必ず var(--…) で参照する。 */
 
-/* 上の余白 72px。縦罫（.scroll-area の ::before / ::after）は画面を貫いたまま */
+/* --- 合言葉の画面: 上に消えたゲージ、下に欄とボタン ------------------------------- */
+
+/* 低い画面では、ゲージより入力の欄を優先する */
+.hero--unlock {
+  padding-bottom: max(24px, 4vh);
+}
+
 .unlock {
-  min-height: 100vh; /* 縦罫を画面の下まで通す（内容が短くても途中で切れない） */
-  padding-top: 72px;
+  display: flex;
+  flex-direction: column;
 }
 
-/* 角印の字は明朝 26px 900。漢字 1 字を等幅で組むと細く見えるため。下 28px */
-.unlock__seal {
-  margin-bottom: 28px;
-  font-family: var(--font-serif);
-  font-size: 26px;
-  font-weight: 900;
+/* ほかの画面の 1 つ目の文と同じ組み */
+.unlock > label {
+  font-size: min(44px, 11.3vw, 6.4vh);
+  font-weight: 400;
+  line-height: 1.26;
+  letter-spacing: -0.01em;
+  text-shadow: var(--number-shade);
 }
 
-/* 一本罫の下 32px（.section__head の既定 16px を、この画面だけ広げる）。
-   状態の行があるときは、罫 → 状態の行 24px → ラベル 24px にする */
-.unlock__head {
-  margin-bottom: 32px;
+.unlock > input {
+  width: 100%;
+  height: 64px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1.5px solid var(--field-line);
+  border-radius: 0;
+  outline: 0;
+  background: none;
+  font: 300 44px/1 var(--digits);
+  letter-spacing: 0.1em;
+  transition: border-color 0.15s;
 }
 
-.unlock__head--status {
-  margin-bottom: 24px;
+.unlock > input:focus {
+  border-color: var(--field-on);
+  box-shadow: var(--field-glow);
 }
 
-/* 状態の行は罫の直後（ボタンより上）。下 24px でラベルへ。複数なら縦に並べて 8px 間隔。
-   「!」は .sym（等幅 700）、文と並べる。折り返しても文の左端が揃うよう flex にする */
+/* 起動の進み具合。文が出たり替わったりしても、下のボタンが動かないように、いつも同じ高さを取る */
+.unlock__say {
+  min-height: 48px;
+  padding: 10px 0 0;
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+/* 誤りは欄のすぐ下に、! と文で */
 .unlock__status {
-  margin-bottom: 24px;
+  padding-top: 10px;
 }
 
-/* 失敗の理由の行（主）。15px・700 */
 .unlock__message {
   display: flex;
-  margin: 0;
+  color: var(--alert);
   font-size: 15px;
   font-weight: 700;
+  line-height: 1.6;
 }
 
-.unlock__message + .unlock__message {
-  margin-top: 8px;
-}
-
-/* 「未送信の変更があります」（従）。13px・400。「!」も同じ大きさ・太さにそろえる */
-.unlock__message--note,
-.unlock__message--note .sym {
-  font-size: 13px;
-  font-weight: 400;
-}
-
-/* .sym は中央寄せなので、左端を他の要素に揃えるため左寄せにする */
 .unlock__message .sym {
   flex: none;
-  width: 20px;
+  width: 18px;
   text-align: left;
 }
 
-/* 入力欄の下はボタンとの間隔 16px だけにする（.form-field の下余白を打ち消す） */
-.unlock__form .form-field {
-  margin-bottom: 0;
+/* 主のボタン。幅いっぱいの .more */
+.unlock__go {
+  justify-content: center;
+  width: 100%;
+  height: 58px;
+  font-size: 18px;
+  letter-spacing: 0.1em;
 }
 
-.unlock__form .btn {
-  margin-top: 16px;
+/* 従のボタン（.glass） */
+.unlock__alt {
+  width: 100%;
+  margin-top: 14px;
 }
 
-/* 入力欄は autofocus で開く。ブラウザ既定の白い輪をやめ、枠の内側に金の細い線を 1 本入れる
-   （角印の二重線と同じ文法。外形の幅はボタンと同じまま） */
-.unlock__form .form-field__input:focus-visible {
-  outline: 1px solid var(--gold);
-  outline-offset: -4px;
+.unlock__other {
+  margin-top: 4px;
 }
 
-/* 最後の保存の行。ボタンの下 24px。日時と通し番号の数字は .num（等幅）。
-   狭い幅では「（通し番号 N）」を括弧ごと次の行へ送る（2 つのまとまりは途中で折らない） */
-.unlock__saved {
-  margin: 24px 0 0;
+.unlock__version {
+  margin-top: 14px;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
 }
 
-.unlock__nowrap {
-  white-space: nowrap;
+/* 送った後: 欄を薄くし、ボタンを引いて、区画が点いていくのを見せる */
+.unlock.is-busy > :is(label, input) {
+  opacity: 0.35;
+}
+
+.unlock.is-busy > .unlock__go,
+.unlock.is-busy + .unlock__other {
+  visibility: hidden;
+}
+
+/* 横向きのスマホ: 欄と「開く」が、最初の画面に入る */
+@media (orientation: landscape) and (max-height: 599px) {
+  .hero--unlock {
+    min-height: 100vh;
+    min-height: 100svh;
+    padding-top: 16px;
+  }
+
+  .unlock > label {
+    font-size: 24px;
+  }
+}
+
+/* --- 登録・確かめ・止めた画面（部品は parts.css） ------------------------------- */
+
+/* 敷く絵は、合言葉の画面と同じ場面 */
+.lock .place {
+  --plate: url("../../scene/tex/plates/naruhodo-lock-key.webp");
+}
+
+/* 下のメニューが無いので、その分の余白は取らない */
+.lock .sheet {
+  padding-bottom: 24px;
+}
+
+.lock .unlock__status {
+  margin-bottom: 14px;
+  padding-top: 0;
+}
+
+.lock .unlock__form + .acts {
+  margin-top: 14px;
+}
+
+/* 表は、文と板の間に置く */
+.lock .facts {
+  margin-top: 14px;
+}
+
+/* 低い画面では、絵より中身を先に見せる */
+@media (max-height: 599px) {
+  .screen.lock:not(:has(.hero)) .sheet--place {
+    padding-top: 72px;
+  }
 }

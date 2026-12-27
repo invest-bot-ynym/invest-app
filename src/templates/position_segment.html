@@ -1,56 +1,50 @@
 {% extends "base.html" %}
-{% block title %}{{ view.title }}{% endblock %}
+{% import "macros/parts.html" as part %}
+{% block sheet_kind %} sheet--place{% endblock %}
 {% block content %}
-<header class="screen-head">
-  <h1 class="screen-head__title">{{ view.title }}</h1>
-</header>
-
 {% if view.blocked %}
-<div class="card">
-  <p class="delete-confirm">{{ view.ticker }} {{ view.name }}</p>
-  <p class="form-field__error" data-section="blocked"><span aria-hidden="true">!</span> {{ view.blocked }}</p>
-</div>
-<p class="rules-form__actions"><a class="rules-form__cancel" href="{{ view.cancel_path }}">{{ view.back_label }}</a></p>
+{{ part.opening(view.title) }}
+<section class="part">
+  {{ part.wrong(view.blocked, "blocked") }}
+  <div class="acts">{{ part.go(view.cancel_path, view.back_label) }}</div>
+</section>
 {% else %}
-<form class="rules-form" method="post" action="{{ view.action }}">
-  <div class="card">
-    <p class="delete-confirm">{{ view.ticker }} {{ view.name }}（今の枠: {{ view.current_label }}）</p>
-    {% if view.notice %}
-    <p class="form-field__note sub" data-section="rotation_notice"><span aria-hidden="true">!</span> {{ view.notice }}</p>
-    {% endif %}
-    <fieldset class="form-choice">
-      <legend class="form-field__label">後の枠</legend>
-      {% for option in view.options %}
-      <label class="form-choice__option"><input type="radio" name="segment" value="{{ option.value }}" {% if view.segment_value == option.value %}checked{% endif %} /> {{ option.label }}</label>
-      {% endfor %}
-      {% if view.errors.segment %}
-      <p class="form-field__error" data-section="segment_error"><span aria-hidden="true">!</span> {{ view.errors.segment }}</p>
+{{ part.opening(view.title, view.intro) }}
+<form method="post" action="{{ view.action }}">
+  <div class="part">
+    <fieldset class="write">
+      <legend>新しい枠</legend>
+      {# 行は div で包む（欄の直下の label は、欄の名前の組みになる） #}
+      <div>
+        {% for option in view.options %}
+        {{ part.choice("segment", option.value, option.label, view.segment_value == option.value, option.line) }}
+        {% endfor %}
+      </div>
+      {% if view.notice %}
+      <p class="write__help" data-section="rotation_notice"><span aria-hidden="true">!</span> {{ view.notice }}</p>
       {% endif %}
+      {{ part.wrong(view.errors.segment, "segment_error") }}
     </fieldset>
     {% if view.candidate_thesis %}
-    <div class="form-field" data-section="candidate_thesis">
-      <label class="form-choice__option"><input type="checkbox" name="use_candidate_thesis" value="1" {% if view.use_candidate_thesis %}checked {% endif %}/> 候補の時の仮説を使う</label>
-      <p class="form-field__note sub">何が伸びるか: {{ view.candidate_thesis[0] }}</p>
-      <p class="form-field__note sub">基準の決算期: {{ view.candidate_thesis[1] }}</p>
+    <div class="write" data-section="candidate_thesis">
+      <div>{{ part.choice("use_candidate_thesis", "1", "候補の時の仮説を使う", view.use_candidate_thesis, type="checkbox") }}</div>
+      <p class="write__help">何が伸びるか: {{ view.candidate_thesis[0] }}</p>
+      <p class="write__help">基準の決算期: {{ view.candidate_thesis[1] }}</p>
     </div>
     {% elif view.thesis_path %}
-    <div class="form-field" data-section="thesis_link">
-      <p class="form-field__note sub">育成戦略へ付け替えるには、先に仮説を作ります</p>
-      <a class="prompt-link" href="{{ view.thesis_path }}">仮説を作る ▸</a>
+    <div class="write" data-section="thesis_link">
+      <p class="write__help">育成戦略へ変えるには、先に仮説を作ります</p>
+      <div class="acts">{{ part.go(view.thesis_path, "仮説を作る") }}</div>
     </div>
     {% endif %}
-    <div class="form-field">
-      <label class="form-field__label" for="reason">付け替えの理由</label>
-      <textarea class="form-field__input" id="reason" name="reason" rows="3">{{ view.reason_value }}</textarea>
-      <p class="form-field__note sub">必須。200 文字まで</p>
-      {% if view.errors.reason %}
-      <p class="form-field__error" data-section="reason_error"><span aria-hidden="true">!</span> {{ view.errors.reason }}</p>
-      {% endif %}
+    <div class="write">
+      <label for="reason">枠を変える理由</label>
+      <textarea id="reason" name="reason" rows="3">{{ view.reason_value }}</textarea>
+      <p class="write__help">必須。200 文字まで</p>
+      {{ part.wrong(view.errors.reason, "reason_error") }}
     </div>
-  </div>
-  <div class="rules-form__actions">
-    <button class="btn btn--primary" type="submit">付け替える</button>
-    <a class="rules-form__cancel" href="{{ view.cancel_path }}">キャンセル</a>
+    <button class="main" type="submit">枠を変える</button>
+    <div class="acts">{{ part.cancel(view.cancel_path) }}</div>
   </div>
 </form>
 {% endif %}

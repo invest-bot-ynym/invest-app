@@ -27,6 +27,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from src.browser.runtime import is_browser
 from src.request_origin import CROSS_SITE_TEXT, is_cross_site_request
 from src.routes import (
+    ask,
     candidates,
     common,
     compare,
@@ -34,6 +35,7 @@ from src.routes import (
     history,
     holdings,
     home,
+    inputs,
     instruments,
     performance,
     positions,
@@ -48,8 +50,7 @@ from src.storage import schema_heads
 from src.storage.config import database_url
 from src.storage.migration_state import MigrationState, MigrationStatus
 from src.view.migration_notice import build_migration_notice
-from src.view.nav import build_nav
-from src.view.sections import NavItem
+from src.view.nav import FrameView, Tab
 from src.view.system_notice import SystemNotice, SystemState
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -164,10 +165,27 @@ if not is_browser():
     app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 
-class DbNotReadyView(TypedDict):
-    """DB を読めないときの画面に渡すもの。ナビは base.html が view.nav で読む。"""
+# 開けない画面のタブ。道筋の先頭の語で決める（どれでもなければホーム）
+_PATH_TABS: dict[str, Tab] = {
+    "holdings": Tab.STOCKS,
+    "screening": Tab.PICKS,
+    "history": Tab.RECORDS,
+    "performance": Tab.RECORDS,
+    "signals": Tab.RECORDS,
+    "settings": Tab.SETTINGS,
+    "system": Tab.SETTINGS,
+    "ask": Tab.ASK,
+}
 
-    nav: tuple[NavItem, ...]
+
+def _tab_for_path(path: str) -> Tab:
+    return _PATH_TABS.get(path.lstrip("/").split("/", 1)[0], Tab.HOME)
+
+
+class DbNotReadyView(TypedDict):
+    """DB を読めないときの画面に渡すもの。見出しとメニューは base.html が view.frame で読む。"""
+
+    frame: FrameView
     notice: SystemNotice
     # 通知が示している案内の性質。文面の出し分けに使う。
     # ⚠ **二値にしない**（2026-09-15 の Verification 指摘）。「通知が出る」と
@@ -261,7 +279,7 @@ def _db_not_ready_response(request: Request, state: MigrationState) -> HTMLRespo
     # ⚠ **状態ごとに案内の性質が違う。**通知の有無だけで畳まない（DbNotReadyView）
     guidance = _guidance_for(state.status)
     view: DbNotReadyView = {
-        "nav": build_nav(request.url.path),
+        "frame": FrameView(_tab_for_path(request.url.path), "お知らせ"),
         "notice": notice
         or SystemNotice(SystemState.ERROR, "保存したデータを読み出せませんでした"),
         "guidance": guidance,
@@ -276,9 +294,9 @@ def _db_not_ready_response(request: Request, state: MigrationState) -> HTMLRespo
 
 
 class NotFoundView(TypedDict):
-    """画面の対象が無いときに渡すもの。ナビは base.html が view.nav で読む。"""
+    """画面の対象が無いときに渡すもの。見出しとメニューは base.html が view.frame で読む。"""
 
-    nav: tuple[NavItem, ...]
+    frame: FrameView
     message: str
 
 
@@ -292,7 +310,10 @@ async def not_found(request: Request, exc: StarletteHTTPException) -> Response:
         return await http_exception_handler(request, exc)
     # ルートが文を付けていないとき（知らない URL など）の既定は "Not Found"
     message = "この画面はありません" if exc.detail == "Not Found" else exc.detail
-    view: NotFoundView = {"nav": build_nav(request.url.path), "message": message}
+    view: NotFoundView = {
+        "frame": FrameView(_tab_for_path(request.url.path), "お知らせ", back_href="/"),
+        "message": message,
+    }
     return templates.TemplateResponse(
         request=request, name="not_found.html", context={"view": view}, status_code=404
     )
@@ -301,7 +322,9 @@ async def not_found(request: Request, exc: StarletteHTTPException) -> Response:
 # 画面のルート。登録の順は今までの定義の順（P1 Task 2 で routes/ に分けた）
 app.include_router(home.router)
 app.include_router(holdings.router)
+app.include_router(inputs.router)
 app.include_router(prompts.router)
+app.include_router(ask.router)
 app.include_router(compare.router)
 app.include_router(filings.router)
 app.include_router(thesis.router)

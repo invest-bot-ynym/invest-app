@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
+{#
+  「入力」のタブの、システムの側（`/system`。src/view/system.py）。形は docs/design/2026-12-25-p4-parts.md の 3-8。
+  株の入力（settings.html）とは、上の帯で行き来する。出すものは Python が決める。
+#}
+{% macro rule_value(item) %}
+<span class="goes__end rule-value">{{ item.shown }}{% if item.default_text %}<small>{{ item.default_text }}</small>{% endif %}</span>
+{% endmacro %}
+
+{% macro rule_facts(items) %}
+<dl class="rule-facts">
+  {% for item in items %}
+  <div data-section="rule_{{ item.name }}">
+    <dt>{{ item.label }}<small>{{ item.basis }}</small></dt>
+    <dd>{{ item.shown }}{% if item.default_text %}<small>{{ item.default_text }}</small>{% endif %}</dd>
+  </div>
+  {% endfor %}
+</dl>
+{% endmacro %}
+
+{% block hero %}{{ lead.hero(view.hero) }}{% endblock %}
+{% block topbar_end %}<div class="topbar__end">{{ lead.topbar_state(view.hero) }}</div>{% endblock %}
+{% block sheet_kind %}{% endblock %}
+{% block content %}
+{{ part.saved(view.saved_text) }}
+<div class="part part--tight" data-section="input_halves">{{ part.pick(view.halves, "入力の種類") }}</div>
+{% with show_quarantine = true %}{% include "_data_status.html" %}{% endwith %}
+
+<div data-section="rules_section">
+  <section class="part">
+    {{ part.title("売りの線", "乗換戦略") }}
+    {{ view.figure }}
+    <div class="acts" data-section="rules_edit_link">{{ part.go("/settings/rules/edit", "線の値", view.line_text, "edit") }}</div>
+    {% if view.line_changed %}<p class="part__more rule-changed">{{ view.line_changed }}</p>{% endif %}
+  </section>
+
+  <section class="part">
+    {{ part.title("見直しの線", view.review_title) }}
+    {% for item in view.review_rows %}
+    <a class="goes" href="{{ item.guide_href }}" data-section="rule_{{ item.name }}">
+      <span class="goes__text">{{ item.label }}<small>{{ item.basis }}</small></span>
+      {{ rule_value(item) }}{{ part.icon("next") }}
+    </a>
+    {% endfor %}
+    {{ rule_facts(view.review_facts) }}
+    <details class="open">
+      <summary>そのほかの値</summary>
+      <div>
+        {% for group in view.other_groups %}
+        <h3 class="part__name">{{ group.title }}</h3>
+        {{ rule_facts(group.items) }}
+        {% endfor %}
+      </div>
+    </details>
+  </section>
+</div>
+
+<div class="part part--tight">
+  <details class="open" data-section="changes_section">
+    <summary>変更履歴</summary>
+    <div>
+      {% if view.changes.empty_text %}<p class="part__more">{{ view.changes.empty_text }}</p>{% endif %}
+      {{ part.wrong(view.changes.error_text, "rule_changes_error") }}
+      {% with rows = view.changes.rows %}
+      {% include "partials/rule_change_rows.html" %}
+      {% endwith %}
+    </div>
+  </details>
+</div>
+
+{#
+  「保存と端末」はブラウザで動くときだけ。個人データの保存の状態・控えの書き出し・指紋で開く・この端末の登録は、
+  殻が出す画面（/_shell/storage。Python に渡さない）にある（P2 計画 Task 9）
+#}
+<section class="part" data-section="connections_section">
+  {{ part.title("接続と端末") }}
+  <p class="part__line" data-price-slot hidden></p>
+  <div class="acts">
+    <div data-section="ai_links">{{ part.go("/system/ai-links", "AI の開き先", view.ai_links_line, "ask") }}</div>
+    {% if is_browser() %}
+    <div data-section="storage_link_section"><a class="act" href="/_shell/storage" data-section="storage_link">{{ part.icon("phone") }}<span class="act__text">保存と端末<small>合言葉・トークン・API キーと、控えの書き出し</small></span>{{ part.icon("next") }}</a></div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="part" data-section="about_section">
+  <p class="part__more">このアプリは材料を出すだけです。判断は自分で行います。</p>
+</section>
+{% endblock %}

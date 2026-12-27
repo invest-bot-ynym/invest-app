@@ -1,78 +1,90 @@
 {#
-  「AI の読み」の節（src/view/ai_readings.py の AiReadingsView）。銘柄の詳細から include する。
-  Python が決めた事実の節とは混ぜない。長い部分は <details> で閉じておく。
+  「AI 解説」の節（src/view/ai_readings.py の AiReadingsView）。銘柄の詳細・候補・比べから include する。
+  Python が決めた事実の節とは混ぜない。割れた論点を先に出し、ほかは <details> で閉じておく（要点だけは開いておく）。
   改行に <br> を使わない（殻の許可の一覧に無く、本番の画面で消える）。
   ⚠ ファイル名を data-section と同じにしない（tests/test_home_routes.py の取り残し検査がホームの節と誤認する）。
 #}
+{% import "macros/parts.html" as part %}
 {% macro point_card(card) %}
-<div class="card" data-point>
-  <p class="ai-readings__head"><span class="ai-readings__label">{{ card.label }}</span> <span>{{ card.state_text }}</span></p>
-  <p class="sub">{{ card.question }}</p>
-  {% for r in card.readings %}
-  <p class="ai-readings__text"><span class="ai-readings__label">{{ r.label }}</span> {{ r.direction_text }}{% if r.refs_text %} <span class="sub num">{{ r.refs_text }}</span>{% endif %}</p>
-  {% if r.reason %}<p class="ai-readings__text">{{ r.reason }}</p>{% endif %}
-  {% endfor %}
+<div class="point" data-point>
+  <h3 class="part__name">{{ card.label }} <small>{{ card.state_text }}</small></h3>
+  <ul class="views">
+    {% for r in card.readings %}
+    <li>
+      <span class="views__who">{{ r.label }}</span>
+      <span class="views__say"><i aria-hidden="true">{{ r.symbol }}</i>{{ r.direction_text }}</span>
+      {% if r.reason %}<span class="views__why is-kept">{{ r.reason }}{% if r.refs_text %} <small>{{ r.refs_text }}</small>{% endif %}</span>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="part__more">{{ card.question }}</p>
   {% for fact in card.facts %}
-  <p class="sub ai-readings__text">{{ fact }}</p>
+  <p class="part__more">{{ fact }}</p>
   {% endfor %}
 </div>
 {% endmacro %}
 {% set ai = view.ai_readings %}
-<section class="section" data-section="ai_readings" id="ai-readings">
-  {{ ui.section_head("AI の読み", "", "", "AI") }}
+<section class="part" data-section="ai_readings" id="ai-readings">
+  {{ part.title("AI 解説", ai.date_text or "") }}
   {% if ai.message %}
-  <p class="note">{{ ai.message }}</p>
-  {% if ai.old_note %}<p><a class="rule-edit-link" href="/history?ticker={{ view.ticker }}">{{ ai.old_note }} ▸</a></p>{% endif %}
+  <p class="part__line">{{ ai.message }}</p>
+  {% if ai.old_note %}<div class="acts">{{ part.go("/history?ticker=" ~ view.ticker, ai.old_note, "", "history") }}</div>{% endif %}
   {% else %}
-  <p class="ai-readings__split">{{ ai.headline }}</p>
-  <p class="sub ai-readings__meta">{{ ai.meta_text }}</p>
+  <p class="part__line">{{ ai.headline }}</p>
 
   {% for card in ai.open_points %}{{ point_card(card) }}{% endfor %}
 
-  {% if ai.findings %}
-  <h3 class="sub ai-readings__sub">照らして見つかったこと</h3>
-  {% for item in ai.findings %}
-  <p class="note">{{ item.label }}：{{ item.text }}</p>
-  {% endfor %}
-  {% endif %}
-
-  <h3 class="sub ai-readings__sub">社ごとの要点</h3>
-  {% for item in ai.gists %}
-  <p class="ai-readings__label">{{ item.label }}</p>
-  <p class="ai-readings__text">{{ item.text }}</p>
-  {% endfor %}
-
-  <h3 class="sub ai-readings__sub">前回からの変化</h3>
-  {% for text in ai.changes %}
-  <p class="ai-readings__text">{{ text }}</p>
-  {% endfor %}
+  <details class="open" open>
+    <summary>社ごとの要点</summary>
+    {% for item in ai.gists %}
+    <p class="part__name">{{ item.label }}</p>
+    <p class="part__more is-kept">{{ item.text }}</p>
+    {% endfor %}
+  </details>
 
   {% if ai.same_points %}
-  <details class="card">
-    <summary class="sub">そろった論点（{{ ai.same_points|length }}）</summary>
+  <details class="open">
+    <summary>そろった論点<small>{{ ai.same_points|length }} 件</small></summary>
     {% for card in ai.same_points %}{{ point_card(card) }}{% endfor %}
   </details>
   {% endif %}
 
-  <details class="card">
-    <summary class="sub">逆の見方・資料から言えないこと・次に確かめる事実</summary>
-    {% for item in ai.notes %}
-    <h3 class="sub ai-readings__sub">{{ item.label }}・逆の見方</h3>
-    <p class="ai-readings__text">{{ item.counter_view }}</p>
-    <h3 class="sub ai-readings__sub">{{ item.label }}・資料から言えないこと</h3>
-    <p class="ai-readings__text">{{ item.unknowns }}</p>
-    <h3 class="sub ai-readings__sub">{{ item.label }}・次に確かめる事実</h3>
-    <p class="ai-readings__text">{{ item.next_facts }}</p>
-    {% endfor %}
-  </details>
-
-  <details class="card">
-    <summary class="sub">原文</summary>
-    {% for item in ai.raws %}
-    <h3 class="sub ai-readings__sub">{{ item.label }}</h3>
-    <p class="ai-readings__text">{{ item.text }}</p>
+  {% if ai.findings %}
+  <details class="open">
+    <summary>照らして見つかったこと<small>{{ ai.findings|length }} 件</small></summary>
+    {% for item in ai.findings %}
+    <p class="part__more">{{ item.label }}：{{ item.text }}</p>
     {% endfor %}
   </details>
   {% endif %}
-  {% if ai.prompt_href %}<p><a class="prompt-link" href="{{ ai.prompt_href }}">AI に聞く ▸</a></p>{% endif %}
+
+  <details class="open">
+    <summary>前との差</summary>
+    <p class="part__more">{{ ai.meta_text }}</p>
+    {% for text in ai.changes %}
+    <p class="part__more">{{ text }}</p>
+    {% endfor %}
+  </details>
+
+  <details class="open">
+    <summary>逆の見方と、確かめること</summary>
+    {% for item in ai.notes %}
+    <p class="part__name">{{ item.label }}・逆の見方</p>
+    <p class="part__more is-kept">{{ item.counter_view }}</p>
+    <p class="part__name">{{ item.label }}・資料から言えないこと</p>
+    <p class="part__more is-kept">{{ item.unknowns }}</p>
+    <p class="part__name">{{ item.label }}・次に確かめる事実</p>
+    <p class="part__more is-kept">{{ item.next_facts }}</p>
+    {% endfor %}
+  </details>
+
+  <details class="open">
+    <summary>原文</summary>
+    {% for item in ai.raws %}
+    <p class="part__name">{{ item.label }}</p>
+    <p class="part__more is-kept">{{ item.text }}</p>
+    {% endfor %}
+  </details>
+  {% endif %}
+  {% if ai.prompt_href %}<div class="acts">{{ part.go(ai.prompt_href, "解説を頼む", "3 社に、資料と数字の説明を頼みます", "ask") }}</div>{% endif %}
 </section>

@@ -33,7 +33,6 @@ def signal_guide(
                 load_settings(session),
                 # ブラウザの外（PC の開発用）では常に None
                 market_entry.current_guides(),
-                current_path=request.url.path,
             )
         },
     )

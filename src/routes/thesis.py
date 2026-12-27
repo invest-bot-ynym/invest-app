@@ -16,7 +16,6 @@ from src.ai.thesis_answer import draft_from_json, why_not_adoptable
 from src.ai.thesis_facts import collect_thesis_source
 from src.ai.thesis_prompt import build_thesis_prompt
 from src.analysis.thesis_checks import ThesisType
-from src.domain.types import InstrumentStatus
 from src.market.holding_materials import load_public_materials
 from src.market.thesis_inputs import numbers_of
 from src.routes.common import templates
@@ -90,7 +89,6 @@ def _page(
             "view": build_thesis_page(
                 ticker=instrument.ticker,
                 name=instrument.name,
-                is_holding=instrument.status is InstrumentStatus.HOLDING,
                 current=current,
                 candidate_what_grows=None if before is None else before.what_grows,
                 basis=_basis(session, instrument.ticker),

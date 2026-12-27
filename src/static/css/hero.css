@@ -1,0 +1,556 @@
+/* 主役: 最初の画面いっぱいの場面（three.js。web/scene/）と、その上に置く文字。
+   DOM の形は docs/design/2026-12-23-p4-gauge.md の 2-3 節。場面が描けなくても、文字は同じものが全部読める。
+   色は必ず var(--…) で参照する。 */
+
+/* --- 描く面 ---------------------------------------------------------------- */
+
+/* 画面に固定し、文字がその上を流れる */
+.stage {
+  position: fixed;
+  z-index: 0;
+  inset: 0;
+  display: block;
+  width: 100%;
+  max-width: 430px;
+  height: 100vh;
+  height: 100lvh;
+  margin: 0 auto;
+}
+
+/* 一覧の場面は頁と一緒に流れるので、下の端を地の色へつなぐ */
+.stage--page {
+  position: absolute;
+  inset: 0 0 auto;
+  max-width: none;
+  height: auto;
+  -webkit-mask-image: linear-gradient(black calc(100% - 116px), transparent);
+  mask-image: linear-gradient(black calc(100% - 116px), transparent);
+}
+
+/* --- 最初の画面の文字 -------------------------------------------------------- */
+
+.hero {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 60px var(--gutter) var(--dock-room);
+}
+
+/* 画面の見出し。同じことを判定の語と文が言うので、読み上げだけに出す */
+.hero__head {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 文字の後ろだけ、場面の光を地の色で沈める（光の帯や破片の上でも読めるように） */
+.hero__words {
+  position: relative;
+}
+
+.hero__words::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -26px calc(var(--gutter) * -1) calc(var(--dock-room) * -1);
+  background: linear-gradient(180deg, transparent, var(--veil-72) 46px, var(--veil-50) 70%, transparent);
+  pointer-events: none;
+}
+
+/* 判定の語 */
+.edge__word {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 0.45em;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+}
+
+.is-over {
+  color: var(--over);
+  white-space: nowrap;
+}
+
+.is-over i {
+  margin-right: 0.35em;
+  font-size: 0.72em;
+  vertical-align: 0.12em;
+}
+
+.edge__word .is-over {
+  margin-left: 0.25em;
+}
+
+/* 決めの数値と、その名前。端末の書体で出るときは数字の幅が広いので、名前を次の行へ送る */
+.edge__value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+}
+
+.hero__num {
+  margin-left: -5px;
+  font: 300 min(118px, 30vw, 15vh) / 0.98 var(--figures);
+  font-stretch: 82%;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.035em;
+  text-shadow: var(--tone-halo), var(--number-shade);
+}
+
+/* 合図のときは、砕けた所の朱が数字にも当たる */
+.is-alert + .edge__value .hero__num {
+  text-shadow: var(--alert-halo), var(--number-shade);
+}
+
+.hero__num--long {
+  font-size: min(98px, 25vw, 13vh);
+}
+
+/* 横向きのスマホ: 画面の高さに合わせて縮めると、ゲージの場所が無くなって注釈が重なる。
+   600px の高さのままにして、送って読む */
+@media (orientation: landscape) and (max-height: 599px) {
+  .hero {
+    min-height: 600px;
+  }
+
+  .hero__num {
+    font-size: 88px;
+  }
+
+  .hero__num--long {
+    font-size: 76px;
+  }
+}
+
+.hero__label {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 15px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero__body {
+  margin-top: 12px;
+}
+
+.hero__body > span {
+  display: block;
+  font-size: 17px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+}
+
+/* 次にすること（行動があるときの 2 つ目の文） */
+.hero__body > .is-act {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.5;
+  text-wrap: balance;
+}
+
+/* 理由・補足 */
+.hero__body > .is-sub {
+  color: var(--sub);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+/* 決めの数値が無い画面は、1 つ目の文を同じ場所に大きく置く */
+.hero__lead {
+  margin: 6px 0 8px;
+  font-size: min(44px, 11.3vw, 6.4vh);
+  font-weight: 400;
+  line-height: 1.26;
+  letter-spacing: -0.02em;
+  text-shadow: var(--number-shade);
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+.hero__lead--long {
+  font-size: min(31px, 8vw, 4.6vh);
+  line-height: 1.38;
+  letter-spacing: -0.005em;
+}
+
+.hero__lead + .hero__body {
+  margin-top: 0;
+}
+
+/* 基準の取引日・ほかの合図の 1 行と、白い主のボタン */
+.edge__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  margin-top: 8px;
+}
+
+.edge__date {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+  letter-spacing: 0.03em;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+.edge__other {
+  display: block;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+/* --- 場面の中の物から引いた、細い注釈（位置は web/scene/ が決める） --------------- */
+
+.hero__gauges {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 0;
+}
+
+.pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.03em;
+  text-shadow: 0 0 2px var(--ground), 0 1px 8px var(--ground);
+  white-space: nowrap;
+  opacity: 0;
+}
+
+/* ゲージの縁から名前まで引く、縦の目盛り。横の位置（--tick）と長さ（--reach）は場面が決める */
+.pin::before {
+  content: "";
+  position: absolute;
+  left: var(--tick, 0);
+  width: 1.5px;
+  height: calc(var(--reach, 0px) + 2px); /* 縁へ 4px 掛けて触れさせ、名前からは 2px 離す */
+  background: currentColor;
+  opacity: 0.9;
+}
+
+.pin--top::before {
+  top: calc(100% + 2px);
+}
+
+.pin--low::before {
+  bottom: calc(100% + 2px);
+}
+
+/* 両端の名前は、目盛りを名前の横まで下ろして、端の柱にする */
+.pin--start {
+  padding-left: 8px;
+}
+
+.pin--end {
+  padding-right: 8px;
+}
+
+.pin--start::before,
+.pin--end::before {
+  bottom: 3px;
+  height: calc(100% + 1px + var(--reach, 0px));
+}
+
+.pin--stack {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+}
+
+.pin--stack.pin--end {
+  align-items: flex-end;
+}
+
+.pin--stack.pin--mid {
+  align-items: center;
+}
+
+.pin b {
+  font: 600 14px/1.4 var(--digits);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 朱は記号と目盛りだけ。名前と値は白で読ませる */
+.pin.is-alert {
+  color: var(--ink);
+}
+
+.pin.is-alert i,
+.pin.is-alert::before {
+  color: var(--alert-soft);
+}
+
+/* 今の値段の目盛りは、両端より太くする */
+.pin--now::before {
+  width: 2.5px;
+  margin-left: -1px;
+  opacity: 1;
+}
+
+/* 後ろを沈める影は、縁が見えない薄さにする（濃くすると、札の後ろに黒い塊が見える） */
+.pin::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -16px -20px;
+  background: radial-gradient(closest-side, var(--veil-46), var(--veil-26) 50%, transparent);
+}
+
+.pin i {
+  font-weight: 700;
+}
+
+.pin--tag {
+  gap: 5px;
+}
+
+.pin--tag::before {
+  display: none;
+}
+
+.pin--tag::after {
+  inset: -15px -24px;
+}
+
+.pin--tag b {
+  letter-spacing: 0.05em;
+}
+
+/* --- 演出 ------------------------------------------------------------------ */
+
+/* 判定の語と数値は最初から読める。砕けた（ひびが入った）瞬間に、語が朱に、数値が明るくなる */
+.edge__word.is-alert,
+.hero__num {
+  transition: color 0.07s linear;
+}
+
+.is-playing .edge__word.is-alert {
+  color: var(--ink);
+}
+
+.is-playing .hero__num {
+  color: var(--ink-dim);
+}
+
+.is-struck .hero__num,
+.is-struck .edge__word {
+  animation: struck 0.9s cubic-bezier(0.1, 0.7, 0.3, 1);
+}
+
+@keyframes struck {
+  from {
+    text-shadow: 0 0 34px var(--alert), 0 0 8px var(--alert-soft);
+  }
+
+  to {
+    text-shadow: 0 0 34px transparent, 0 0 8px transparent;
+  }
+}
+
+.hero__skip {
+  position: absolute;
+  z-index: 2;
+  top: 60px;
+  right: 12px;
+  height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  text-shadow: 0 0 8px var(--deep), 0 0 16px var(--deep);
+}
+
+/* 場面が描けないとき: 地の色の上に、同じ文字をそのまま出す */
+.hero--plain {
+  background: linear-gradient(200deg, var(--plain-light), var(--ground) 58%);
+}
+
+.hero--plain .pin {
+  display: none;
+}
+
+/* --- 一覧（行ごとに 1 本） ----------------------------------------------------- */
+
+.hero--rows {
+  display: block;
+  min-height: 0;
+  padding: 60px 0 124px; /* 下の端は地の色へ溶けるので、最後の行のゲージに掛からない分を空ける */
+}
+
+.rows {
+  position: relative;
+  padding: 0 var(--gutter);
+}
+
+.rows + .rows {
+  margin-top: 26px;
+}
+
+.rows h2 {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 4px;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.rows h2 b {
+  color: var(--label);
+  font-weight: 500;
+  letter-spacing: 0.1em;
+}
+
+/* 合図のある行は高く、無い行は細く。並べたときに、どれから見ればよいかが形で分かる */
+.row {
+  position: relative;
+  display: block;
+  height: var(--row-height);
+  padding-top: 13px;
+  border-top: 1px solid var(--rule);
+  text-decoration: none;
+  transition: opacity 0.12s;
+}
+
+.row:active {
+  opacity: 0.55;
+}
+
+.row--alert {
+  height: var(--row-height-alert);
+}
+
+.row::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 calc(var(--gutter) * -1) auto;
+  height: 78px;
+  background: linear-gradient(180deg, transparent, var(--veil-84) 14px 66%, transparent);
+}
+
+.row__top {
+  display: flex;
+  align-items: baseline;
+  gap: 11px;
+  line-height: 1.3;
+}
+
+.row__ticker {
+  font: 700 20px/1.2 var(--digits);
+  letter-spacing: 0.04em;
+}
+
+.row--alert .row__ticker {
+  font-size: 24px;
+}
+
+.row .state {
+  font-size: 15px;
+}
+
+.row__pct {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.row__pct .pct:not(.pct--missing) {
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+.row__sub {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 3px;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* 長い会社の名前は 1 行で「…」にする（折り返すと、ゲージが行の外へ押し出される） */
+.row__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row__high {
+  flex: none;
+}
+
+.row__why {
+  margin-right: 8px;
+  color: var(--alert-soft);
+  font-weight: 500;
+}
+
+.row__gauge {
+  display: block;
+  height: 36px;
+  margin: 5px calc(var(--gutter) * -1) 0;
+}
+
+.row--alert .row__gauge {
+  height: 80px;
+}
+
+/* 場面が描けないとき: ゲージの場所を詰める（同じことは、状態の語と % が言っている） */
+.hero--plain .row {
+  height: auto;
+  padding-bottom: 14px;
+}
+
+.hero--plain .row__gauge {
+  display: none;
+}
+
+@media (max-width: 374px) {
+  .row__top {
+    gap: 8px;
+  }
+
+  .row .state {
+    font-size: 14px;
+  }
+
+  .row__pct {
+    gap: 5px;
+  }
+
+  .row__pct .pct:not(.pct--missing) {
+    font-size: 18px;
+  }
+}

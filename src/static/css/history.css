@@ -1,106 +1,135 @@
-/* 検証記録画面。色は必ず var(--…) で参照する。 */
+/* 記録と成績の画面。部品は parts.css。色は必ず var(--…) で参照する。 */
 
-.history-row {
-  margin-bottom: 8px;
+/* 節の下の空きを詰める（次の節と 1 つのまとまりにする） */
+.part--tight {
+  padding-bottom: 28px;
 }
 
-.history-row__summary {
-  display: block;
-  cursor: pointer;
-  list-style: none;
+.acts + .part__more {
+  margin-top: 16px;
 }
 
-.history-row__summary::-webkit-details-marker {
-  display: none;
+.trade + .part__more {
+  margin-top: 22px;
 }
 
-.history-row__line {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 24px;
+/* 記録の 1 件:開く行の見出しに、記号・種類・日付と、見比べの行と、社の灯を積む */
+.record > summary {
+  align-items: center;
+  padding: 16px 0;
 }
 
-.history-row__head {
-  display: flex;
-  align-items: baseline;
+.record__body {
+  flex: 1;
   min-width: 0;
 }
 
-.history-row__ticker {
-  font-size: 16px;
-  font-weight: 700;
+.record__top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
 }
 
-.history-row__name {
-  margin-left: 8px;
-  overflow: hidden;
-  color: var(--text-secondary);
-  font-size: 13px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+.record__ticker {
+  font: 700 23px/1.25 var(--digits);
+  letter-spacing: 0.03em;
 }
 
-.history-row__date {
-  color: var(--text-secondary);
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.history-row__kind {
+.record__kind {
+  min-width: 0;
+  color: var(--sub);
   font-size: 14px;
 }
 
-.history-row__change {
+.record__date {
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.record__line {
   display: block;
-  margin-top: 4px;
-  font-size: 13px;
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.55;
   overflow-wrap: anywhere;
+  word-break: auto-phrase;
 }
 
-.history-row__toggle {
-  color: var(--text-secondary);
+.record__lamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+}
+
+.record__lamp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
+  font-weight: 400;
   white-space: nowrap;
 }
 
-.history-row__toggle-open {
-  display: none;
+.record__lamp[data-cell="off"] {
+  color: var(--sub);
 }
 
-.history-row[open] .history-row__toggle-closed {
-  display: none;
+.record__lamp .lamp {
+  width: 26px;
+  height: 14px;
+  padding: 2px;
 }
 
-.history-row[open] .history-row__toggle-open {
-  display: inline;
+/* 開いた「前の書式の記録」の中の最後の線は、まとまりの線と重ねない */
+.record-old .record:last-of-type {
+  border-bottom: 0;
 }
 
-.history-row__detail {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--divider);
-}
-
-.history-row__abstract {
-  margin: 0 0 8px;
+.record__who {
+  color: var(--sub);
   font-size: 14px;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-
-/* AI の原文は改行を保つ */
-.history-row__raw {
-  white-space: pre-wrap;
-}
-
-.history-row__abstract-label {
-  margin-right: 4px;
-  color: var(--text-secondary);
   font-weight: 700;
 }
 
-.history-empty {
-  margin: 0 0 8px;
+.record__gist {
+  margin-bottom: 12px;
+  font-size: 16px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.record__raw {
+  margin-bottom: 12px;
+}
+
+/* 成績: 1 回（1 銘柄）ぶん */
+.trade + .trade {
+  margin-top: 30px;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
+}
+
+.trade__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.trade__head b {
+  font: 700 23px/1.25 var(--digits);
+  letter-spacing: 0.03em;
+}
+
+.trade__head span {
+  color: var(--sub);
+  font-size: 14px;
+}
+
+.trade .pair + .part__more {
+  margin-top: 10px;
 }

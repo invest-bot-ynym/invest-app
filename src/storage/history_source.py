@@ -1,4 +1,4 @@
-"""検証記録の画面の実データ（作り直し③ 設計 8-3）。DB の行を domain の型に直すだけで、判定は `src/ai/` が持つ。"""
+"""記録の画面の実データ（作り直し③ 設計 8-3）。DB の行を domain の型に直すだけで、判定は `src/ai/` が持つ。"""
 
 from datetime import UTC, date, datetime
 
@@ -93,7 +93,7 @@ def _record(session: Session, prompt: StoredPrompt, name: str) -> AnalysisRecord
 
 
 def build_history_snapshot(session: Session, *, now: datetime) -> HistorySnapshot:
-    """検証記録の実データ。銘柄が見つからなければ、名前は symbol。"""
+    """記録の画面の実データ。銘柄が見つからなければ、名前は symbol。"""
     names = {instrument.ticker: instrument.name for instrument in list_instruments(session)}
     records = tuple(
         _record(session, prompt, names.get(prompt.symbol, prompt.symbol))

@@ -51,13 +51,6 @@ def unit_price(value: Decimal) -> str:
     return f"{sign}${amount.normalize():,f}"
 
 
-def signed_money(value: Decimal) -> str:
-    """+$1,983.00 / −$204.00。符号を必ず付ける。"""
-    amount = _to_cents(value)
-    sign = MINUS if amount < 0 else "+"
-    return f"{sign}${abs(amount):,.2f}"
-
-
 def percent(value: Decimal) -> str:
     """36.5% / −5.0%。小数第1位まで。符号は負のときだけ付ける（U+2212）。
 
@@ -79,16 +72,6 @@ def signed_percent(value: Decimal) -> str:
     return f"{sign}{abs(ratio)}%"
 
 
-def yen(value: Decimal) -> str:
-    """¥12,345 / −¥1,234。円未満は ROUND_HALF_UP で四捨五入し、符号は負のときだけ付ける。
-
-    例: yen(Decimal("1234.5")) == "¥1,235" / yen(Decimal("-1234")) == "−¥1,234"
-    """
-    amount = value.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-    sign = MINUS if amount < 0 else ""
-    return f"{sign}¥{abs(amount):,.0f}"
-
-
 def shares(value: Decimal) -> str:
     """120 株。"""
     return f"{value:,.0f} 株"
@@ -104,50 +87,45 @@ def month_day(value: date) -> str:
     return f"{value.month}月{value.day}日"
 
 
-def slash_day(value: date) -> str:
-    """7/1。合図の文の中の短い日付。"""
-    return f"{value.month}/{value.day}"
+_WEEKDAYS = "月火水木金土日"
 
 
-def ymd_hm(value: datetime) -> str:
-    """2026-07-27 16:10（JST）。naive な値は UTC とみなしてから変換する。
+def short_day(value: date, *, today: date) -> str:
+    """12月22日。今年でなければ年を付ける。"""
+    year = "" if value.year == today.year else f"{value.year}年"
+    return f"{year}{month_day(value)}"
+
+
+def full_day(value: date) -> str:
+    """2026年12月22日。入力の誤りの文のように、年まで言う所。"""
+    return f"{value.year}年{month_day(value)}"
+
+
+def day_label(value: date, *, today: date) -> str:
+    """12月22日（火）。画面の中の日付は、この書き方と `short_day` にそろえる。"""
+    return f"{short_day(value, today=today)}（{_WEEKDAYS[value.weekday()]}）"
+
+
+def slash_day(value: date, *, year: int | None = None) -> str:
+    """7/1。合図の文と表の中の短い日付。`year` と違う年なら 25/12/30。"""
+    short = f"{value.month}/{value.day}"
+    return short if year is None or value.year == year else f"{value.year % 100:02d}/{short}"
+
+
+def to_jst(value: datetime) -> datetime:
+    """DB の日時を日本時間に直す。naive な値は UTC とみなす。
 
     naive 判定は tzinfo の有無でなく utcoffset() で行う（tzinfo があっても
     utcoffset() が None なら Python の仕様上 naive）。
     """
     aware = value if value.utcoffset() is not None else value.replace(tzinfo=UTC)
-    return aware.astimezone(JST).strftime("%Y-%m-%d %H:%M")
+    return aware.astimezone(JST)
 
 
-def ymd_from_utc(value: datetime) -> str:
-    """2026-09-05。UTC の datetime を JST の暦日へ直してから返す。
-
-    naive な値は UTC とみなす。naive 判定は tzinfo の有無でなく utcoffset()
-    で行う（ymd_hm と同じ方式。tzinfo があっても utcoffset() が None なら
-    Python の仕様上 naive）。
-    """
-    aware = value if value.utcoffset() is not None else value.replace(tzinfo=UTC)
-    return ymd(aware.astimezone(JST).date())
-
-
-def money_reading(value: Decimal) -> str:
-    """読み上げ用。「プラス1,983ドル」。記号は読み上げても意味が伝わらないため、
-    状態を語で言い直す（HOME_SCREEN.md 644-659行）。"""
-    amount = _to_cents(value)
-    sign = "マイナス" if amount < 0 else "プラス"
-    body = f"{abs(amount):,.2f}"
-    # ちょうど .00 のときだけ小数を省く。末尾のゼロを無条件に削ると
-    # 1,233.50 が「1,233.5」になり、桁が1つ失われる
-    if body.endswith(".00"):
-        body = body[:-3]
-    return f"{sign}{body}ドル"
-
-
-def percent_reading(value: Decimal) -> str:
-    """読み上げ用。「プラス10.2パーセント」。"""
-    ratio = _to_tenth(value)
-    sign = "マイナス" if ratio < 0 else "プラス"
-    return f"{sign}{abs(ratio)}パーセント"
+def day_and_time(value: datetime, *, today: date) -> str:
+    """7月27日 16:10（日本時間）。"""
+    local = to_jst(value)
+    return f"{short_day(local.date(), today=today)} {local:%H:%M}"
 
 
 def usd_oku(value: Decimal) -> str:

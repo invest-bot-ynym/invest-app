@@ -14,8 +14,8 @@ from src.analysis.segments import Segment
 from src.analysis.signals import SignalKind
 from src.domain.labels import SEGMENT_LABEL
 from src.domain.types import DEFAULT_SETTINGS, SETTING_RANGES, Settings
-from src.view.nav import build_nav
-from src.view.sections import NavItem
+from src.view import format as fmt
+from src.view.nav import FrameView, Tab
 
 
 @dataclass(frozen=True)
@@ -48,17 +48,17 @@ _GROUPS: tuple[tuple[str, tuple[_Rule, ...]], ...] = (
     (
         SEGMENT_LABEL[Segment.ROTATION],
         (
-            _Rule("rotation_stop_pct", "損切りの線", "買値からの下げ幅", "−{}%", "%"),
-            _Rule("rotation_trail_pct", "利益を守る線", "買ってからの高値からの下げ幅", "−{}%", "%"),
+            _Rule("rotation_stop_pct", "損切り線", "買値からの下げ幅", "−{}%", "%"),
+            _Rule("rotation_trail_pct", "利益保護線", "買ってからの高値からの下げ幅", "−{}%", "%"),
             _Rule("rotation_timeout_days", "時間切れ", "持ち始めてからの日数", "{} 取引日", "取引日"),
         ),
     ),
     (
         SEGMENT_LABEL[Segment.MULTIBAGGER],
         (
-            _Rule("multibagger_drawdown_pct", "急落の知らせ", "買ってからの高値からの下げ幅", "−{}%", "%"),
-            _Rule("multibagger_share_increase_pct", "株式数の増加", "1 年でこれを超えて増えたら知らせる", "{}%", "%"),
-            _Rule("multibagger_vti_lag_years", "VTI との比べ", "続けて負けたら知らせる年数", "{} 年", "年"),
+            _Rule("multibagger_drawdown_pct", "急落線", "買ってからの高値からの下げ幅", "−{}%", "%"),
+            _Rule("multibagger_share_increase_pct", "株式数増加","1 年でこれを超えて増えたら知らせる", "{}%", "%"),
+            _Rule("multibagger_vti_lag_years", "VTI との比較", "続けて負けたら知らせる年数", "{} 年", "年"),
             _Rule("thesis_signals_enabled", "仮説の合図", "仮説の崩れと停滞を見直しの合図に出すか", "{}", "", is_switch=True),
         ),
     ),
@@ -120,6 +120,7 @@ class RuleItemView:
     inputmode: str = "numeric"
     guide_href: str | None = None  # 値の根拠（合図の説明の画面）。合図の設定値だけ
     options: tuple[tuple[str, str], ...] = ()  # 選ぶ欄の（値, 見せ方）。あれば入力欄の代わりに出す
+    sign: str = ""  # 欄の数字の前に置く記号（下げ幅の「−」）
 
 
 @dataclass(frozen=True)
@@ -144,6 +145,7 @@ def _item(rule: _Rule, stored: Settings, *, value: str, error: str | None = None
         inputmode="decimal" if rule.is_rate else "numeric",
         guide_href=None if guide is None else f"/signals/{guide.value}",
         options=_SWITCH_OPTIONS if rule.is_switch else (),
+        sign=fmt.MINUS if rule.shown.startswith(fmt.MINUS) else "",
     )
 
 
@@ -213,7 +215,7 @@ def reset_rules(current: Settings) -> Settings:
 class RulesEditView:
     """編集フォーム1枚分。"""
 
-    nav: tuple[NavItem, ...]
+    frame: FrameView
     groups: tuple[RuleGroupView, ...]
 
 
@@ -221,10 +223,9 @@ def _edit_view(
     stored: Settings,
     values: Mapping[str, str],
     errors: Mapping[str, str],
-    current_path: str,
 ) -> RulesEditView:
     return RulesEditView(
-        nav=build_nav(current_path),
+        frame=FrameView(Tab.SETTINGS, "入力", back_href="/system"),
         groups=tuple(
             RuleGroupView(
                 title,
@@ -238,17 +239,16 @@ def _edit_view(
     )
 
 
-def build_rules_edit(stored: Settings, current_path: str = "/settings") -> RulesEditView:
+def build_rules_edit(stored: Settings) -> RulesEditView:
     """GET 用。現在値をフォームの初期値に写す。"""
     values = {rule.name: _value_text(rule, getattr(stored, rule.name)) for rule in _RULES}
-    return _edit_view(stored, values, {}, current_path)
+    return _edit_view(stored, values, {})
 
 
 def build_rules_edit_from_raw(
     raw: Mapping[str, str],
     errors: Mapping[str, str],
     stored: Settings,
-    current_path: str = "/settings",
 ) -> RulesEditView:
     """検証 NG の再表示用。入力値をそのまま保持する（既定値の添え書きは保存済みの値で決める）。"""
-    return _edit_view(stored, raw, errors, current_path)
+    return _edit_view(stored, raw, errors)

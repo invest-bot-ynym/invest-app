@@ -1,4 +1,4 @@
-"""持っている銘柄の操作の画面（全部売った・枠の付け替え・持ち始める）の検査と入力の型。
+"""保有銘柄の操作の画面（売却の記録・枠の変更・購入の記録）の検査と入力の型。
 
 エラー文言はここが持つ（`instruments_form` と同じ）。状態に合わない操作の判定は
 `src/storage/positions_repo.py`。
@@ -20,6 +20,8 @@ from src.domain.labels import (
 from src.domain.types import EntryPriceSource
 from src.storage.instruments_repo import StoredInstrument
 from src.storage.theses_repo import StoredThesis
+from src.view import format as fmt
+from src.view.inputs import input_path
 from src.view.instruments_form import (
     ENTRY_DATE_FIELD,
     ENTRY_PRICE_FIELD,
@@ -37,8 +39,7 @@ from src.view.instruments_form import (
     parse_price,
     parse_reason,
 )
-from src.view.nav import build_nav
-from src.view.sections import NavItem
+from src.view.nav import FrameView, Tab
 
 EXIT_DATE_FIELD = "exit_date"
 EXIT_PRICE_FIELD = "exit_price"
@@ -46,8 +47,12 @@ SHOWN_PRICE_FIELD = "shown_price"
 SIGNAL_FIELD = "signal_kind"
 USE_CANDIDATE_THESIS_FIELD = "use_candidate_thesis"  # チェックが付いていれば "1"
 NO_SIGNAL_LABEL = "合図とは別の理由"
-# 「全部売った」の画面に出す注（注文はこのアプリではできない）
-SOLD_NOTE = "注文は SBI 証券のサイトで行います。ここは記録だけです"
+# 「売却の記録」の画面の題の下の 1 文（注文はこのアプリではできない）
+SOLD_NOTE = "売買は SBI 証券で行います。結果だけを残します"
+HOLD_NOTE = "候補を保有銘柄に変えて、合図の判定を始めます"
+# 売った理由の行に添える、選ぶとどうなるか
+_SIGNAL_LINE = "この合図で売った、と残します"
+_NO_SIGNAL_LINE = "合図と関係なく売った、と残します"
 
 
 @dataclass(frozen=True)
@@ -88,13 +93,13 @@ def parse_sold(
     if exit_date is None and EXIT_DATE_FIELD not in errors:
         errors[EXIT_DATE_FIELD] = "売った日を入れてください"
     if exit_date is not None and entry_date is not None and exit_date < entry_date:
-        errors[EXIT_DATE_FIELD] = f"売った日は買った日（{entry_date.isoformat()}）以降にしてください"
+        errors[EXIT_DATE_FIELD] = f"売った日は買った日（{fmt.full_day(entry_date)}）以降にしてください"
     price = parse_price(
         raw.get(EXIT_PRICE_FIELD, ""), default_price_micros, errors, field=EXIT_PRICE_FIELD
     )
     kind = raw.get(SIGNAL_FIELD, "") or None
     if kind is not None and kind not in open_kinds:
-        errors[SIGNAL_FIELD] = "きっかけの合図を選び直してください"
+        errors[SIGNAL_FIELD] = "売った理由を選び直してください"
     if errors or exit_date is None:
         return None, errors
     source: EntryPriceSource | None = None
@@ -115,7 +120,7 @@ def parse_segment_change(
     value = raw.get(SEGMENT_FIELD, "")
     segment = next((s for s in allowed if s.value == value), None)
     if segment is None:
-        errors[SEGMENT_FIELD] = "後の枠を選んでください"
+        errors[SEGMENT_FIELD] = "新しい枠を選んでください"
     reason = parse_reason(raw.get(REASON_FIELD, ""), errors)
     if reason is None and REASON_FIELD not in errors:
         errors[REASON_FIELD] = "理由を入れてください"
@@ -142,7 +147,7 @@ def parse_hold(
 class _PositionView:
     """3 つの画面に共通の値。`blocked` があれば、欄を出さずにその文と行き先だけを出す。"""
 
-    nav: tuple[NavItem, ...]
+    frame: FrameView
     title: str
     ticker: str
     name: str
@@ -160,14 +165,15 @@ class SoldView(_PositionView):
     date_min: str = ""
     date_max: str = ""
     price_value: str = ""
+    price_help: str = ""
     shown_price: str = ""  # 開いたときの初期値（隠した欄。直していないかを見分ける）
     signal_value: str = ""
-    signal_options: tuple[tuple[str, str], ...] = ()
+    signal_options: tuple[tuple[str, str, str], ...] = ()  # 値・名前・選ぶとどうなるか
 
 
 @dataclass(frozen=True)
 class SegmentView(_PositionView):
-    current_label: str = ""
+    intro: str = ""
     options: tuple[SegmentOption, ...] = ()
     segment_value: str = ""
     reason_value: str = ""
@@ -185,6 +191,12 @@ class HoldView(_PositionView):
     entry_date_value: str = ""
     entry_price_value: str = ""
     notice: str | None = None
+    intro: str = HOLD_NOTE
+
+
+def _frame(stored: StoredInstrument, back_href: str) -> FrameView:
+    """上の行は記号と会社の名前。画面の題は本文の大きな題が持つ。どれも「入力」のタブの画面。"""
+    return FrameView(Tab.SETTINGS, stored.name, back_href=back_href, ticker=stored.ticker)
 
 
 def build_sold_view(
@@ -205,23 +217,29 @@ def build_sold_view(
         SHOWN_PRICE_FIELD: default_price,
     }
     kinds = dict.fromkeys(open_kinds)  # 同じ種別は 1 つにする
+    price_help = (
+        "SBI で売れた値段を入れます"
+        if default_date is None or not default_price
+        else f"{fmt.month_day(default_date)}の終値です。SBI の値段に直してください"
+    )
     return SoldView(
-        nav=build_nav("/holdings"),
+        frame=_frame(stored, input_path(stored.ticker)),
         title=POSITION_TITLE["sold"],
         ticker=stored.ticker,
         name=stored.name,
         action=f"/holdings/{stored.ticker}/sold",
-        cancel_path=f"/holdings/{stored.ticker}",
+        cancel_path=input_path(stored.ticker),
         errors=dict(errors or {}),
         date_value=values.get(EXIT_DATE_FIELD, ""),
         date_min="" if stored.entry_date is None else stored.entry_date.isoformat(),
         date_max=today.isoformat(),
         price_value=values.get(EXIT_PRICE_FIELD, ""),
+        price_help=price_help,
         shown_price=values.get(SHOWN_PRICE_FIELD, ""),
         signal_value=values.get(SIGNAL_FIELD, ""),
         signal_options=(
-            ("", NO_SIGNAL_LABEL),
-            *((kind, SIGNAL_KIND_LABEL[SignalKind(kind)]) for kind in kinds),
+            ("", NO_SIGNAL_LABEL, _NO_SIGNAL_LINE),
+            *((kind, SIGNAL_KIND_LABEL[SignalKind(kind)], _SIGNAL_LINE) for kind in kinds),
         ),
     )
 
@@ -243,9 +261,9 @@ def build_segment_view(
     `needs_thesis` は、育成戦略を選べて今の保有の仮説が無いとき。
     """
     values = raw or {}
-    path, label = back if back is not None else (f"/holdings/{stored.ticker}", "戻る")
+    path, label = back if back is not None else (input_path(stored.ticker), "戻る")
     return SegmentView(
-        nav=build_nav("/holdings"),
+        frame=_frame(stored, input_path(stored.ticker)),
         title=POSITION_TITLE["segment"],
         ticker=stored.ticker,
         name=stored.name,
@@ -254,7 +272,7 @@ def build_segment_view(
         back_label=label,
         blocked=blocked,
         errors=dict(errors or {}),
-        current_label=SEGMENT_LABEL[stored.segment],
+        intro=f"今の枠は{SEGMENT_LABEL[stored.segment]}です",
         options=tuple(o for o in SEGMENT_OPTIONS if Segment(o.value) in allowed),
         segment_value=values.get(SEGMENT_FIELD, ""),
         reason_value=values.get(REASON_FIELD, ""),
@@ -283,13 +301,14 @@ def build_hold_view(
     errors: Mapping[str, str] | None = None,
 ) -> HoldView:
     values = raw if raw is not None else {SEGMENT_FIELD: stored.segment.value}
+    cancel_path = input_path(stored.ticker)
     return HoldView(
-        nav=build_nav("/settings"),
+        frame=_frame(stored, cancel_path),
         title=POSITION_TITLE["hold"],
         ticker=stored.ticker,
         name=stored.name,
         action=f"/settings/instruments/{stored.id}/hold",
-        cancel_path=f"/settings/instruments/{stored.id}/edit",
+        cancel_path=cancel_path,
         errors=dict(errors or {}),
         segment_value=values.get(SEGMENT_FIELD, ""),
         entry_date_value=values.get(ENTRY_DATE_FIELD, ""),
@@ -303,7 +322,7 @@ def build_blocked_view(
 ) -> _PositionView:
     """取り消せないときの画面（欄なし）。`kind` は `POSITION_TITLE` の鍵。"""
     return _PositionView(
-        nav=build_nav("/holdings"),
+        frame=_frame(stored, back),
         title=POSITION_TITLE[kind],
         ticker=stored.ticker,
         name=stored.name,

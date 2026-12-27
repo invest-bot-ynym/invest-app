@@ -81,7 +81,7 @@ class Analysis:
 
 @dataclass(frozen=True)
 class Holding:
-    """保有銘柄1件。
+    """持っている銘柄1件。
 
     segment は持つ目的（枠。core・rotation・multibagger の 3 つの横並び）。
     entry_date（買った日）・entry_price（1 株の買値）・entry_price_source（買値の出どころ）は
@@ -107,7 +107,7 @@ class Holding:
 
 @dataclass(frozen=True)
 class Candidate:
-    """要調査銘柄1件。
+    """登録した候補1件。
 
     保有と違い、数量・取得単価・評価損益を持たない。まだ買っていないので
     持ちようがない。持たせると「0株保有している」と読める型になる。
@@ -122,7 +122,6 @@ class Candidate:
     planned_segment: Segment
     category_label: str
     price: Decimal | None = None
-    target_buy_price: Decimal | None = None
     dividend_yield: Decimal | None = None
     analysis: Analysis | None = None
     missing_notes: tuple[str, ...] = ()

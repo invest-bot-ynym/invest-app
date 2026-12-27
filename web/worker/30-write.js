@@ -116,7 +116,7 @@ async function setThird(message) {
     return;
   }
   if (repo3 !== "" && (!REPO_RE.test(repo3) || !token3)) {
-    fail("bad-input", "リポジトリ（owner/name）とトークンを入れてください");
+    fail("bad-input", "置き場（owner/name）とトークンを入れてください");
     return;
   }
   try {
@@ -124,7 +124,7 @@ async function setThird(message) {
     await ownerTx((record) => ({ record: { ...record, prices_repo: repo3, tokens_sealed: sealed } }));
   } catch (error) {
     console.error("置き場③を登録できません", error && error.name);
-    fail("failed", "置き場③を登録できませんでした。開き直してからもう一度試してください");
+    fail("failed", "株価の置き場を登録できませんでした。開き直してもう一度送ってください");
     if (error instanceof TakenOver) becomeClosed();
     return;
   }
@@ -262,8 +262,8 @@ const TEXT = {
   sealFailed: "暗号化できなかったため保存していません。もう一度送ってください",
   closed: "このタブは閉じられました。別のタブで開いています",
   halted: "置き場の確認で止まっています。開き直してください",
-  versionMismatch: "新しい版のアプリがあります。再読み込みしてください",
-  rekeyed: "置き場の版が、この端末と別の合言葉で保存されています。開き直してください",
+  versionMismatch: "新しいアプリがあります。再読み込みしてください",
+  rekeyed: "置き場は別の合言葉で保存されています。開き直してください",
 };
 
 let blockText = ""; // state が "blocked" のときの文言

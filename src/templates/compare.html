@@ -1,38 +1,54 @@
 {% extends "base.html" %}
-{% import "macros/ui.html" as ui %}
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
 {#
-  今の乗換の銘柄（A）と候補（B）の比べの画面 `/holdings/{ticker}/compare/{other}`
-  （作り直し③ 設計 12-2。src/view/compare_page.py の ComparePageView）。
-  材料ごとに、名前の行・A の値の行・B の値の行を積む（390px の幅で 2 列にすると、年度の値が折れて読みにくい）。
+  今の乗換の銘柄と候補の比べの画面 `/holdings/{ticker}/compare/{other}`
+  （src/view/compare_page.py の ComparePageView）。形は docs/design/2026-12-25-p4-parts.md の 3-5。
 #}
-{% block title %}{{ view.title }} 比べ{% endblock %}
+{% block title %}{{ view.title }} 比較{% endblock %}
+{% block hero %}{{ lead.hero(view.hero) }}{% endblock %}
+{% block topbar_end %}<div class="topbar__end"><span>{{ view.frame.end_text or "" }}</span>{{ lead.topbar_state(view.hero) }}</div>{% endblock %}
+{% block sheet_kind %}{% endblock %}
 {% block content %}
-<header class="screen-head" data-section="compare_header">
-  <h1 class="screen-head__title">{{ view.title }}</h1>
-  <p class="sub">{{ view.names_text }}</p>
-  <p class="sub">{{ view.basis_text }}</p>
-  <p class="note">{{ view.not_signal_text }}</p>
-  {% for link in view.links %}
-  <p><a class="rule-edit-link" href="{{ link.href }}">{{ link.label }}</a></p>
+<section class="part" data-section="compare_facts">
+  {{ part.title("材料") }}
+  {% for row in view.rows %}
+  <div data-compare-row>
+    <p class="part__name">{{ row.name }}</p>
+    {% if row.pair %}
+    {{ part.pair(row.pair) }}
+    {% elif row.marks %}
+    <ul class="duel">
+      {% for item in row.marks %}
+      <li><span>{{ item.ticker }}</span>{{ part.lamp(item.on) }}<span>{{ item.mark }} {{ item.word }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <ul class="views">
+      {% for item in row.texts %}
+      <li><span class="views__who">{{ item.ticker }}</span><span class="views__why">{{ item.value }}</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if row.note %}<p class="part__more">{{ row.note }}</p>{% endif %}
+  </div>
+  {% else %}
+  {% if not view.missing_text %}<p class="part__line">{{ view.empty_text }}</p>{% endif %}
   {% endfor %}
-</header>
+  {% if view.missing_text %}<p class="part__line">{{ view.missing_text }}</p>{% endif %}
+  {% for text in view.notes %}
+  <p class="part__more">{{ text }}</p>
+  {% endfor %}
+  {% include "_data_source.html" %}
+</section>
 
 {% include "partials/ai_readings_block.html" %}
 
-<section class="section" data-section="compare_facts">
-  {{ ui.section_head("並べた材料", "", "", "FACTS") }}
-  {% for row in view.rows %}
-  <div class="card" data-compare-row>
-    <p class="sub">{{ row.name }}</p>
-    <p class="cand-line"><span class="ai-readings__label">A</span> <span class="num">{{ row.a }}</span></p>
-    <p class="cand-line"><span class="ai-readings__label">B</span> <span class="num">{{ row.b }}</span></p>
+<section class="part" data-section="compare_links">
+  <div class="acts">
+    {% for link in view.links %}
+    {{ part.go(link.href, link.label, link.line, "scales") }}
+    {% endfor %}
   </div>
-  {% else %}
-  <p class="note">{{ view.empty_text }}</p>
-  {% endfor %}
-  {% for text in view.notes %}
-  <p class="note">{{ text }}</p>
-  {% endfor %}
-  {% include "_data_source.html" %}
 </section>
 {% endblock %}

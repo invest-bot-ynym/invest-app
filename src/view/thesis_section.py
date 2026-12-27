@@ -6,14 +6,12 @@
 
 from src.storage.instruments_repo import StoredInstrument
 
-THESIS_EMPTY_TEXT = "投資理由と条件はまだ記入がありません（設定 › 銘柄の編集）"
-
-# 表示順は 投資理由 → 継続条件 → 見直し条件 → 売却理由（依頼の指定どおり）
+# 表示順は 投資理由 → 継続条件 → 見直し条件 → 売却理由（依頼の指定どおり）。名前は入力の画面の欄と同じにする
 _THESIS_FIELDS = (
-    ("投資理由", "thesis"),
-    ("継続条件", "hold_conditions"),
-    ("見直し条件", "review_conditions"),
-    ("売却理由", "exit_reasons"),
+    ("買う理由", "thesis"),
+    ("持ち続ける条件", "hold_conditions"),
+    ("見直す条件", "review_conditions"),
+    ("売る条件", "exit_reasons"),
 )
 
 

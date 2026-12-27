@@ -1,4 +1,4 @@
-"""保有・候補画面の状態。仕様 3章。
+"""銘柄の一覧の画面の状態。仕様 3章。
 
 ホームの screen_state.py とは別ファイルにする。表が違うものを1つの関数へ
 押し込むと、片方の変更でもう片方が壊れる。ホーム側は 5状態 × 欠損フラグ、
@@ -46,11 +46,6 @@ def resolve_list_state(snapshot: PortfolioSnapshot) -> ListState:
         return ListState.EMPTY
 
     return ListState.NORMAL
-
-
-def holdings_fill(snapshot: PortfolioSnapshot) -> SectionFill:
-    """保有節の中身。保有が読めないなら画面全体が error なので、ここでは扱わない。"""
-    return SectionFill.ROWS if snapshot.holdings else SectionFill.EMPTY
 
 
 def candidates_fill(snapshot: PortfolioSnapshot) -> SectionFill:

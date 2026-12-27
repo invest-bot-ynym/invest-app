@@ -29,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from src.ai.services import AI_SERVICES
 from src.domain.types import InstrumentStatus
+from src.storage.ai_links_repo import load_ai_links
 from src.storage.analysis_repo import (
     KIND_THESIS,
     draft_from_values,
@@ -109,6 +110,7 @@ ROUTES: dict[str, RouteSpec] = dict(
         _spec("POST /holdings/{ticker}/prompt/{prompt_id}/answers/{service}", "guarded", "answer"),
         _spec("POST /settings/rules/edit", "guarded", "rules", judges=True),
         _spec("POST /settings/rules/reset", "guarded", "rules_reset", judges=True),
+        _spec("POST /system/ai-links", "guarded", "ai_links"),
         _spec("POST /candidates/{ticker}/register", "guarded", "register_candidate", judges=True),
         _spec("POST /candidates/{ticker}/pass", "append", "pass"),
         _spec("POST /candidates/{ticker}/pass/{pass_id}/undo", "guarded", "pass_undo"),
@@ -311,6 +313,7 @@ def target_hash(session: Session, target_key: str) -> str:
     ハッシュに入れるもの: 銘柄は `id`・`created_at`・`updated_at` を除く列／回答は `raw_text` だけ／
     合図は `decision` だけ（ほかの端末の判定で `resolved_on` などが変わっても、ぶつかったことにしない）／
     運用ルールは `app_settings` の全行（主キーの順。API キーの列は除く）。
+    AI の開き先は `ai_service_links` の社と URL（社の順）。
     仮説の採用は銘柄の `status`・`position_no`・`segment` と、今の仮説の `adopted_at`・`what_grows`。
     見送りは `id`・`created_at` を除く列。資料メモは `id`・`instrument_id` を除く列。
     追記だけの対象（決算日・見送り・資料メモの保存）は判定に使わないので、ハッシュを持たず `"absent"` を返す。
@@ -326,6 +329,9 @@ def target_hash(session: Session, target_key: str) -> str:
         case ["settings", "rules"]:
             rules = session.scalars(select(AppSettings).order_by(AppSettings.id)).all()
             return _canonical_hash([_row_values(r, _SETTINGS_EXCLUDED) for r in rules]) if rules else ABSENT
+        case ["settings", "ai-links"]:
+            links = load_ai_links(session)
+            return _canonical_hash(links) if links else ABSENT
         case ["signal", str(ticker), str(run_no), str(kind), str(occurred_on), str(stage)]:
             event = _signal_row(session, ticker, run_no, kind, occurred_on, stage)
             return ABSENT if event is None else _canonical_hash({"decision": event.decision})
@@ -504,8 +510,8 @@ def _describe_thesis_adopt(
 
 
 # 銘柄を対象にする操作の表示名（宛先が ticker のものと id のもの）
-_TICKER_OPERATIONS = {"sold": "全部売った", "segment": "枠の付け替え", "segment_undo": "付け替えの取り消し"}
-_ID_OPERATIONS = {"hold": "持ち始める", "undo_sold": "売却の取り消し"}
+_TICKER_OPERATIONS = {"sold": "売却の記録", "segment": "枠の変更", "segment_undo": "枠の変更の取り消し"}
+_ID_OPERATIONS = {"hold": "購入の記録", "undo_sold": "売却の取り消し"}
 
 
 def describe(
@@ -579,8 +585,11 @@ def _describe_route(
             )
         case "rules" | "rules_reset":
             key = _key_text("settings", "rules")
-            label = "運用ルールの編集" if spec.kind == "rules" else "運用ルールを既定値に戻す"
+            label = "線の値の変更" if spec.kind == "rules" else "線の値を既定に戻す"
             return Described(label, spec.policy, "edit", key, target_hash(session, key), {})
+        case "ai_links":
+            key = _key_text("settings", "ai-links")
+            return Described("AI の開き先の変更", spec.policy, "edit", key, target_hash(session, key), {})
     raise AssertionError(f"分類の kind が未対応: {spec.kind}")
 
 

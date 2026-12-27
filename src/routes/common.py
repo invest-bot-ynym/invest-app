@@ -30,7 +30,7 @@ templates.env.globals["migration_notice"] = None
 templates.env.globals["static_prefix"] = (
     (os.environ.get(STATIC_PREFIX_ENV) if is_browser() else None) or DEFAULT_STATIC_PREFIX
 )
-# ブラウザで動くときだけ出す部品（資料室の「保存と端末」へのリンク。P2 Task 9）の判定。
+# ブラウザで動くときだけ出す部品（設定の「保存と端末」へのリンク。P2 Task 9）の判定。
 # 関数のまま渡し、描くたびに環境変数を読む（PC のサーバーでは常に False）
 templates.env.globals["is_browser"] = is_browser
 # 公開データの状態の知らせ（`_data_status.html`）と財務データの出典（`_data_source.html`。P3 Task 10）。

@@ -9,14 +9,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
+from enum import StrEnum
 
 from src.analysis.segments import Segment
 from src.domain.clock import today_jst
-from src.domain.labels import ENTRY_PRICE_SOURCE_LABEL, SEGMENT_LABEL
-from src.domain.types import EntryPriceSource, SecurityKind
+from src.domain.labels import ENTRY_PRICE_SOURCE_LABEL, SEGMENT_LABEL, SEGMENT_ROLE
+from src.domain.types import EntryPriceSource, InstrumentStatus, SecurityKind
 from src.storage.instruments_repo import StoredInstrument
-from src.view.nav import build_nav
-from src.view.sections import NavItem
+from src.view import format as fmt
+from src.view.nav import FrameView, Tab
 
 TICKER_FIELD = "ticker"
 NAME_FIELD = "name"
@@ -29,6 +30,65 @@ THESIS_FIELD = "thesis"
 HOLD_FIELD = "hold_conditions"
 REVIEW_FIELD = "review_conditions"
 EXIT_FIELD = "exit_reasons"
+
+PART_FIELD = "part"
+
+
+class EditPart(StrEnum):
+    """編集の画面に出す欄のまとまり。入力の画面（`src/view/inputs.py`）の 1 行が、1 つを開く。"""
+
+    ENTRY = "entry"
+    MEMO = "memo"
+    SEGMENT = "segment"  # 候補だけ（保有の枠は「枠の変更」の画面で変える）
+    INSTRUMENT = "instrument"
+
+
+_PART_TITLE: dict[EditPart, str] = {
+    EditPart.ENTRY: "買った日と買値",
+    EditPart.MEMO: "メモ",
+    EditPart.SEGMENT: "枠",
+    EditPart.INSTRUMENT: "銘柄の情報",
+}
+_PART_INTRO: dict[EditPart, str] = {
+    EditPart.ENTRY: "SBI の約定の日と値段を入れます",
+    EditPart.MEMO: "自分のための覚え書きです。AI には渡しません",
+    EditPart.SEGMENT: "買うなら、どの枠で持つかを選びます",
+    EditPart.INSTRUMENT: "ティッカー・会社名・種類を直します",
+}
+_PART_FIELDS: dict[EditPart, tuple[str, ...]] = {
+    EditPart.ENTRY: (ENTRY_DATE_FIELD, ENTRY_PRICE_FIELD),
+    EditPart.MEMO: (THESIS_FIELD, HOLD_FIELD, REVIEW_FIELD, EXIT_FIELD),
+    EditPart.SEGMENT: (SEGMENT_FIELD, REASON_FIELD),
+    EditPart.INSTRUMENT: (TICKER_FIELD, NAME_FIELD, KIND_FIELD),
+}
+
+
+def edit_path(instrument_id: int, part: EditPart) -> str:
+    return f"/settings/instruments/{instrument_id}/edit?{PART_FIELD}={part.value}"
+
+
+def parse_part(raw_value: str | None, stored: StoredInstrument) -> EditPart | None:
+    """どの欄だけを出すか。無い・知らない・その銘柄に無いまとまりは None（全部の欄）。"""
+    try:
+        part = EditPart(raw_value or "")
+    except ValueError:
+        return None
+    holding = stored.status is InstrumentStatus.HOLDING
+    return None if part is (EditPart.SEGMENT if holding else EditPart.ENTRY) else part
+
+
+def merge_part(
+    raw: Mapping[str, str], stored: StoredInstrument, part: EditPart | None
+) -> dict[str, str]:
+    """画面に出していない欄は、今の保存値を使う（送られてきても読まない）。"""
+    if part is None:
+        return dict(raw)
+    shown = _PART_FIELDS[part]
+    return {
+        **{key: value for key, value in values_from_stored(stored).items() if key not in shown},
+        **{key: raw.get(key, "") for key in shown},
+    }
+
 
 _TICKER_RE = re.compile(r"^[A-Z0-9.]{1,10}$")
 _NAME_MAX = 100
@@ -49,7 +109,7 @@ _ENTRY_PRICE_RE = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)", re.ASCII)
 _GROUPED_RE = re.compile(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?", re.ASCII)
 
 _DATE_REQUIRED = "買った日を入れてください"
-_SEGMENT_LOCKED = "持っている銘柄の枠は、この画面では変えられません"
+_SEGMENT_LOCKED = "保有銘柄の枠は、この画面では変えられません"
 _PRICE_NOT_NUMBER = "数値で入力してください"
 _PRICE_NOT_HALFWIDTH = "半角の数字で入力してください"
 _PRICE_COMMA = "カンマの位置を確かめてください（小数点は . です）"
@@ -100,10 +160,10 @@ def _parse_ticker(raw_value: str, errors: dict[str, str]) -> str | None:
 def _parse_name(raw_value: str, errors: dict[str, str]) -> str | None:
     text = raw_value.strip()
     if not text:
-        errors[NAME_FIELD] = "銘柄名を入力してください"
+        errors[NAME_FIELD] = "会社名を入力してください"
         return None
     if len(text) > _NAME_MAX:
-        errors[NAME_FIELD] = "銘柄名は100文字以内です"
+        errors[NAME_FIELD] = "会社名は100文字以内です"
         return None
     return text
 
@@ -112,7 +172,7 @@ def _parse_kind(raw_value: str, errors: dict[str, str]) -> SecurityKind | None:
     try:
         return SecurityKind(raw_value)
     except ValueError:
-        errors[KIND_FIELD] = "種別を選んでください"
+        errors[KIND_FIELD] = "種類を選んでください"
         return None
 
 
@@ -193,7 +253,7 @@ def parse_date(
         errors[field] = format_error
         return None
     if value < _ENTRY_DATE_MIN:
-        errors[field] = f"{label}は {_ENTRY_DATE_MIN.isoformat()} 以降にしてください"
+        errors[field] = f"{label}は{fmt.full_day(_ENTRY_DATE_MIN)}以降にしてください"
         return None
     if value > today:
         errors[field] = f"{label}は今日以前にしてください"
@@ -401,28 +461,40 @@ def parse_candidate_form(
 
 @dataclass(frozen=True)
 class SegmentOption:
-    """枠の radio の選択肢1件。"""
+    """枠の radio の選択肢1件。`line` は、その枠の役割。"""
 
     value: str
     label: str
+    line: str = ""
 
 
 SEGMENT_OPTIONS: tuple[SegmentOption, ...] = tuple(
-    SegmentOption(value=segment.value, label=label) for segment, label in SEGMENT_LABEL.items()
+    SegmentOption(value=segment.value, label=label, line=SEGMENT_ROLE[segment])
+    for segment, label in SEGMENT_LABEL.items()
 )
 
+# 種類の radio の選択肢（値・名前・1 行）
+KIND_OPTIONS: tuple[tuple[str, str, str], ...] = (
+    (SecurityKind.STOCK.value, "個別株", "1 つの会社の株"),
+    (SecurityKind.ETF.value, "ETF", "指数などに、まとめて投資する商品"),
+)
+
+# 登録の画面の題の下の 1 文（編集の画面には出さない）
+NEW_HOLDING_INTRO = "登録すると、次の朝から合図を判定します"
+NEW_CANDIDATE_INTRO = "買う前に見ておく銘柄です"
 
 # 買った日・買値の補足（買った日は登録だけ必須。買値はどちらも任意）
 ENTRY_DATE_NOTE_NEW = "乗換戦略と育成戦略では必須。長期保有は空でも保存できます"
-ENTRY_DATE_NOTE_EDIT = "空のままでも保存できます（乗換戦略と育成戦略は、分かれば入れてください）"
-ENTRY_PRICE_NOTE = "空でも保存できます。小数は4桁まで。SBI 証券の約定の値を入れます"
+ENTRY_DATE_NOTE_EDIT = "合図の判定に使います。空でも保存できます"
+ENTRY_DATE_NOTE_CORE = "入れると、成績の画面に出ます。空でも保存できます"
+ENTRY_PRICE_NOTE = "SBI で買えた値段。空でも可、小数は 4 桁まで"
 
 
 @dataclass(frozen=True)
 class InstrumentFormView:
     """登録・編集フォーム1枚分。値は文字列のまま持つ（再表示で入力を保持）。"""
 
-    nav: tuple[NavItem, ...]
+    frame: FrameView
     title: str
     action: str
     show_entry: bool
@@ -448,18 +520,21 @@ class InstrumentFormView:
     # 理由欄は編集のときだけ出す。新規登録は「変更」ではない（設計書 3-2）
     show_reason: bool = False
     errors: Mapping[str, str] = field(default_factory=dict)
-    delete_path: str | None = None
-    # 持っている銘柄の操作への行き先（編集の画面だけ）。保有は sold・segment、候補は hold
-    sold_path: str | None = None
-    segment_path: str | None = None
-    hold_path: str | None = None
-    # 取り消せる売却があるときの（送り先, 売買の番号）
-    undo_sold: tuple[str, int] | None = None
+    cancel_path: str = "/settings"
+    part: EditPart | None = None  # 出す欄のまとまり。None は全部
     # 乗換戦略の保有が既にあるときの知らせ（拒まない）
     rotation_notice: str | None = None
     # 買った日の補足。登録と編集で必須の当て方が違うので文も分ける
     entry_date_note: str = ENTRY_DATE_NOTE_NEW
     entry_price_note: str = ENTRY_PRICE_NOTE
+    intro: str = ""  # 題の下の 1 文
+    submit_label: str = "登録する"
+    kind_options: tuple[tuple[str, str, str], ...] = KIND_OPTIONS
+    # 「メモ（任意）」を開いておくか（書いてあるか、誤りがあるとき）
+    memo_open: bool = False
+
+    def shows(self, part: str) -> bool:
+        return self.part is None or self.part.value == part
 
 
 def build_instrument_form(
@@ -471,22 +546,37 @@ def build_instrument_form(
     values: Mapping[str, str],
     locked_segment: Segment | None = None,
     errors: Mapping[str, str] | None = None,
-    delete_path: str | None = None,
-    current_path: str = "/settings",
     show_reason: bool = False,
     entry_price_source: EntryPriceSource | None = None,
-    sold_path: str | None = None,
-    segment_path: str | None = None,
-    hold_path: str | None = None,
-    undo_sold: tuple[str, int] | None = None,
     rotation_notice: str | None = None,
+    part: EditPart | None = None,
+    stored: StoredInstrument | None = None,
+    back_href: str = "/settings",
 ) -> InstrumentFormView:
     """GET（values=現在値 or 空）と POST 再表示（values=生入力）の両方を担う。
 
     `entry_price_source` は編集のときの今の出どころ（新規は None）。約定でなければ表示名を添える。
+    `stored` は編集のときの今の保存値（見出しの行の記号と会社の名前）。`part` の外の欄に誤りがあれば、
+    見えない欄の誤りで止まらないように全部の欄を出す。
     """
+    memo_fields = _PART_FIELDS[EditPart.MEMO]
+    editing = show_reason  # show_reason は編集のときだけ真
+    if part is not None and any(key not in _PART_FIELDS[part] for key in errors or {}):
+        part = None
+    intro = "" if editing else NEW_HOLDING_INTRO if show_entry else NEW_CANDIDATE_INTRO
+    if part is not None:
+        title, intro = _PART_TITLE[part], _PART_INTRO[part]
     return InstrumentFormView(
-        nav=build_nav(current_path),
+        # 画面の題は本文の大きな題が持つ。上の行は、どの銘柄か（登録では、どのタブの中か）を出す
+        frame=FrameView(Tab.SETTINGS, "入力", back_href=back_href)
+        if stored is None
+        else FrameView(Tab.SETTINGS, stored.name, back_href=back_href, ticker=stored.ticker),
+        cancel_path=back_href,
+        part=part,
+        intro=intro,
+        submit_label="保存する" if editing else "登録する",
+        memo_open=part is EditPart.MEMO
+        or any(values.get(f) or (errors or {}).get(f) for f in memo_fields),
         title=title,
         action=action,
         show_entry=show_entry,
@@ -513,14 +603,13 @@ def build_instrument_form(
         # 理由は枠の変更にだけ付く。枠を変えられない保有の編集では、書いても残らないので欄を出さない
         show_reason=show_reason and locked_segment is None,
         errors=dict(errors) if errors else {},
-        delete_path=delete_path,
-        sold_path=sold_path,
-        segment_path=segment_path,
-        hold_path=hold_path,
-        undo_sold=undo_sold,
         rotation_notice=rotation_notice,
         # show_reason は編集のときだけ真（上の show_reason のコメント）
-        entry_date_note=ENTRY_DATE_NOTE_EDIT if show_reason else ENTRY_DATE_NOTE_NEW,
+        entry_date_note=ENTRY_DATE_NOTE_NEW
+        if not show_reason
+        else ENTRY_DATE_NOTE_CORE
+        if locked_segment is Segment.CORE
+        else ENTRY_DATE_NOTE_EDIT,
     )
 
 
@@ -567,7 +656,7 @@ def values_from_stored(stored: StoredInstrument) -> dict[str, str]:
 class DeleteConfirmView:
     """削除確認ページ（instruments 仕様 3-4）。JS の confirm の代わり。"""
 
-    nav: tuple[NavItem, ...]
+    frame: FrameView
     ticker: str
     name: str
     action: str

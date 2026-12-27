@@ -85,6 +85,7 @@ class HoldingSignals:
     open_events: tuple[OpenEvent, ...]  # 今の run_no の合図の記録全部（新しい順）
     # 枠を付け替えた保有。線と日数の起点が、買った日と買値ではなく、付け替えた日とその日の終値になる
     rebased: bool = False
+    high_date: date | None = None  # high を付けた日
 
 
 class ActionRank(IntEnum):
@@ -203,8 +204,11 @@ def is_quiet_thesis(kind: SignalKind, shown: ShownSignal) -> bool:
     )
 
 
-def _undecided_of(holding: Holding, signals: HoldingSignals) -> list[Undecided]:
-    """理由が同じ種別を 1 件にまとめる。"""
+def undecided_for(holding: Holding) -> tuple[Undecided, ...]:
+    """1 銘柄ぶんの、まだ判定できていないもの。理由が同じ種別を 1 件にまとめる。"""
+    signals = holding.signals
+    if signals is None:
+        return ()
     groups: dict[tuple[object, ...], tuple[ShownSignal, list[SignalKind]]] = {}
     for kind in _KIND_ORDER:
         shown = signals.states.get(kind)
@@ -212,7 +216,17 @@ def _undecided_of(holding: Holding, signals: HoldingSignals) -> list[Undecided]:
             continue
         key = (shown.state, shown.reason, shown.day, shown.missing)
         groups.setdefault(key, (shown, []))[1].append(kind)
-    return [Undecided(holding.ticker, shown, tuple(kinds)) for shown, kinds in groups.values()]
+    return tuple(Undecided(holding.ticker, shown, tuple(kinds)) for shown, kinds in groups.values())
+
+
+def is_sell_line_open(holding: Holding) -> bool:
+    """売りの合図を、まだ判定できていないか。まだ組んでいない銘柄は、枠で決める。"""
+    if holding.signals is None:
+        return holding.segment is Segment.ROTATION
+    return any(
+        kind in SELL_KINDS and shown.state in OPEN_STATES
+        for kind, shown in holding.signals.states.items()
+    )
 
 
 def build_board(holdings: Sequence[Holding], *, expected_day: date) -> SignalBoard:
@@ -221,18 +235,14 @@ def build_board(holdings: Sequence[Holding], *, expected_day: date) -> SignalBoa
     sell_lines_open = 0
     not_current = 0
     for holding in sorted(holdings, key=lambda h: h.ticker):
+        sell_lines_open += is_sell_line_open(holding)
         signals = holding.signals
         if signals is None:
             # まだ組んでいない。「することは無い」と言わないよう、判定できていない側に数える
             not_current += 1
-            sell_lines_open += holding.segment is Segment.ROTATION
             continue
         actions.extend(actions_for(holding))
-        undecided.extend(_undecided_of(holding, signals))
-        sell_lines_open += any(
-            kind in SELL_KINDS and shown.state in OPEN_STATES
-            for kind, shown in signals.states.items()
-        )
+        undecided.extend(undecided_for(holding))
         # 判定する種別が無い銘柄（長期保有の ETF）は、行が古くても判定待ちではない
         judged = any(kind not in THESIS_KINDS for kind in signals.states)
         not_current += judged and (

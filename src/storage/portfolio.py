@@ -241,6 +241,7 @@ def _holding_signals(
         states=states,
         open_events=_open_events(session, stored),
         rebased=stored.segment_entry_date is not None,
+        high_date=None if row is None else row.high_date,
     )
 
 

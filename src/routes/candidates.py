@@ -1,5 +1,5 @@
 """持っていない銘柄の「見送った」と、その取り消し（`/candidates/{ticker}/pass`）。
-「資料を読む」「仮説を作る」「AI に聞く」を兼ねた候補の登録（`/candidates/{ticker}/register`）。
+「決算の資料」「仮説」「AI 解説」を開くのを兼ねた候補の登録（`/candidates/{ticker}/register`）。
 
 画面（GET）は `/holdings/{ticker}` の分岐（`src/routes/holdings.py` の `candidate_page`）。
 """

@@ -1,73 +1,67 @@
-/* 候補の画面。色は必ず var(--…) で参照する。 */
+/* 候補・持っていない銘柄・比べの画面だけの形（部品は parts.css）。色は必ず var(--…) で参照する。 */
 
-.cand-summary {
-  margin: 0 0 4px;
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.cand-line {
-  margin: 4px 0;
-  overflow-wrap: anywhere;
-}
-
-/* --- 候補の行 -------------------------------------------------------------- */
-
-.cand-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.cand {
-  padding: 8px 0 12px;
-  border-bottom: 1px solid var(--divider);
-}
-
-.cand:last-child {
+/* 開く行を節ごとに分けて積む。行の間の線は 1 本にする */
+.folds > section:not(:last-child) > .open {
   border-bottom: 0;
 }
 
-/* 銘柄と名前は 1 つの押せる行。長い名前は折り返す */
-.cand__link {
-  flex-wrap: wrap;
-  gap: 0 8px;
-  margin: 0;
-  color: var(--text-primary);
+.acts + .data-source {
+  margin-top: 22px;
 }
 
-.cand__symbol {
+.data-source a {
+  display: inline-block;
+  padding: 11px 0;
+}
+
+.issue {
+  display: inline-block;
+  margin-right: 12px;
+}
+
+/* 条件の 1 行: 記号・名前・下に決まりの文 */
+.terms > li {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  padding: 10px 0;
+}
+
+.terms > li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.terms__mark {
   font-size: 18px;
   font-weight: 700;
+  line-height: 1.4;
 }
 
-.cand__name {
-  min-width: 0;
-  color: var(--text-secondary);
-  font-size: 13px;
-  overflow-wrap: anywhere;
+.terms__name {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.5;
 }
 
-/* 条件は 2 列に並べ、入らない幅では 1 列になる */
-.cand__checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 16px;
-  margin: 4px 0;
-  padding: 0;
-  font-size: 13px;
-  list-style: none;
+.terms li > .part__more {
+  grid-column: 2;
 }
 
-/* 見送る・取り消すのボタン。縦に並んでも押し間違えない間を取る */
-.pass-form {
-  margin: 8px 0 0;
+/* 比べの、数字で比べられない材料: 灯・記号・語 */
+.duel > li {
+  display: grid;
+  grid-template-columns: 62px 36px minmax(0, 1fr);
+  align-items: center;
+  gap: 0 12px;
+  min-height: 34px;
 }
 
-/* --- その他 --------------------------------------------------------------- */
-
-.jp-notice {
-  margin: 0;
-  color: var(--text-secondary);
+.duel > li > span:first-child {
+  color: var(--sub);
   font-size: 14px;
+}
+
+/* 比べの文の値（長い値）は、社の名前の右の列に置く */
+.duel + .part__more,
+.pair + .part__more {
+  margin-top: 8px;
 }

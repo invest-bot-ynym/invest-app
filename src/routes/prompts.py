@@ -28,6 +28,7 @@ from src.domain.types import InstrumentStatus
 from src.market.candidate_list import CandidateDetail, load_candidate
 from src.routes.common import _instrument_by_ticker, templates
 from src.routes.holdings import today_new_york
+from src.storage.ai_links_repo import load_ai_links
 from src.storage.analysis_repo import (
     KIND_CANDIDATE,
     KIND_COMPARE,
@@ -172,9 +173,10 @@ def _private_stop(
     where: str,
     texts: Iterable[str],
     values: PrivateValues,
-    remedy: str,
     href: str,
     link_text: str,
+    link_line: str,
+    icon: str,
 ) -> PromptStop | None:
     """`texts` に自分の売買の値と同じ数字・日付があれば、本文を作らない理由。無ければ None。"""
     hits = [hit for text in texts for hit in private_hits(text, values)]
@@ -182,9 +184,12 @@ def _private_stop(
         return None
     found = "".join(f"「{hit}」" for hit in hits)
     return PromptStop(
-        f"{where}に、自分の買値か買った日と同じ数字・日付があります（{found}）。{remedy}",
+        f"{where}に、自分の買値か買った日と同じ数字・日付があります",
         href,
         link_text,
+        remedy=f"同じ数字・日付：{found}",
+        link_line=link_line,
+        icon=icon,
     )
 
 
@@ -199,9 +204,10 @@ def memo_stop(
         where,
         (memo.memo_text for memo in memos),
         values,
-        "資料を読む画面で消すか、本文に入れない形にしてください",
         f"/holdings/{ticker}/filings",
-        "資料を読む ▸",
+        "決算の資料を開く",
+        "メモを消すか、AI に渡す文から外します",
+        "file",
     )
 
 
@@ -219,12 +225,13 @@ def _stops(
     thesis_stop = None
     if thesis is not None:
         thesis_stop = _private_stop(
-            "仮説の「何が伸びるか」",
+            "仮説の文",
             (thesis.what_grows,),
             values,
-            "仮説を作り直してください",
             f"/holdings/{ticker}/thesis",
-            "仮説を作り直す ▸",
+            "仮説を作り直す",
+            "作り直すと、AI に渡す文を作れます",
+            "edit",
         )
     stops = (memo_stop(ticker, memos, values), thesis_stop)
     return tuple(stop for stop in stops if stop is not None)
@@ -278,16 +285,13 @@ def prompt_response(
     registered: bool = False,
 ) -> HTMLResponse:
     """`other` は比べる相手（比べの本文だけ）。`registered` は、候補に登録して移ってきたとき。"""
-    holding = instrument.status is InstrumentStatus.HOLDING and kind != KIND_COMPARE
     return templates.TemplateResponse(
         request=request,
         name="holding_prompt.html",
         context={
             "view": build_prompt_page(
                 ticker=instrument.ticker,
-                name=instrument.name,
-                current_path="/holdings" if holding else "/screening",
-                links=service_links(),
+                links=service_links(load_ai_links(session)),
                 prompt=prompt,
                 answers=() if prompt is None else answers_for(session, prompt.id),
                 rejected=rejected,

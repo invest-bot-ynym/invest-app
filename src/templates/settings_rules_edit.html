@@ -1,49 +1,49 @@
 {% extends "base.html" %}
-{% block title %}運用ルールの編集{% endblock %}
+{% import "macros/parts.html" as part %}
+{% block sheet_kind %} sheet--place{% endblock %}
 {% block content %}
-<header class="screen-head">
-  <h1 class="screen-head__title">運用ルールの編集</h1>
-</header>
-
-<form class="rules-form" method="post" action="/settings/rules/edit">
+{{ part.opening("線の値", "変えると、次の判定から使います") }}
+<form class="part" method="post" action="/settings/rules/edit">
   {% for group in view.groups %}
-  <h2 class="section__subtitle">{{ group.title }}</h2>
-  <div class="card">
+  <div class="rule-group">
+    {{ part.title(group.title) }}
     {% for item in group.items %}
-    <div class="form-field">
-      <label class="form-field__label" for="{{ item.name }}">{{ item.label }}{% if item.unit %}（{{ item.unit }}）{% endif %}</label>
-      {% if item.options %}
-      <select class="form-field__input" id="{{ item.name }}" name="{{ item.name }}">
+    {% if item.options %}
+    <fieldset class="write" id="{{ item.name }}">
+      <legend>{{ item.label }}</legend>
+      <div>
         {% for value, text in item.options %}
-        <option value="{{ value }}"{% if item.value == value %} selected{% endif %}>{{ text }}</option>
+        {{ part.choice(item.name, value, text, item.value == value) }}
         {% endfor %}
-      </select>
-      {% else %}
-      <input
-        class="form-field__input num"
-        id="{{ item.name }}"
-        name="{{ item.name }}"
-        inputmode="{{ item.inputmode }}"
-        value="{{ item.value }}"
-      />
-      {% endif %}
-      <p class="form-field__note sub">{{ item.basis }}{% if item.default_text %}<span data-section="{{ item.name }}_default">（{{ item.default_text }}）</span>{% endif %}</p>
-      {% if item.error %}
-      <p class="form-field__error" data-section="{{ item.name }}_error"><span aria-hidden="true">!</span> {{ item.error }}</p>
-      {% endif %}
+      </div>
+      <p class="write__help">{{ item.basis }}{% if item.default_text %}<span data-section="{{ item.name }}_default">（{{ item.default_text }}）</span>{% endif %}</p>
+      {{ part.wrong(item.error, item.name ~ "_error") }}
+    </fieldset>
+    {% else %}
+    <div class="write">
+      <label for="{{ item.name }}">{{ item.label }}</label>
+      <div class="write__box">
+        {% if item.sign %}<span>{{ item.sign }}</span>{% endif %}
+        <input class="is-number" id="{{ item.name }}" name="{{ item.name }}" inputmode="{{ item.inputmode }}" value="{{ item.value }}" />
+        <span class="write__unit">{{ item.unit }}</span>
+      </div>
+      <p class="write__help">{{ item.basis }}{% if item.default_text %}<span data-section="{{ item.name }}_default">（{{ item.default_text }}）</span>{% endif %}</p>
+      {{ part.wrong(item.error, item.name ~ "_error") }}
     </div>
+    {% endif %}
     {% endfor %}
   </div>
   {% endfor %}
-  <div class="rules-form__actions">
-    <button class="btn btn--primary" type="submit">保存する</button>
-    <a class="rules-form__cancel" href="/settings">キャンセル</a>
-  </div>
+  <button class="main" type="submit">線の値を保存する</button>
+  <div class="acts">{{ part.cancel("/system") }}</div>
 </form>
 
-<form class="rules-form" method="post" action="/settings/rules/reset">
-  <div class="rules-form__actions">
-    <button class="btn btn--outline" type="submit" data-section="rules_reset">既定値に戻す</button>
-  </div>
-</form>
+<div class="part">
+  <details class="open">
+    <summary>既定の値に戻す</summary>
+    <form method="post" action="/settings/rules/reset">
+      <div class="acts">{{ part.do("既定値に戻す", "画面の値を、はじめの値にします", "undo", (("data-section", "rules_reset"),)) }}</div>
+    </form>
+  </details>
+</div>
 {% endblock %}

@@ -712,6 +712,15 @@ async function ensureAppOpen() {
   appOpen = true;
 }
 
+// 個人データでアプリを開き、端末に封じて置いた株価の DB を、最初の画面の前に置く（P3 Task 9）。
+// 済んだ段を殻へ知らせる（解錠の画面の区画が点く。docs/design/2026-12-25-p4-app.md の 5-5）
+async function openWithPrices() {
+  await ensureAppOpen();
+  post({ type: "progress", stage: "vault-open" });
+  await loadDevicePrices();
+  post({ type: "progress", stage: "prices-open" });
+}
+
 // 読み込んだ版の personal の版がこの一式の期待と違う（配布の直後の古い一式・控えに戻した置き場など）。開かずに終える。
 // 登録し直しなどでアプリが既に開いているときは、メモリの DB がもう置き換わっているので、書き込みと取り直しも止める
 function refuseVersion() {
@@ -733,8 +742,7 @@ async function finishOpen(result) {
         refuseVersion();
         return;
       }
-      await ensureAppOpen();
-      await loadDevicePrices(); // 端末に封じて置いた株価の DB を、最初の画面の前に置く（P3 Task 9）
+      await openWithPrices();
       state = "unlocked";
       post({ type: "unlocked", mode: "online" });
       await postSaveStatus("saved");
@@ -756,8 +764,7 @@ async function finishOpen(result) {
         refuseVersion();
         return;
       }
-      await ensureAppOpen();
-      await loadDevicePrices();
+      await openWithPrices();
       state = { offline: "offline", "unsure-unknown": "unsure", token: "token" }[result.kind];
       post({ type: "unlocked", mode: state });
       await postSaveStatus(state);

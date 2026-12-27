@@ -1,16 +1,18 @@
-"""保有一覧（`/holdings`）・銘柄詳細（`/holdings/{ticker}`。持っていない銘柄を含む）・次回決算日の入力。"""
+"""保有一覧（`/holdings`）と銘柄詳細（`/holdings/{ticker}`。持っていない銘柄を含む）。"""
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
+from fractions import Fraction
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.ai.facts import is_etf
 from src.analysis.segments import Segment
 from src.charts.period import parse_period
-from src.domain.types import InstrumentStatus, SecurityKind
+from src.domain.gauge import holding_gauge, over_since
+from src.domain.types import Holding, InstrumentStatus, SecurityKind, Settings
 from src.market.candidate_list import load_candidate
 from src.market.chart_series import price_series_through
 from src.market.financial_trends import load_financial_trends
@@ -24,29 +26,30 @@ from src.market.us_market_calendar import expected_bar_date
 from src.market.us_market_time import to_new_york
 from src.routes.common import _instrument_by_ticker, templates
 from src.samples.scenarios import get_holdings_scenario
-from src.storage import positions_repo, signals_repo, theses_repo
+from src.storage import signals_repo, theses_repo
 from src.storage.ai_readings_source import load_ai_readings
 from src.storage.analysis_repo import answered_holdings
 from src.storage.ask_scenes import asked_events
 from src.storage.deps import get_db_session
-from src.storage.earnings_dates_repo import add_earnings_date, latest_earnings_date
+from src.storage.earnings_dates_repo import latest_earnings_date
+from src.storage.input_facts import asks_earnings
 from src.storage.instruments_repo import StoredInstrument, list_instruments
+from src.storage.judged_rows import load_judged_rows
 from src.storage.portfolio import build_portfolio_snapshot
 from src.storage.securities_repo import cik_for_symbol
 from src.storage.settings_repo import load_settings
 from src.view.candidate_detail import build_candidate_detail
 from src.view.data_status import current_data_status, quarantine_notice
-from src.view.earnings_form import build_earnings_form
 from src.view.financial_trends import FinancialTrendsView, build_financial_trends
 from src.view.holding_detail import DetailView, build_detail, build_detail_chart
 from src.view.holdings import build_holdings
-from src.view.nav import build_nav
+from src.view.nav import FrameView, Tab
 
 router = APIRouter()
 
 
 def _is_rotation_holding(instrument: StoredInstrument) -> bool:
-    """枠が rotation・状態 HOLDING か（決算日の入力の対象）。"""
+    """枠が rotation・状態 HOLDING か（持っていない銘柄の画面の、比べる相手）。"""
     return (
         instrument.segment is Segment.ROTATION
         and instrument.status is InstrumentStatus.HOLDING
@@ -88,12 +91,32 @@ def _financial_trends_view(session: Session, ticker: str, *, is_etf: bool) -> Fi
 def _sec_through() -> date | None:
     """公開データの取り込みの済んだ日（データの状態の画面と同じ出どころ）。分からなければ None。"""
     status = current_data_status()
-    if status is None:
+    return None if status is None else status.sec_day
+
+
+def _over_since(
+    session: Session,
+    instrument: StoredInstrument,
+    holding: Holding,
+    settings: Settings,
+    row: signals_repo.StoredEvaluation | None,
+) -> date | None:
+    """高値を更新し続けている最初の日（その日に 1 回だけ、あふれる演出を流す）。更新中でなければ None。"""
+    signals = holding.signals
+    if row is None or signals is None or not holding_gauge(holding, settings).over:
         return None
-    try:
-        return date.fromisoformat(status.sec_date_text)
-    except ValueError:
+    if signals.entry_value is None or not row.entry_value_micros:
         return None
+    surge = (
+        settings.rotation_surge_pct
+        if instrument.segment is Segment.ROTATION
+        else settings.multibagger_surge_pct
+    )
+    return over_since(
+        signals_repo.price_days(session, instrument.id, instrument.run_no),
+        factor=Fraction(signals.entry_value) * 1_000_000 / row.entry_value_micros,
+        surge_pct=surge,
+    )
 
 
 def _detail_view(
@@ -101,70 +124,44 @@ def _detail_view(
     instrument: StoredInstrument,
     *,
     period: str | None = None,
-    earnings_error: str | None = None,
 ) -> DetailView:
-    """銘柄詳細の表示モデル。決算日の入力は乗換戦略の保有だけ。"""
+    """銘柄詳細の表示モデル。"""
     now = datetime.now(UTC)
     snapshot = build_portfolio_snapshot(session, now=now)
     holding = next(h for h in snapshot.holdings if h.instrument_id == instrument.id)
     assert holding.signals is not None  # DB の snapshot の保有は必ず持つ
     expected_day = expected_bar_date(now)
-
     earnings_date = None
-    earnings_form = None
-    if _is_rotation_holding(instrument):
+    if asks_earnings(instrument):
         earnings_date = latest_earnings_date(session, instrument.id)
-        earnings_form = build_earnings_form(
-            instrument.ticker,
-            saved=earnings_date,
-            as_of=expected_day,
-            error=earnings_error,
-        )
 
-    row = signals_repo.latest_evaluation(session, instrument.id, instrument.run_no)
-    previous = None
-    if row is not None:
-        previous = signals_repo.evaluation_on_or_before(
-            session, instrument.id, instrument.run_no, row.trade_date - timedelta(days=1)
-        )
+    judged = load_judged_rows(session, instrument)
+    row = judged.row
     bars = None
     if row is not None:
         bars = price_series_through(session, symbol=instrument.ticker, through=row.trade_date)
     thesis = None
     public_row = None
-    if instrument.segment is not Segment.CORE:
+    if instrument.segment is Segment.MULTIBAGGER:
         thesis = theses_repo.current_thesis(
             session, instrument.id, theses_repo.thesis_position(instrument)
         )
-    has_candidate_thesis = (
-        thesis is None
-        and instrument.segment is Segment.ROTATION
-        and theses_repo.current_thesis(session, instrument.id, 0) is not None
-    )
-    if thesis is not None and instrument.segment is Segment.MULTIBAGGER:
+    if thesis is not None:
         public_row = load_public_materials(session, instrument.ticker).row
 
-    change = positions_repo.latest_segment_change(
-        session, instrument.ticker, instrument.position_no
-    )
-    undo_on = None
-    if change is not None and change.to_segment == instrument.segment.value:
-        undo_on = change.changed_on
-
+    today = snapshot.today or expected_day
     return build_detail(
         instrument,
         holding,
         settings=snapshot.settings,
         expected_day=expected_day,
-        current_path="/holdings",
+        today=today,
+        over_since=_over_since(session, instrument, holding, snapshot.settings, row),
+        earnings_date=earnings_date,
         row=row,
-        previous=previous,
-        entry_micros=None
-        if row is None
-        else positions_repo.entry_value_on(session, instrument, row),
-        previous_entry_micros=None
-        if previous is None
-        else positions_repo.entry_value_on(session, instrument, previous),
+        previous=judged.previous,
+        entry_micros=judged.entry_micros,
+        previous_entry_micros=judged.previous_entry_micros,
         events=signals_repo.events_for(session, instrument.id),
         materials=load_holding_materials(session, instrument, holding.signals, now=now),
         charts=build_detail_chart(
@@ -179,14 +176,11 @@ def _detail_view(
             session, instrument.ticker, is_etf=instrument.kind is SecurityKind.ETF
         ),
         ai_readings=load_ai_readings(session, instrument, is_etf=is_etf(session, instrument)),
-        earnings_form=earnings_form,
-        undo_changed_on=undo_on,
         sec_through=_sec_through(),
         thesis=thesis,
         thesis_now=None if public_row is None else numbers_of(public_row),
         thesis_period_end=None if public_row is None else public_row.basis_period_end,
-        has_candidate_thesis=has_candidate_thesis,
-        # 同じ画面の「AI の読み」に出すのは最新の 1 つだけなので、その本文に載っている合図だけを読みへつなぐ
+        # 同じ画面の「AI 解説」に出すのは最新の 1 つだけなので、その本文に載っている合図だけを読みへつなぐ
         asked_event_ids=asked_events(
             answered_holdings(
                 session, instrument_id=instrument.id, position_no=instrument.position_no
@@ -218,7 +212,7 @@ def candidate_page(
             name="not_found.html",
             context={
                 "view": {
-                    "nav": build_nav("/screening"),
+                    "frame": FrameView(Tab.PICKS, "お知らせ", back_href="/"),
                     "message": "その銘柄はありません",
                     "link": ("/screening", "候補の画面へ"),
                 }
@@ -261,11 +255,9 @@ def holdings(
     scenario: str | None = None,
     session: Session = Depends(get_db_session),
 ) -> HTMLResponse:
-    """保有・候補一覧。既定は DB の実データ。?scenario= 指定時だけダミー表示。
+    """銘柄の一覧。既定は DB の実データ。?scenario= 指定時だけダミー表示。
 
     未知のシナリオは 404（開発用の切替なので黙って既定へ落とさない）。
-    不正な並べ替えは既定へ戻す（ユーザーが触るURLなので、打ち間違いで
-    画面が消えるのは困る）。判断は build_holdings に集めてある。
     """
     if scenario is None:
         snapshot = build_portfolio_snapshot(session)
@@ -278,13 +270,7 @@ def holdings(
     return templates.TemplateResponse(
         request=request,
         name="holdings.html",
-        context={
-            "view": build_holdings(
-                snapshot,
-                query=dict(request.query_params),
-                current_path="/holdings",
-            )
-        },
+        context={"view": build_holdings(snapshot)},
     )
 
 
@@ -294,7 +280,7 @@ def holding_detail(
     ticker: str,
     session: Session = Depends(get_db_session),
 ) -> HTMLResponse:
-    """銘柄の詳細。保有は保有の画面（乗換戦略には決算日の入力）、ほかは持っていない銘柄の画面。"""
+    """銘柄の詳細。保有は保有の画面、ほかは持っていない銘柄の画面。"""
     ticker = ticker.upper()
     instrument = _instrument_by_ticker(session, ticker)
     if instrument is None or instrument.status is not InstrumentStatus.HOLDING:
@@ -307,42 +293,3 @@ def holding_detail(
             "quarantine_text": _holding_quarantine_text(session, instrument),
         },
     )
-
-
-@router.post("/holdings/{ticker}/earnings")
-async def holding_earnings_save(
-    request: Request,
-    ticker: str,
-    session: Session = Depends(get_db_session),
-) -> Response:
-    """次回決算日の手入力（設計 9-6章）。更新・削除はしない追記のみ（earnings_dates_repo）。
-
-    対象は乗換戦略の保有だけ（それ以外・未登録は 404）。日付として読めなければ
-    保存せず、詳細画面をエラー表示つきで再描画する（/settings/rules/edit と同じ型。
-    ステータスは 400）。読めれば追記して 303 で詳細画面へ戻す（PRG）。
-    """
-    instrument = _instrument_by_ticker(session, ticker)
-    if instrument is None or not _is_rotation_holding(instrument):
-        raise HTTPException(status_code=404, detail="対象の銘柄がありません")
-
-    form = await request.form()
-    raw = str(form.get("earnings_date", "")).strip()
-    try:
-        earnings_date = date.fromisoformat(raw)
-    except ValueError:
-        return templates.TemplateResponse(
-            request=request,
-            name="holding_detail.html",
-            context={
-                "view": _detail_view(
-                    session,
-                    instrument,
-                    earnings_error="日付として読み取れませんでした（例: 2026-09-24）",
-                ),
-                "quarantine_text": _holding_quarantine_text(session, instrument),
-            },
-            status_code=400,
-        )
-
-    add_earnings_date(session, instrument.id, earnings_date)
-    return RedirectResponse(url=f"/holdings/{ticker}", status_code=303)

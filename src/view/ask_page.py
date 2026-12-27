@@ -1,0 +1,163 @@
+"""「AI 解説」の入口 `/ask` の組み立て（作り直し④の部品の設計 3-6）。
+
+主役は区画 1 つ＝保有している個別株 1 つ（今の決算について聞いた＝光る）。下は銘柄の行と、仮説が未設定の銘柄。
+DB もテンプレートも触らない純粋関数。聞くとよい場面の決まりは `src/storage/ask_scenes.py` が持つ。
+"""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+
+from src.domain.gauge import Cell
+from src.storage.analysis_repo import StoredPrompt
+from src.storage.ask_scenes import AskReason, AskScene
+from src.view import format as fmt
+from src.view.hero import MAX_CELLS, HeroLine, HeroView, count_gauge
+from src.view.nav import ASK_LABEL, FrameView, Tab
+
+TITLE = ASK_LABEL
+NO_STOCK_TEXT = "解説を頼める銘柄がありません"
+ETF_TEXT = "ETF は、AI 解説の対象外です"
+ERROR_TEXT = "データを読めませんでした"
+MAX_NAMES = 3
+
+
+@dataclass(frozen=True)
+class AskStock:
+    """保有している個別株 1 つの、聞いた記録。"""
+
+    ticker: str
+    name: str
+    period_end: date | None  # 今の決算期末
+    answered: tuple[StoredPrompt, ...]  # 回答が 1 件以上ある本文
+    needs_thesis: bool  # 育成戦略なのに仮説が未設定
+
+
+@dataclass(frozen=True)
+class AskRowView:
+    ticker: str
+    name: str
+    href: str
+    is_asked: bool
+    line: str
+
+
+@dataclass(frozen=True)
+class AskPageView:
+    frame: FrameView
+    hero: HeroView
+    rows: tuple[AskRowView, ...]
+    thesis_rows: tuple[AskRowView, ...]
+    etf_text: str | None
+    empty: bool  # 聞ける銘柄が無い
+    register_href: str = "/settings/instruments/new/holding"
+
+
+def _is_asked(stock: AskStock) -> bool:
+    """今の決算（決算期末が分からなければ、いつでも）について聞いたか。"""
+    if stock.period_end is None:
+        return bool(stock.answered)
+    return any(prompt.basis_period_end == stock.period_end for prompt in stock.answered)
+
+
+def _line(stock: AskStock, scene: AskScene | None, today: date) -> str:
+    if scene is not None and scene.reason is AskReason.SIGNAL:
+        return "見直しの合図の解説が、まだありません"
+    if _is_asked(stock):
+        latest = max(prompt.basis_date for prompt in stock.answered)
+        year = "" if latest.year == today.year else f"{latest.year}年"
+        return f"{year}{fmt.month_day(latest)}の解説があります"
+    return "前の決算の解説のままです" if stock.answered else "解説が、まだありません"
+
+
+def _hero(stocks: Sequence[AskStock]) -> HeroView:
+    head = TITLE
+    if not stocks:
+        return HeroView(
+            view="close",
+            title=f"{head}　{NO_STOCK_TEXT}",
+            gauges=(count_gauge((Cell.OFF,)),),
+            symbol="－",
+            word="銘柄なし",
+            sentence=NO_STOCK_TEXT,
+            is_part=True,
+        )
+    cells = tuple(Cell.CLEAR if _is_asked(stock) else Cell.OFF for stock in stocks)
+    names = tuple(stock.ticker for stock in stocks) if len(stocks) <= MAX_NAMES else ()
+    left = [stock.ticker for stock in stocks if not _is_asked(stock)]
+    word = "解説待ち" if left else "解説済み"
+    number, label, sentence = None, None, None
+    lines: tuple[HeroLine, ...] = ()
+    if len(left) == 1:
+        number, label = left[0], "今の決算"
+    elif left:
+        number, label = str(len(left)), "銘柄"
+        lines = (HeroLine("・".join(left[:MAX_CELLS])),)
+    else:
+        sentence = "今の決算の解説は、そろっています"
+    return HeroView(
+        view="close",
+        title=f"{head}　{word}",
+        gauges=(count_gauge(cells, names=names),),
+        symbol="?" if left else "－",
+        word=word,
+        number=number,
+        number_label=label,
+        sentence=sentence,
+        lines=lines,
+        is_part=True,
+    )
+
+
+def build_ask_page(
+    stocks: Sequence[AskStock],
+    scenes: Sequence[AskScene],
+    *,
+    today: date,
+    has_etf: bool = False,
+    failed: bool = False,
+) -> AskPageView:
+    """`stocks` は ticker の順。場面のある銘柄を、場面の順で先に並べる。"""
+    scene_of = {scene.ticker: scene for scene in scenes}
+    order = {scene.ticker: index for index, scene in enumerate(scenes)}
+    ordered = sorted(stocks, key=lambda s: (order.get(s.ticker, len(order)), s.ticker))
+    rows = tuple(
+        AskRowView(
+            stock.ticker,
+            stock.name,
+            f"/holdings/{stock.ticker}/prompt",
+            _is_asked(stock),
+            _line(stock, scene_of.get(stock.ticker), today),
+        )
+        for stock in ordered
+    )
+    thesis_rows = tuple(
+        AskRowView(
+            stock.ticker,
+            stock.name,
+            f"/holdings/{stock.ticker}/thesis",
+            False,
+            "何が伸びるかを、まだ決めていません",
+        )
+        for stock in ordered
+        if stock.needs_thesis
+    )
+    hero = _hero(ordered)
+    if failed:
+        hero = HeroView(
+            view="close",
+            title=f"{TITLE}　{ERROR_TEXT}",
+            gauges=(count_gauge((Cell.WAIT,)),),
+            symbol="?",
+            word="データなし",
+            sentence=ERROR_TEXT,
+            is_part=True,
+        )
+    return AskPageView(
+        frame=FrameView(Tab.ASK, TITLE, has_hero=True),
+        hero=hero,
+        rows=rows,
+        thesis_rows=thesis_rows,
+        etf_text=ETF_TEXT if has_etf else None,
+        empty=not rows and not failed,
+    )

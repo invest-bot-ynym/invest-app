@@ -1,4 +1,4 @@
-"""変更の記録を画面用の行に整える。ホームと資料室が共有する。
+"""変更の記録を画面用の行に整える。ホームと設定が共有する。
 
 状態記号（▲ － ! ▼ ?）を付けない。5記号は状態を表す約束で、記録は状態では
 なく出来事だから。付けると記号が「変化の向き」と「出来事の存在」の二つを
@@ -9,6 +9,7 @@
 """
 
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 
 from src.analysis.segments import Segment
@@ -31,12 +32,12 @@ _FIELD_LABEL = {
     RuleField.PROTECTION_TRAILING_PCT: "利益保護（トレーリング）",
     RuleField.EARNINGS_RISK_DAYS: "決算接近の営業日数",
     RuleField.SEGMENT: "枠",
-    RuleField.ROTATION_STOP_PCT: "損切りの線",
-    RuleField.ROTATION_TRAIL_PCT: "利益を守る線",
+    RuleField.ROTATION_STOP_PCT: "損切り線",
+    RuleField.ROTATION_TRAIL_PCT: "利益保護線",
     RuleField.ROTATION_TIMEOUT_DAYS: "時間切れ",
-    RuleField.MULTIBAGGER_DRAWDOWN_PCT: "急落の知らせ",
-    RuleField.MULTIBAGGER_SHARE_INCREASE_PCT: "株式数の増加",
-    RuleField.MULTIBAGGER_VTI_LAG_YEARS: "VTI との比べ",
+    RuleField.MULTIBAGGER_DRAWDOWN_PCT: "急落線",
+    RuleField.MULTIBAGGER_SHARE_INCREASE_PCT: "株式数増加",
+    RuleField.MULTIBAGGER_VTI_LAG_YEARS: "VTI との比較",
     RuleField.THESIS_SIGNALS_ENABLED: "仮説の合図",
     RuleField.ROTATION_SURGE_PCT: "ゲージがあふれる伸び（乗換戦略）",
     RuleField.MULTIBAGGER_SURGE_PCT: "ゲージがあふれる伸び（育成戦略）",
@@ -128,12 +129,12 @@ def _value_text(field: RuleField, value: str | None) -> str:
 
 
 def build_rule_change_rows(
-    stored: tuple[StoredRuleChange, ...],
+    stored: tuple[StoredRuleChange, ...], *, today: date
 ) -> tuple[RuleChangeRowView, ...]:
     return tuple(
         RuleChangeRowView(
-            # DB の日時は naive UTC。JST の暦日へ直すのは fmt.ymd_from_utc の役割
-            date_text=fmt.ymd_from_utc(item.occurred_at),
+            # DB の日時は naive UTC。日本時間の暦日へ直して出す
+            date_text=fmt.short_day(fmt.to_jst(item.occurred_at).date(), today=today),
             target_text=item.symbol or "",
             field_label=_FIELD_LABEL[item.field],
             old_text=_value_text(item.field, item.old_value),

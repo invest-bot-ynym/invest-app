@@ -1,27 +1,95 @@
 {% extends "base.html" %}
-{% import "macros/ui.html" as ui %}
-{% block content %}
-<header class="screen-head">
-  <h1 class="screen-head__title">法廷</h1>
-  {% if view.updated_at_text %}
-  <p class="screen-head__updated num">最終更新 {{ view.updated_at_text }}</p>
-  {% endif %}
-  {#
-    「サンプルデータ」バッジはダミーデータで動かしている間だけ出す。
-    実データに切り替えたら消すこと。実データと架空データの取り違えを防ぐため。
-  #}
-  {% if view.is_sample %}
-  <p class="screen-head__sample">サンプルデータ</p>
-  {% endif %}
-</header>
-
+{% import "macros/parts.html" as part %}
+{% import "macros/hero.html" as lead %}
 {#
-  出すセクションと並び順は Python（domain/screen_state.py）が決める。
-  ここに基本状態による分岐を書かないこと。条件式が散ると、状態の組み合わせが
-  静かに壊れる。
+  ホーム（src/view/home.py の HomeView）。形は docs/design/2026-12-25-p4-parts.md の 3-1。
+  出す物は Python が決め、ここは決まった順に、渡された物だけを並べる。
 #}
-{% if view.brake_text %}
-<p data-section="brake_notice"><a class="rule-edit-link" href="/performance">{{ view.brake_text }}</a></p>
+{% block topbar_end %}
+<div class="topbar__end">{{ lead.topbar_state(view.hero) }}</div>
+{% endblock %}
+{% block hero %}{{ lead.hero(view.hero) }}{% endblock %}
+{% block sheet_kind %}{% endblock %}
+{% block content %}
+{% if view.error_items or view.last_read_text %}
+<section class="part" data-section="error_card">
+  {{ part.title("読めなかったもの") }}
+  {% for item in view.error_items %}
+  <p class="part__line">{{ item }}</p>
+  {% endfor %}
+  <p class="part__more" data-section="last_values_card">{{ view.last_read_text }}</p>
+</section>
 {% endif %}
-{% for section in view.sections %}{% include section.template %}{% endfor %}
+
+{% if view.signals %}
+<section class="part" data-section="actions_card">
+  {{ part.title("ほかの合図") }}
+  {% for item in view.signals %}
+  <a class="stock" href="{{ item.href }}">
+    {{ part.stock_top(item) }}
+    <p class="stock__line"><i class="is-alert" aria-hidden="true">!</i>{{ item.what }}</p>
+    <p class="part__more">{{ item.next_step }}</p>
+  </a>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if view.undecided or view.waiting_text %}
+<section class="part" data-section="undecided_card">
+  {{ part.title("判定待ち") }}
+  {% if view.waiting_text %}<p class="part__line">{{ view.waiting_text }}</p>
+  <p class="part__more" data-price-slot hidden></p>{% endif %}
+  {% for item in view.undecided %}{{ part.note_row(item) }}{% endfor %}
+</section>
+{% endif %}
+
+{% if view.ask %}
+<section class="part" data-section="ask_card">
+  {{ part.title("AI 解説") }}
+  {% for item in view.ask %}{{ part.note_row(item) }}{% endfor %}
+</section>
+{% endif %}
+
+{% if view.changes %}
+<section class="part" data-section="changes">
+  {{ part.title("前回比") }}
+  {% for item in view.changes.rows %}
+  <a class="stock" href="{{ item.href }}">
+    <span class="stock__top"><b class="stock__ticker">{{ item.ticker }}</b><span class="stock__name">{{ item.name }}</span><span class="stock__end">{{ part.icon("next") }}</span></span>
+    {{ part.turn(item.turn) }}
+  </a>
+  {% endfor %}
+  {% if view.changes.message %}<p class="part__more">{{ view.changes.message }}</p>{% endif %}
+</section>
+{% endif %}
+
+{% if view.holdings %}
+<section class="part" data-section="holdings">
+  {{ part.title("保有銘柄") }}
+  {% for note in view.holding_notes %}
+  <p class="part__more"><span aria-hidden="true">!</span> {{ note }}</p>
+  {% endfor %}
+  {% for item in view.holdings %}
+  <a class="stock" href="{{ item.row.href }}">
+    {{ part.stock_top(item.row) }}
+    <p class="stock__line">{% if item.row.symbol %}<i{% if item.row.is_alert %} class="is-alert"{% endif %} aria-hidden="true">{{ item.row.symbol }}</i>{% endif %}{{ item.row.word }}{% if item.row.signal_name %} <small>{{ item.row.signal_name }}</small>{% endif %}<small class="stock__tail">{{ item.segment }}</small></p>
+    {{ part.cells(item.row.cells) }}
+  </a>
+  {% endfor %}
+</section>
+{% endif %}
+
+{% if view.candidates_text or view.is_behind %}
+<section class="part">
+  {{ part.title("候補") }}
+  <div class="acts">
+    {% if view.candidates_text %}<div data-section="candidates_line">{{ part.go("/screening", "候補を見る", view.candidates_text, "list") }}</div>{% endif %}
+    {% if view.is_behind %}<div data-section="brake_notice">{{ part.go("/performance", "売買の成績", "直近の売買は VTI に負けています", "scales") }}</div>{% endif %}
+  </div>
+</section>
+{% endif %}
+
+{% if view.holdings %}
+<p class="part__more source" data-section="source_footer">株価は Twelve Data、財務は SEC のデータです{% if view.is_sample %}。すべて架空のサンプルデータです{% endif %}</p>
+{% endif %}
 {% endblock %}

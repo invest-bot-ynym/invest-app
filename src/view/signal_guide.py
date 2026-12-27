@@ -1,9 +1,11 @@
-"""合図の説明の画面 `/signals/{kind}`（作り直し② C 部 Task 12）。
+"""合図の説明の画面 `/signals/{kind}`（作り直し② C 部 Task 12。形は docs/design/2026-12-25-p4-parts.md の 3-9）。
 
-決まり・理由・外れ・試した結果の文を作る。試した結果の数字は置き場③の `guides.json` から来る。
+決まり・理由・外れ・試した結果の文と、線の合図の図を作る。試した結果の数字は置き場③の `guides.json` から来る。
 """
 
 from dataclasses import dataclass
+
+from markupsafe import Markup
 
 from src.analysis.signals import RULES_VERSION, SignalKind
 from src.domain.labels import SIGNAL_KIND_LABEL
@@ -11,8 +13,8 @@ from src.domain.signal_guides import GUIDES, SignalGuide
 from src.domain.types import Settings
 from src.market.guide_numbers import Guides, GuideTrial
 from src.view import format as fmt
-from src.view.nav import build_nav
-from src.view.sections import NavItem
+from src.view.nav import FrameView, Tab
+from src.view.sell_lines import guide_lines
 from src.view.signal_text import rule_text
 
 UNTESTED = "過去のデータでは確かめていません"
@@ -37,8 +39,9 @@ _SETTINGS_OF = {
 
 @dataclass(frozen=True)
 class SignalGuideView:
-    nav: tuple[NavItem, ...]
+    frame: FrameView
     title: str
+    figure: Markup | None  # 線の合図だけ
     rule: str
     reason: str
     miss: str
@@ -103,12 +106,14 @@ def _result_lines(
 
 
 def build_signal_guide(
-    kind: SignalKind, settings: Settings, guides: Guides | None, *, current_path: str = ""
+    kind: SignalKind, settings: Settings, guides: Guides | None
 ) -> SignalGuideView:
     guide = GUIDES[kind]
+    title = SIGNAL_KIND_LABEL[kind]
     return SignalGuideView(
-        nav=build_nav(current_path),
-        title=SIGNAL_KIND_LABEL[kind],
+        frame=FrameView(Tab.RECORDS, "合図の説明", back_href="/"),
+        title=title,
+        figure=guide_lines(kind, settings),
         rule=rule_text(kind, settings),
         reason=guide.reason,
         miss=guide.miss,

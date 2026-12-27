@@ -22,18 +22,23 @@ from src.storage.instruments_repo import (
     ticker_has_other_trades,
     update_instrument,
 )
+from src.view.inputs import input_path
 from src.view.instruments_form import (
     NAME_FIELD,
+    PART_FIELD,
     SEGMENT_FIELD,
     TICKER_FIELD,
     DeleteConfirmView,
+    EditPart,
     InstrumentInput,
     build_instrument_form,
+    merge_part,
     parse_candidate_form,
     parse_holding_form,
+    parse_part,
     values_from_stored,
 )
-from src.view.nav import build_nav
+from src.view.nav import FrameView, Tab
 
 router = APIRouter()
 
@@ -141,7 +146,8 @@ async def _create_from_form(
         review_conditions=parsed.review_conditions,
         exit_reasons=parsed.exit_reasons,
     )
-    return RedirectResponse(url="/settings?created=1", status_code=303)
+    # 登録の後は、その銘柄の入力の画面へ（まだの欄がそこで分かる）
+    return RedirectResponse(url=input_path(parsed.ticker, "created"), status_code=303)
 
 
 @router.post("/settings/instruments/new/holding")
@@ -201,28 +207,32 @@ def _form_config_for(stored: StoredInstrument) -> _FormConfig:
     )
 
 
-class _PositionLinks(TypedDict, total=False):
-    sold_path: str
-    segment_path: str
-    hold_path: str
-    undo_sold: tuple[str, int]
-
-
-def _position_links(session: Session, stored: StoredInstrument) -> _PositionLinks:
-    """編集の画面に置く、操作への入口。"""
-    if stored.status is InstrumentStatus.HOLDING:
-        return _PositionLinks(
-            sold_path=f"/holdings/{stored.ticker}/sold",
-            segment_path=f"/holdings/{stored.ticker}/segment",
-        )
-    links = _PositionLinks(hold_path=f"/settings/instruments/{stored.id}/hold")
-    trade = positions_repo.undoable_trade(session, stored)
-    if trade is not None:
-        links["undo_sold"] = (
-            f"/settings/instruments/{stored.id}/undo-sold",
-            trade.position_no,
-        )
-    return links
+def _edit_page(
+    request: Request,
+    stored: StoredInstrument,
+    values: Mapping[str, str],
+    *,
+    part: EditPart | None,
+    errors: Mapping[str, str] | None = None,
+) -> HTMLResponse:
+    """編集フォーム。`part` があれば、その欄だけを出す（入力の画面の 1 行から来たとき）。"""
+    view = build_instrument_form(
+        **_form_config_for(stored),
+        values=values,
+        errors=errors,
+        locked_segment=_locked_segment(stored),
+        show_reason=True,
+        entry_price_source=stored.entry_price_source,
+        part=part,
+        stored=stored,
+        back_href=input_path(stored.ticker),
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="instruments_form.html",
+        context={"view": view},
+        status_code=400 if errors else 200,
+    )
 
 
 def _stored_or_404(session: Session, instrument_id: int) -> StoredInstrument:
@@ -240,21 +250,8 @@ def edit_instrument(
 ) -> HTMLResponse:
     """編集フォーム。未知の id は 404（instruments 仕様 3-3）。"""
     stored = _stored_or_404(session, instrument_id)
-    return templates.TemplateResponse(
-        request=request,
-        name="instruments_form.html",
-        context={
-            "view": build_instrument_form(
-                **_form_config_for(stored),
-                values=values_from_stored(stored),
-                locked_segment=_locked_segment(stored),
-                delete_path=f"/settings/instruments/{stored.id}/delete",
-                show_reason=True,
-                entry_price_source=stored.entry_price_source,
-                **_position_links(session, stored),
-            )
-        },
-    )
+    part = parse_part(request.query_params.get(PART_FIELD), stored)
+    return _edit_page(request, stored, values_from_stored(stored), part=part)
 
 
 @router.post("/settings/instruments/{instrument_id}/edit")
@@ -264,9 +261,10 @@ async def edit_instrument_save(
     session: Session = Depends(get_db_session),
 ) -> Response:
     stored = _stored_or_404(session, instrument_id)
-    config = _form_config_for(stored)
     form = await request.form()
-    raw = {key: str(value) for key, value in form.items()}
+    sent = {key: str(value) for key, value in form.items()}
+    part = parse_part(sent.get(PART_FIELD), stored)
+    raw = merge_part(sent, stored, part)
     # 保有は今の保存値を渡す（買った日が空の銘柄・買値の出どころで必須の当て方が変わる）
     parsed, errors = (
         parse_holding_form(raw, existing=stored)
@@ -286,23 +284,7 @@ async def edit_instrument_save(
         errors = {**errors, TICKER_FIELD: "このティッカーには売った記録があるので、変えられません"}
         parsed = None
     if parsed is None:
-        return templates.TemplateResponse(
-            request=request,
-            name="instruments_form.html",
-            context={
-                "view": build_instrument_form(
-                    **config,
-                    values=raw,
-                    errors=errors,
-                    locked_segment=_locked_segment(stored),
-                    delete_path=f"/settings/instruments/{stored.id}/delete",
-                    show_reason=True,
-                    entry_price_source=stored.entry_price_source,
-                    **_position_links(session, stored),
-                )
-            },
-            status_code=400,
-        )
+        return _edit_page(request, stored, raw, part=part, errors=errors)
     update_instrument(
         session,
         stored.id,
@@ -319,7 +301,7 @@ async def edit_instrument_save(
         review_conditions=parsed.review_conditions,
         exit_reasons=parsed.exit_reasons,
     )
-    return RedirectResponse(url="/settings?updated=1", status_code=303)
+    return RedirectResponse(url=input_path(parsed.ticker, "updated"), status_code=303)
 
 
 @router.get("/settings/instruments/{instrument_id}/delete", response_class=HTMLResponse)
@@ -335,11 +317,16 @@ def delete_instrument_confirm(
         name="instruments_delete.html",
         context={
             "view": DeleteConfirmView(
-                nav=build_nav("/settings"),
+                frame=FrameView(
+                    Tab.SETTINGS,
+                    stored.name,
+                    back_href=input_path(stored.ticker),
+                    ticker=stored.ticker,
+                ),
                 ticker=stored.ticker,
                 name=stored.name,
                 action=f"/settings/instruments/{stored.id}/delete",
-                cancel_path=f"/settings/instruments/{stored.id}/edit",
+                cancel_path=input_path(stored.ticker),
             )
         },
     )

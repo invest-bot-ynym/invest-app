@@ -4,7 +4,7 @@
 回答は `(prompt_id, ai_service)` で 1 行ずつ持ち、貼り直しは上書きする。切り出しと照合は `src/ai/` が行い、
 ここは済んだ値をそのまま保存する。日時は naive UTC。commit はこの層が行う。
 
-前の形（`policy_version` が NULL）の行は、検証記録で読むだけ。
+前の形（`policy_version` が NULL）の行は、記録の画面で読むだけ。
 """
 
 import hashlib
@@ -424,7 +424,7 @@ def has_earlier_answer(
 
 
 def has_old_answers(session: Session, instrument_id: int) -> bool:
-    """前の形の回答が残っているか（検証記録への案内に使う）。"""
+    """前の形の回答が残っているか（記録の画面への案内に使う）。"""
     found = session.scalar(
         select(AnalysisPrompt.id)
         .where(
@@ -438,7 +438,7 @@ def has_old_answers(session: Session, instrument_id: int) -> bool:
 
 
 def answered_prompts(session: Session) -> tuple[StoredPrompt, ...]:
-    """回答が 1 件以上ある本文の全部・新しい順（検証記録）。
+    """回答が 1 件以上ある本文の全部・新しい順（記録の画面）。
 
     仮説の下書きは論点の見比べではないので出さない（「仮説を作る」の画面で読む）。
     """

@@ -1,43 +1,42 @@
 {#
-  検証記録の1件（閉じたままで見える見比べ ＋ 開いて社ごとの要点と原文）。
-  開閉は HTML 標準の <details>（JSゼロ）。行にリンクは付けない。
+  記録の画面の 1 件（閉じたままで記号・種類・日付と見比べ、社の灯。開くと社ごとの要点と原文）。
+  開閉は HTML 標準の <details>（JS ゼロ）。行にリンクは付けない。
 #}
+{% import "macros/parts.html" as part %}
 {% for row in rows %}
-<details class="card history-row" data-row="{{ row.ticker }}-{{ row.date_text }}">
-  <summary class="history-row__summary">
-    <span class="history-row__line">
-      <span class="history-row__head">
-        <span class="history-row__ticker num">{{ row.ticker }}</span>
-        <span class="history-row__name">{{ row.name }}</span>
+<details class="open record" data-row="{{ row.row_id }}">
+  <summary>
+    <span class="record__body">
+      <span class="record__top">
+        <span class="record__ticker">{{ row.ticker }}</span>
+        <span class="record__kind">{{ row.kind_text }}</span>
+        <span class="record__date">{{ row.date_text }}</span>
       </span>
-      <span class="history-row__date num">{{ row.date_text }}</span>
-    </span>
-    <span class="history-row__line">
-      <span class="history-row__kind">{{ row.kind_text }}</span>
-      <span class="history-row__toggle" aria-hidden="true">
-        <span class="history-row__toggle-closed">▸ 詳細</span>
-        <span class="history-row__toggle-open">▾ 詳細</span>
-      </span>
-    </span>
-    {% for text in row.lines %}
-    <span class="history-row__change">{{ text }}</span>
-    {% endfor %}
-  </summary>
-  <div class="history-row__detail">
-    {% for answer in row.answers %}
-    <p class="history-row__abstract">
-      <span class="history-row__abstract-label">{{ answer.ai_label }}</span>
-      {{ answer.gist_text }}
-    </p>
-    {% endfor %}
-    <details>
-      <summary class="sub">原文</summary>
-      {% for answer in row.answers %}
-      <p class="history-row__abstract-label">{{ answer.ai_label }}</p>
-      <p class="history-row__abstract history-row__raw">{{ answer.raw_text }}</p>
+      {% for text in row.lines %}
+      <span class="record__line">{{ text }}</span>
       {% endfor %}
+      <span class="record__lamps">
+        {% for lamp in row.lamps %}
+        <span class="record__lamp" data-cell="{{ lamp.cell }}">{{ part.cells([lamp.cell], "lamp") }}<span>{{ lamp.name }}{% if lamp.note %} <small>{{ lamp.note }}</small>{% endif %}</span></span>
+        {% endfor %}
+      </span>
+    </span>
+  </summary>
+  <div class="record__detail">
+    {% for answer in row.answers %}
+    <p class="record__who">{{ answer.ai_label }}</p>
+    <p class="record__gist">{{ answer.gist_text }}</p>
+    {% endfor %}
+    <details class="open record__raw">
+      <summary>原文</summary>
+      <div>
+        {% for answer in row.answers %}
+        <p class="record__who">{{ answer.ai_label }}</p>
+        <p class="part__more is-kept">{{ answer.raw_text }}</p>
+        {% endfor %}
+      </div>
     </details>
-    <p class="history-row__source sub">{{ row.source_text }}</p>
+    <p class="part__more">{{ row.source_text }}</p>
   </div>
 </details>
 {% endfor %}

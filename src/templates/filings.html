@@ -1,123 +1,125 @@
 {% extends "base.html" %}
-{% import "macros/ui.html" as ui %}
+{% import "macros/parts.html" as part %}
 {#
-  「資料を読む」`/holdings/{ticker}/filings`（src/view/filings_page.py の FilingsPageView）。
-  登録してある銘柄（持っている銘柄と候補）に使う。JS はコピーのボタン（copy_prompt.js）と
-  「貼り付けて保存」（paste_answer.js）だけで、無くても欄の文と手動の欄で同じことができる。
+  「決算の資料」`/holdings/{ticker}/filings`（src/view/filings_page.py の FilingsPageView）。
+  登録してある銘柄（持っている銘柄と候補）に使う。手順は 書類 → Gemini に入れる → 質問と答え。
+  JS はコピーのボタン（copy_prompt.js）と「答えを保存する」（paste_answer.js）だけで、
+  無くても欄の文と手で貼る欄で同じことができる。
 #}
-{% block title %}{{ view.ticker }} 資料を読む{% endblock %}
+{% block title %}{{ view.ticker }} 決算の資料{% endblock %}
+{% block sheet_kind %} sheet--place{% endblock %}
 {% block content %}
-<header class="screen-head" data-section="filings_header">
-  <h1 class="screen-head__title">{{ view.ticker }} <span class="sub">資料を読む</span></h1>
-  <p class="sub">{{ view.name }}</p>
-  <p><a class="prompt-back" href="{{ view.back_href }}">◂ 銘柄の画面へ戻る</a></p>
-</header>
+{{ part.opening("決算の資料", "Gemini に読ませて、答えをメモに残します") }}
 
-{% if view.saved_text %}
-<p class="saved-note" role="status" data-section="saved_note">{{ view.saved_text }}</p>
-{% endif %}
+{{ part.saved(view.saved_text) }}
 
 {% if view.etf_text %}
-<section class="section" data-section="filings_etf">
-  <p class="note">{{ view.etf_text }}</p>
+<section class="part" data-section="filings_etf">
+  <p class="part__line">{{ view.etf_text }}</p>
 </section>
 {% else %}
-<section class="section" data-section="filings_steps">
-  {{ ui.section_head("使い方", "", "", "STEPS") }}
-  <ol class="prompt-steps">
-    <li>URL をコピーして、Gemini Notebook に入れます</li>
-    <li>質問をコピーして、Notebook に聞きます</li>
-    <li>答えをコピーして、ここに貼ります</li>
-  </ol>
-</section>
+<div class="steps" data-steps data-section="filings_steps">
+  <section class="step{% if view.selected %} is-done{% else %} is-now{% endif %}" data-step="1" data-section="filings_documents">
+    <b class="step__no" aria-hidden="true">1</b>
+    <h2 class="step__title">書類</h2>
+    {% if view.empty_text %}
+    <p>{{ view.empty_text }}</p>
+    {% else %}
+    <ul class="step__rows">
+      {% for d in view.documents %}
+      <li>
+        <a class="goes doc-row" href="{{ d.href }}"{% if d.is_selected %} aria-current="true"{% endif %}>
+          {{ part.lamp(d.is_selected) }}
+          <span class="goes__text"><b>{{ d.label }}</b><small>{{ d.filed_text }}{% if d.detail %}・{{ d.detail }}{% endif %}</small></span>
+          {% if d.is_selected %}<span class="goes__end"><span aria-hidden="true">✓</span><span class="sr-only">選んでいます</span></span>{% endif %}
+          {{ part.icon("next") }}
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
 
-<section class="section" data-section="filings_documents">
-  {{ ui.section_head("書類", "", "", "FILINGS") }}
-  {% if view.empty_text %}
-  <p class="note">{{ view.empty_text }}</p>
-  {% else %}
-  <ul class="prompt-services">
-    {% for d in view.documents %}
-    <li>
-      <a href="{{ d.href }}"{% if d.is_selected %} aria-current="true"{% endif %}>{{ d.label }}{% if d.detail %}　{{ d.detail }}{% endif %}{% if d.is_selected %}（選んでいます）{% endif %}</a>
-    </li>
+  {% if view.selected %}
+  <section class="step is-now" data-step="2" data-section="filings_url">
+    <b class="step__no" aria-hidden="true">2</b>
+    <h2 class="step__title">Gemini に入れる</h2>
+    <p>{{ view.selected.label }}</p>
+    <button class="act step-go" type="button" data-copy-target="filing-url" data-copy-result="filing-url-result" data-step-done="2">
+      {{ part.icon("copy") }}<span class="act__text">URL をコピーする</span></button>
+    <p class="prompt-copy__result" id="filing-url-result" aria-live="polite"></p>
+    <ul class="step__rows">
+      <li><a class="goes" href="https://notebook.google.com/" target="_blank" rel="noopener"><span class="goes__text"><b>Gemini Notebook を開く</b></span>{{ part.icon("out") }}</a></li>
+      <li><a class="goes" href="{{ view.selected.index_url }}" target="_blank" rel="noopener"><span class="goes__text"><b>書類の一覧を開く</b></span>{{ part.icon("out") }}</a></li>
+    </ul>
+    <details class="open">
+      <summary>URL が入らないとき</summary>
+      <p class="part__more">書類の一覧から本文を開き、PDF に印刷して入れます</p>
+      <textarea class="prompt-text" readonly id="filing-url" rows="3" aria-label="Notebook に入れる URL">{{ view.selected.source_url }}</textarea>
+    </details>
+  </section>
+
+  <section class="step" data-step="3" data-section="filings_questions">
+    <b class="step__no" aria-hidden="true">3</b>
+    <h2 class="step__title">質問と答え</h2>
+    <p>Gemini に聞いて、答えを保存します</p>
+    {% for q in view.questions %}
+    <details class="open" id="question-{{ q.key }}" data-section="question_{{ q.key }}"{% if q.error_text %} open{% endif %}>
+      <summary>{{ q.text }}{% if q.saved_text %}<small>✓</small>{% endif %}</summary>
+      {% if q.saved_text %}<p class="part__more" data-section="saved_{{ q.key }}">{{ q.saved_text }}</p>{% endif %}
+      <button class="act" type="button" data-copy-target="copy-question-{{ q.key }}" data-copy-result="copy-question-{{ q.key }}-result">
+        {{ part.icon("copy") }}<span class="act__text">質問をコピーする</span></button>
+      <p class="prompt-copy__result" id="copy-question-{{ q.key }}-result" aria-live="polite"></p>
+      <textarea class="prompt-text" readonly id="copy-question-{{ q.key }}" rows="5" aria-label="Notebook に聞く質問">{{ q.copy_text }}</textarea>
+      <form method="post" action="{{ view.memo_action }}">
+        <input type="hidden" name="form" value="{{ view.selected.form }}" />
+        <input type="hidden" name="filed" value="{{ view.selected.filed }}" />
+        <input type="hidden" name="accn" value="{{ view.selected.accn }}" />
+        <input type="hidden" name="question_key" value="{{ q.key }}" />
+        <button class="act" type="button" data-paste-target="memo-text-{{ q.key }}" data-paste-result="paste-result-{{ q.key }}">
+          {{ part.icon("paste") }}<span class="act__text">答えを保存する</span></button>
+        <p class="prompt-copy__result" id="paste-result-{{ q.key }}" aria-live="polite"></p>
+        <textarea class="answer__text" id="memo-text-{{ q.key }}" name="memo_text" rows="8" aria-label="答えを貼る欄" placeholder="長押しで貼る">{{ q.memo_text }}</textarea>
+        <p class="write__help">自分の売買のことは書かないでください</p>
+        <p class="write__help">この答えは、AI に渡す文にそのまま入ります</p>
+        <div class="write">
+          <label for="place-{{ q.key }}">参照した箇所（任意）</label>
+          <div class="write__box"><input id="place-{{ q.key }}" name="place" type="text" value="{{ q.place }}" /></div>
+        </div>
+        {{ part.wrong(q.error_text) }}
+        <button class="act" type="submit">{{ part.icon("save") }}<span class="act__text">欄の文を保存する</span></button>
+      </form>
+    </details>
     {% endfor %}
-  </ul>
+  </section>
   {% endif %}
-</section>
+</div>
 
-{% if view.selected %}
-<section class="section" data-section="filings_url">
-  {{ ui.section_head("選んだ書類の URL", "", "", "URL") }}
-  <p class="sub">{{ view.selected.label }}</p>
-  <button class="btn btn--primary" type="button" data-copy-target="filing-url" data-copy-result="filing-url-result">URL をコピー</button>
-  <p class="prompt-copy__result sub" id="filing-url-result" aria-live="polite"></p>
-  <textarea class="prompt-text" readonly id="filing-url" rows="3" aria-label="Notebook に入れる URL">{{ view.selected.source_url }}</textarea>
-  <ul class="prompt-services">
-    <li><a href="https://notebook.google.com/" target="_blank" rel="noopener">Gemini Notebook を開く</a></li>
-    <li><a href="{{ view.selected.index_url }}" target="_blank" rel="noopener">書類の一覧の頁</a></li>
-  </ul>
-  <p class="note">入らないときは、この頁から本体を開いて PDF に印刷して入れます</p>
-</section>
-
-<section class="section" data-section="filings_questions">
-  {{ ui.section_head("質問", "", "", "QUESTIONS") }}
-  {% for q in view.questions %}
-  <div class="prompt-answer" id="question-{{ q.key }}" data-section="question_{{ q.key }}">
-    <h3 class="prompt-answer__title">{{ q.text }}</h3>
-    {% if q.saved_text %}<p class="sub" data-section="saved_{{ q.key }}">{{ q.saved_text }}</p>{% endif %}
-    <button class="btn btn--primary" type="button" data-copy-target="copy-question-{{ q.key }}" data-copy-result="copy-question-{{ q.key }}-result">質問をコピー</button>
-    <p class="prompt-copy__result sub" id="copy-question-{{ q.key }}-result" aria-live="polite"></p>
-    <textarea class="prompt-text" readonly id="copy-question-{{ q.key }}" rows="5" aria-label="Notebook に聞く質問">{{ q.copy_text }}</textarea>
-    <form method="post" action="{{ view.memo_action }}">
-      <input type="hidden" name="form" value="{{ view.selected.form }}" />
-      <input type="hidden" name="filed" value="{{ view.selected.filed }}" />
-      <input type="hidden" name="accn" value="{{ view.selected.accn }}" />
-      <input type="hidden" name="question_key" value="{{ q.key }}" />
-      <button
-        class="btn btn--primary"
-        type="button"
-        data-paste-target="memo-text-{{ q.key }}"
-        data-paste-result="paste-result-{{ q.key }}"
-      >貼り付けて保存</button>
-      <p class="prompt-copy__result sub" id="paste-result-{{ q.key }}" aria-live="polite"></p>
-      <textarea class="prompt-answer__textarea" id="memo-text-{{ q.key }}" name="memo_text" rows="8" aria-label="答えを貼る欄">{{ q.memo_text }}</textarea>
-      <p class="sub">Gemini Notebook の答えを貼る欄です。自分の売買のことは書かないでください。AI へ渡す本文にそのまま載ります</p>
-      <div class="form-field">
-        <label class="form-field__label" for="place-{{ q.key }}">参照した箇所（任意）</label>
-        <input class="form-field__input" id="place-{{ q.key }}" name="place" type="text" value="{{ q.place }}" />
-      </div>
-      {% if q.error_text %}
-      <p class="form-field__error"><span aria-hidden="true">!</span> {{ q.error_text }}</p>
-      {% endif %}
-      <button class="btn btn--outline" type="submit">欄の文を保存する</button>
-    </form>
-  </div>
-  {% endfor %}
-</section>
-{% endif %}
-
-<section class="section" id="memos" data-section="filings_memos">
-  {{ ui.section_head("資料メモ（Gemini Notebook の答え。確かめていません）", "", "", "MEMOS") }}
+<section class="part" id="memos" data-section="filings_memos">
+  {{ part.title("メモ") }}
+  <p class="part__more">Gemini Notebook の答えです。確かめていません</p>
   {% if not view.memos %}
-  <p class="note">まだありません</p>
+  <p class="part__line">まだありません</p>
   {% endif %}
   {% for m in view.memos %}
-  <div class="prompt-answer" data-section="memo">
-    <h3 class="prompt-answer__title">{{ m.title }}</h3>
-    <p class="sub">{{ m.question }}</p>
-    <p class="ai-readings__text">{{ m.text }}</p>
+  <div class="memo" data-section="memo">
+    <h3 class="memo__name">{{ m.title }}</h3>
+    <p class="part__more">{{ m.question }}</p>
+    <p class="part__line is-kept">{{ m.text }}</p>
     {% if m.place %}
-    <p class="sub ai-readings__text">参照した箇所: {{ m.place }}</p>
+    <p class="part__more">参照した箇所: {{ m.place }}</p>
     {% endif %}
-    <p class="sub">{{ m.use_text }}{% if m.next_text %}（{{ m.next_text }}）{% endif %}</p>
-    <form method="post" action="{{ m.use_action }}">
+    <p class="part__more">{{ m.use_text }}{% if m.next_text %}（{{ m.next_text }}）{% endif %}</p>
+    <form class="acts" method="post" action="{{ m.use_action }}">
       <input type="hidden" name="use" value="{{ m.use_value }}" />
-      <button class="btn btn--outline" type="submit">{{ m.use_button }}</button>
+      <button class="act" type="submit">{{ part.icon("ask") }}<span class="act__text">{{ m.use_button }}</span></button>
     </form>
-    <form method="post" action="{{ m.delete_action }}">
-      <button class="btn btn--outline" type="submit">消す</button>
-    </form>
+    <details class="open">
+      <summary>消す</summary>
+      <form method="post" action="{{ m.delete_action }}">
+        <button class="act" type="submit">{{ part.icon("trash") }}<span class="act__text">このメモを消す<small>元に戻せません</small></span></button>
+      </form>
+    </details>
   </div>
   {% endfor %}
 </section>
