@@ -1,11 +1,13 @@
 {% import "macros/ui.html" as ui %}
 {#
   保有銘柄カード（HOME_SCREEN.md 8章）。背表紙（.holding-card__spine）と区分チップ
-  （ui.segment_chip）は運用区分の色（長期保有＝core／戦略運用＝satellite）。総合状態バッジには
+  （ui.segment_chip）は枠の色（長期保有＝core／乗換戦略＝rotation／育成戦略＝multibagger。
+  乗換と育成は同じ紺青で、文字で区別する）。総合状態バッジには
   Python 側で「総合：」が前置済みなので、ここでは組み立てない。
 #}
 <section class="section holdings" data-section="holdings">
   {{ ui.section_head("保有銘柄", view.holdings|length ~ " 銘柄", "", "EXHIBIT") }}
+  {% with industry_lines = view.industry_lines %}{% include "partials/industry_notes.html" %}{% endwith %}
 
   {% for group in view.holding_groups %}
   <div class="holding-group">
@@ -14,9 +16,12 @@
     <span class="holding-group__rule" aria-hidden="true"></span>
     <span class="holding-group__note">{{ group.note }}</span>
   </div>
+  {% if group.notice %}
+  <p class="sub">{{ group.notice }}</p>
+  {% endif %}
 
   {% for holding in group.cards %}
-  <article class="card holding-card holding-card--{{ holding.classification_token }}">
+  <article class="card holding-card holding-card--{{ holding.segment_token }}">
     <span class="holding-card__spine" aria-hidden="true"></span>
     <div class="holding-card__top">
       <div>
@@ -29,13 +34,13 @@
       </span>
     </div>
     <div class="holding-card__top2">
-      {{ ui.segment_chip(holding.classification_token, holding.category_label) }}
+      {{ ui.segment_chip(holding.segment_token, holding.category_label) }}
       {{ ui.row_value(holding.entry_price) }}
     </div>
 
     <div class="holding-card__row2">
       {{ ui.status_badge(holding.overall) }}
-      <span class="sub">{{ holding.alert_count_text }}</span>
+      <span class="sub">{{ holding.basis_text }}</span>
       {{ ui.row_value(holding.entry_date) }}
     </div>
 

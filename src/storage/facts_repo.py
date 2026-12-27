@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
-from src.storage.models import FinancialFact
+from src.storage.models import AnalysisFact, FinancialFact
 
 _IDENTITY = (
     FinancialFact.cik,
@@ -226,6 +226,99 @@ def add_facts(
         new_count=len(rows),
         skipped_count=len(facts) - len(rows),
         conflicts=tuple(conflicts),
+    )
+
+
+@dataclass(frozen=True, kw_only=True)
+class AnalysisFactInput(FactInput):
+    """`add_analysis_facts` が受ける 1 行。`FactInput` に、提出日（companyfacts の `filed`）と様式を足したもの。"""
+
+    filed: date
+    form: str
+
+
+_ANALYSIS_IDENTITY = (
+    AnalysisFact.cik,
+    AnalysisFact.taxonomy,
+    AnalysisFact.tag,
+    AnalysisFact.unit,
+    AnalysisFact.end,
+    AnalysisFact.qtrs,
+    AnalysisFact.accn,
+)  # ⚠ 一意制約 `uq_analysis_facts_identity` と同じ並び。`_key` とも同じ
+
+
+def _existing_analysis_values(
+    session: Session, keys: set[_Key]
+) -> dict[_Key, tuple[int, int]]:
+    """`analysis_facts` に既にあるキーと値（val, scale）。バインド変数の上限を超えないよう分割して問い合わせる。"""
+    found: dict[_Key, tuple[int, int]] = {}
+    ordered = list(keys)
+    for start in range(0, len(ordered), _CHUNK_SIZE):
+        chunk = ordered[start : start + _CHUNK_SIZE]
+        rows = session.execute(
+            select(*_ANALYSIS_IDENTITY, AnalysisFact.val, AnalysisFact.scale).where(
+                tuple_(*_ANALYSIS_IDENTITY).in_(chunk)
+            )
+        ).all()
+        for row in rows:
+            found[tuple(row[: len(_ANALYSIS_IDENTITY)])] = (row[-2], row[-1])
+    return found
+
+
+def add_analysis_facts(
+    session: Session,
+    facts: tuple[AnalysisFactInput, ...],
+    *,
+    now: datetime | None = None,
+    commit: bool = True,
+) -> AddFactsResult:
+    """`analysis_facts` に入れる。`add_facts` と同じ規則（既にある事実は飛ばす・投入の中の重複は 1 件に畳む・
+    同じ鍵で値が違うものは入れずに `conflicts` に出す）。`commit=False` なら flush まで。
+    """
+    if not facts:
+        return AddFactsResult(new_count=0, skipped_count=0)
+
+    existing = _existing_analysis_values(session, {_key(fact) for fact in facts})
+    stamp = _now_naive_utc(now)
+    seen: dict[_Key, tuple[int, int]] = {}
+    rows: list[AnalysisFact] = []
+    conflicts: list[FactConflict] = []
+
+    def _conflict(fact: AnalysisFactInput, stored: tuple[int, int]) -> FactConflict:
+        return FactConflict(
+            cik=fact.cik, taxonomy=fact.taxonomy, tag=fact.tag, unit=fact.unit, end=fact.end,
+            qtrs=fact.qtrs, accn=fact.accn, stored_val=stored[0], stored_scale=stored[1],
+            incoming_val=fact.val, incoming_scale=fact.scale,
+        )  # fmt: skip
+
+    for fact in facts:
+        key = _key(fact)
+        incoming = (fact.val, fact.scale)
+        if key in seen:
+            if seen[key] != incoming:
+                conflicts.append(_conflict(fact, seen[key]))
+            continue
+        if key in existing:
+            if existing[key] != incoming:
+                conflicts.append(_conflict(fact, existing[key]))
+            seen[key] = incoming
+            continue
+        seen[key] = incoming
+        rows.append(
+            AnalysisFact(
+                cik=fact.cik, taxonomy=fact.taxonomy, tag=fact.tag, unit=fact.unit, start=fact.start,
+                end=fact.end, qtrs=fact.qtrs, val=fact.val, scale=fact.scale, accn=fact.accn,
+                fetched_at=stamp, filed=fact.filed, form=fact.form,
+            )  # fmt: skip
+        )
+    session.add_all(rows)
+    if commit:
+        session.commit()
+    else:
+        session.flush()
+    return AddFactsResult(
+        new_count=len(rows), skipped_count=len(facts) - len(rows), conflicts=tuple(conflicts)
     )
 
 

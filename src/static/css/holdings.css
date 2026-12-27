@@ -127,44 +127,37 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* 銘柄詳細の見出し下の「AI に聞く ▸」。タップしやすい高さを取る */
+/* 「AI に聞く ▸」「仮説を作る ▸」などの行き先。タップしやすい高さを取る */
 .prompt-link {
   display: inline-flex;
   align-items: center;
   min-height: var(--tap-min);
+  color: var(--gold);
 }
 
-/* AI の見立て（4b。partials/ai_opinions_block.html）。AI の意見は原文の改行を保つ */
-.ai-opinions__split {
+/* AI の読み（partials/ai_readings_block.html）。AI の文は原文の改行を保つ */
+.ai-readings__split {
   margin: 8px 0 0;
 }
-.ai-opinions__meta {
-  margin: 4px 0 0;
+.ai-readings__meta {
+  margin: 4px 0 8px;
   font-size: 13px;
 }
-.ai-opinions__list {
-  margin: 12px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.ai-opinions__item + .ai-opinions__item {
-  margin-top: 12px;
-}
-.ai-opinions__head {
+.ai-readings__head {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   margin: 0;
 }
-.ai-opinions__label {
+.ai-readings__label {
   font-weight: 700;
 }
-.ai-opinions__sub {
+.ai-readings__sub {
   margin: 12px 0 0;
   font-size: 13px;
 }
-.ai-opinions__text {
+.ai-readings__text {
   margin: 4px 0 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

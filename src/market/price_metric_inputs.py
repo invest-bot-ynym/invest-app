@@ -3,11 +3,11 @@
 ⚠ 保存しない（3c-3・3c-4 と同じ。原値から毎回同じ値が出る純粋な計算）。
 ⚠ 0〜100 への変換はしない（`prepare_price_metric` の担当）。
 ⚠ 価格 run が無い・完了していない・SPY が無いときも `ValueError` を外へ伝播させず、
-`missing_reason` に理由を残してスコア run 自体は止めない（F5）。
+`missing_reason` に理由を残して呼ぶ側は止めない（F5）。
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from fractions import Fraction
 
@@ -30,7 +30,6 @@ from src.scoring.price_metrics import (
     trend_pct,
     volume_confirm_pct,
 )
-from src.scoring.red_flags import RedFlagOutcome
 from src.scoring.values import Available, Datum, Missing, MissingKind
 
 __all__ = ["PRICE_METRICS", "PriceMetricSnapshot", "load_price_metrics"]
@@ -61,30 +60,18 @@ def _metrics_from(tech: TechnicalInputs, val: ValuationInputs) -> dict[str, Datu
     }
 
 
-def _trend_break_outcome(collapse: bool | None) -> RedFlagOutcome:
-    if collapse is True:
-        return RedFlagOutcome.TRIGGERED
-    if collapse is False:
-        return RedFlagOutcome.NOT_TRIGGERED
-    return RedFlagOutcome.UNDETERMINED
-
-
 @dataclass(frozen=True)
 class PriceMetricSnapshot:
-    """スコア run 1回分の、株価由来8指標のスナップショット（計画 Task 5）。
+    """価格 run 1回分の、株価由来8指標のスナップショット（計画 Task 5）。
 
     `price_run_id` / `evaluation_date` は価格 run が無い・完了していないときは
-    `None`（`missing_reason` に理由が入る。スコア run 自体は止めない）。
+    `None`（`missing_reason` に理由が入る）。
     """
 
     price_run_id: int | None
     evaluation_date: date | None
     by_security: Mapping[int, Mapping[str, Datum[Fraction]]]
     missing_reason: str
-    # `ROTATION_TREND_BREAK`（6-4章・9-3章。計画 Task 5）。居ない銘柄・価格 run
-    # 無し・`TechnicalUnavailable` はキーを持たない（`trend_break_for` が
-    # `UNDETERMINED` を返す）。
-    trend_break: Mapping[int, RedFlagOutcome] = field(default_factory=dict)
 
     def metrics_for(self, security_id: int) -> Mapping[str, Datum[Fraction]]:
         """居ない銘柄・算出しなかった銘柄は8指標とも `? データ不足`（F5）。"""
@@ -93,10 +80,6 @@ class PriceMetricSnapshot:
             return metrics
         return _all_missing(self.missing_reason or REASON_NOT_IN_RUN)
 
-    def trend_break_for(self, security_id: int) -> RedFlagOutcome:
-        """`ROTATION_TREND_BREAK` の判定結果（9-3章）。居ない銘柄は `UNDETERMINED`。"""
-        return self.trend_break.get(security_id, RedFlagOutcome.UNDETERMINED)
-
 
 def load_price_metrics(session: Session, *, security_id: int | None = None) -> PriceMetricSnapshot:
     """最新の価格 run から、銘柄ごとに8指標の `Datum` を組む（計画 Task 5）。
@@ -104,7 +87,7 @@ def load_price_metrics(session: Session, *, security_id: int | None = None) -> P
     `technical_inputs_for_latest_run` と `valuation_inputs_for_latest_run` を呼ぶ
     （3c-3 の計算を2回しないよう、計算済みの `TechnicalRun` を後者へ渡す）。
     `security_id` を渡すとその銘柄だけ計算する（プロンプト画面。C1 Task 0）。
-    スコア run は全銘柄が要るので渡さない。
+    渡さなければ全選定行。
     `ValueError`（価格 run が無い・完了していない・SPY が無い）は捕まえて
     `price_run_id=None`・`missing_reason=str(exc)` にする（F5）。
     """
@@ -117,7 +100,6 @@ def load_price_metrics(session: Session, *, security_id: int | None = None) -> P
         )
 
     by_security: dict[int, Mapping[str, Datum[Fraction]]] = {}
-    trend_break: dict[int, RedFlagOutcome] = {}
     for tech, val in zip(technical.results, valuation.results, strict=True):
         if isinstance(tech, TechnicalUnavailable):
             security_id = tech.security_id
@@ -130,13 +112,10 @@ def load_price_metrics(session: Session, *, security_id: int | None = None) -> P
             metrics = _metrics_from(tech, val)
         if security_id is not None:
             by_security[security_id] = metrics
-            if not isinstance(tech, TechnicalUnavailable):
-                trend_break[security_id] = _trend_break_outcome(tech.long_trend_collapse)
 
     return PriceMetricSnapshot(
         price_run_id=technical.price_run_id,
         evaluation_date=technical.evaluation_date,
         by_security=by_security,
         missing_reason="",
-        trend_break=trend_break,
     )

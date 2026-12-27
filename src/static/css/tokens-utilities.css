@@ -6,7 +6,7 @@
    同じ強さにするために付ける（見た目を 1px も変えないため）。
    このファイルは base.html で、ほかの CSS より後に読む。
 
-   区分色（core / satellite）は塗り専用なので .fg- は作らない
+   区分色（core / rotation / multibagger）は塗り専用なので .fg- は作らない
    （tests/test_css_tokens.py の test_segment_colors_are_never_used_as_text）。
    名前の一覧と網羅は tests/test_templates_no_inline_style.py が確かめる。 */
 
@@ -81,8 +81,11 @@
 .bg-core {
   background: var(--core) !important;
 }
-.bg-satellite {
-  background: var(--satellite) !important;
+.bg-rotation {
+  background: var(--rotation) !important;
+}
+.bg-multibagger {
+  background: var(--multibagger) !important;
 }
 .bg-gold-rule {
   background: var(--gold-rule) !important;
@@ -138,8 +141,11 @@
 .bgc-core {
   background-color: var(--core) !important;
 }
-.bgc-satellite {
-  background-color: var(--satellite) !important;
+.bgc-rotation {
+  background-color: var(--rotation) !important;
+}
+.bgc-multibagger {
+  background-color: var(--multibagger) !important;
 }
 .bgc-gold-rule {
   background-color: var(--gold-rule) !important;
@@ -195,8 +201,11 @@
 .fill-core {
   fill: var(--core);
 }
-.fill-satellite {
-  fill: var(--satellite);
+.fill-rotation {
+  fill: var(--rotation);
+}
+.fill-multibagger {
+  fill: var(--multibagger);
 }
 .fill-gold-rule {
   fill: var(--gold-rule);

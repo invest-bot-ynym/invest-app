@@ -8,23 +8,24 @@
 
 from dataclasses import dataclass
 
-from src.domain.labels import CLASSIFICATION_LABEL
-from src.domain.overall_status import overall_status, sorted_alerts
+from src.analysis.segments import Segment
+from src.domain.clock import today_jst
+from src.domain.labels import SEGMENT_LABEL, SIGNAL_KIND_LABEL, second_rotation_notice
+from src.domain.overall_status import overall_status
 from src.domain.screen_state import (
     BaseState,
     ScreenState,
     Section,
-    collect_missing_items,
     resolve_screen_state,
     sections_for,
 )
+from src.domain.signal_board import SignalBoard, build_board
 from src.domain.types import (
-    ALERT_LABEL,
-    ALERT_STATUS,
-    Classification,
     Holding,
     PortfolioSnapshot,
 )
+from src.market.candidate_list import CandidateCounts
+from src.storage.ask_scenes import AskReason, AskScene
 from src.storage.rule_changes_repo import StoredRuleChange
 from src.view import format as fmt
 from src.view.badge import Status, StatusBadge
@@ -34,21 +35,33 @@ from src.view.entry_values import (
     entry_price_value,
     pct_from_entry_value,
 )
+from src.view.industry import industry_lines
 from src.view.nav import build_nav
-from src.view.rotation import RotationCardView
+from src.view.performance import BRAKE_BEHIND_TEXT
 from src.view.rule_changes import RuleChangeRowView, build_rule_change_rows
 from src.view.sections import (
-    AlertRowView,
-    AlertsCardView,
+    ActionRowView,
+    ActionsCardView,
+    AskCardView,
+    AskRowView,
     EmptyCardView,
     ErrorCardView,
     HoldingCardView,
     LastValuesView,
-    MissingCardView,
+    LinkView,
     NavItem,
     SourceFooterView,
     SummaryView,
-    ZeroCardView,
+    UndecidedCardView,
+    UndecidedRowView,
+)
+from src.view.signal_text import (
+    MAX_SENTENCE,
+    action_badge,
+    action_text,
+    headline,
+    sell_lines_note,
+    undecided_text,
 )
 
 # ホームは直近だけ出す。全件は資料室で読む（設計書 6-3）
@@ -57,7 +70,7 @@ HOME_RULE_CHANGE_LIMIT = 3
 
 @dataclass(frozen=True)
 class HoldingGroupView:
-    """保有銘柄の組（コア／サテライト）。色以外の手掛かりの1つ（設計書6.2章）。
+    """保有銘柄の組（3 つの枠）。色以外の手掛かりの1つ（設計書6.2章）。
 
     組ごとに見出しを置くことで、色を見なくても区分が分かるようにする。
     """
@@ -66,6 +79,8 @@ class HoldingGroupView:
     count_text: str
     note: str
     cards: tuple[HoldingCardView, ...]
+    # 乗換戦略が 2 つ以上あるときの注意
+    notice: str | None = None
 
 
 @dataclass(frozen=True)
@@ -91,9 +106,9 @@ class HomeView:
     nav: tuple[NavItem, ...]
     updated_at_text: str | None
     is_sample: bool
-    alerts: AlertsCardView | None = None
-    zero: ZeroCardView | None = None
-    missing: MissingCardView | None = None
+    actions: ActionsCardView | None = None
+    ask: AskCardView | None = None
+    undecided: UndecidedCardView | None = None
     holdings: tuple[HoldingCardView, ...] = ()
     error: ErrorCardView | None = None
     last_values: LastValuesView | None = None
@@ -101,8 +116,10 @@ class HomeView:
     footer: SourceFooterView | None = None
     holding_groups: tuple[HoldingGroupView, ...] = ()
     rule_changes: RuleChangesView | None = None
-    # 既存のカード群（holdings）とは別の節（G7）。既存の HoldingCardView は変えない
-    rotation_cards: tuple[RotationCardView, ...] = ()
+    # 乗換の直近の売買が VTI に負けているときだけの 1 行（成績の画面への行き先）
+    brake_text: str | None = None
+    # 持っている銘柄の、同じ業種の組（保有銘柄の見出しの下）
+    industry_lines: tuple[str, ...] = ()
 
 
 def build_home(
@@ -110,13 +127,22 @@ def build_home(
     *,
     current_path: str = "/",
     rule_changes: tuple[StoredRuleChange, ...] | None = (),
-    rotation_cards: tuple[RotationCardView, ...] = (),
+    brake_behind: bool = False,
+    candidates: CandidateCounts | None = None,
+    ask_scenes: tuple[AskScene, ...] = (),
 ) -> HomeView:
+    """`candidates` の None は「候補の一式を読めない」。`ask_scenes` が空なら、その節ごと出さない。"""
     state = resolve_screen_state(snapshot)
     changes = _rule_changes_view(rule_changes)
+    board = None
+    if state.base is BaseState.NORMAL:
+        expected_day = snapshot.expected_day or snapshot.today or today_jst()
+        board = build_board(snapshot.holdings, expected_day=expected_day)
     sections = sections_for(
         state,
         has_previous_values=snapshot.previous is not None,
+        has_undecided=board is not None and bool(board.undecided),
+        has_ask=bool(ask_scenes),
     )
     # loading では数値を一切出さない。最終更新の日時も出さない
     # （まだ読み込んでいるのに「いつ時点か」を言い切れないため）
@@ -132,11 +158,12 @@ def build_home(
         ),
         "is_sample": snapshot.is_sample,
     }
+    brake_text = BRAKE_BEHIND_TEXT if brake_behind else None
 
     if state.base is BaseState.LOADING:
         return HomeView(**common)
     if state.base is BaseState.EMPTY:
-        return HomeView(**common, empty=_empty_card(), rule_changes=changes)
+        return HomeView(**common, empty=_empty_card(), rule_changes=changes, brake_text=brake_text)
     if state.base is BaseState.ERROR:
         return HomeView(
             **common,
@@ -145,17 +172,19 @@ def build_home(
             rule_changes=changes,
         )
 
+    assert board is not None  # ここに来るのは normal だけ
     cards = _holding_cards(snapshot)
     return HomeView(
         **common,
-        alerts=_alerts_card(snapshot) if state.base is BaseState.NORMAL else None,
-        zero=_zero_card(snapshot) if state.base is BaseState.ZERO else None,
-        missing=_missing_card(snapshot) if state.has_missing_data else None,
+        brake_text=brake_text,
+        actions=_actions_card(board, candidates),
+        ask=AskCardView(tuple(_ask_row(scene) for scene in ask_scenes)) if ask_scenes else None,
+        industry_lines=industry_lines(snapshot.same_industry),
+        undecided=_undecided_card(snapshot, board) if board.undecided else None,
         holdings=cards,
         holding_groups=_holding_groups(snapshot, cards),
         footer=_footer(snapshot),
         rule_changes=changes,
-        rotation_cards=rotation_cards,
     )
 
 
@@ -186,81 +215,75 @@ def _last_values(snapshot: PortfolioSnapshot) -> LastValuesView | None:
     return LastValuesView(as_of_text=fmt.ymd_hm(snapshot.previous.as_of))
 
 
-# --- 今日の要確認 / 0件カード / 不足項目カード ------------------------------------
+# --- 今日の合図 / まだ判定できていないもの ---------------------------------------
 
 
-def _alerts_card(snapshot: PortfolioSnapshot) -> AlertsCardView:
-    holdings = snapshot.holdings
-    unjudged = [h for h in holdings if h.alerts is None]
-    rows_alerts = sorted_alerts(holdings)
+def _candidates_text(counts: CandidateCounts | None) -> str:
+    if counts is None:
+        return "? 候補のデータを読めません（更新を待っています）"
+    return (
+        f"条件がそろった候補 乗換 {counts.rotation}・育成 {counts.multibagger} 銘柄"
+        f"（{fmt.slash_day(counts.trade_date)} の引け）"
+    )
 
-    if unjudged:
-        count_text = f"? 件（{len(unjudged)}銘柄を判定できていません）"
+
+def _actions_card(board: SignalBoard, candidates: CandidateCounts | None) -> ActionsCardView:
+    rows: list[ActionRowView] = []
+    for action in board.actions:
+        text = action_text(action)
+        rows.append(
+            ActionRowView(
+                badge=action_badge(action),
+                what=text.what,
+                next_step=text.next_step,
+                reason=text.reason,
+                note=text.note,
+                href=f"/holdings/{action.ticker}",
+                guide_href=f"/signals/{action.event.kind.value}",
+            )
+        )
+    if not rows:
+        return ActionsCardView(rows=(), message=headline(board), candidates_text=_candidates_text(candidates))
+    return ActionsCardView(
+        rows=tuple(rows),
+        count_badge=StatusBadge(Status.CAUTION, f"{len(rows)} 件"),
+        message=sell_lines_note(board),
+        candidates_text=_candidates_text(candidates),
+    )
+
+
+def _ask_row(scene: AskScene) -> AskRowView:
+    """場面の文（1 つ 40 字以内）と、その場面を済ませる画面へのリンク。"""
+    base = f"/holdings/{scene.ticker}"
+    if scene.reason is AskReason.THESIS:
+        return AskRowView(f"{scene.ticker}：仮説が未設定です", LinkView("仮説を作る ▸", f"{base}/thesis"))
+    if scene.reason is AskReason.SIGNAL:
+        names = "・".join(SIGNAL_KIND_LABEL[kind] for kind in scene.kinds)
+        text = f"{scene.ticker}：「{names}」の合図を、まだ聞いていません"
+        if len(text) > MAX_SENTENCE:
+            text = f"{scene.ticker}：見直しの合図を、まだ聞いていません"
     else:
-        count_text = f"{len(rows_alerts)} 件"
+        text = f"{scene.ticker}：今の決算を、まだ聞いていません"
+    return AskRowView(text, LinkView("AI に聞く ▸", f"{base}/prompt"))
 
-    criteria_text = "ユーザーの確認が必要です"
-    if snapshot.data_as_of:
-        criteria_text = f"判定基準日 {fmt.ymd(snapshot.data_as_of)} ／ ユーザーの確認が必要です"
 
-    rows = tuple(
-        AlertRowView(
-            badge=StatusBadge(ALERT_STATUS[alert.kind], ALERT_LABEL[alert.kind]),
-            kind_label=ALERT_LABEL[alert.kind],
-            ticker=alert.ticker,
-            description=alert.description,
+def _undecided_card(snapshot: PortfolioSnapshot, board: SignalBoard) -> UndecidedCardView:
+    holdings = {holding.ticker: holding for holding in snapshot.holdings}
+    rows: list[UndecidedRowView] = []
+    for item in board.undecided:
+        holding = holdings[item.ticker]
+        signals = holding.signals
+        text = undecided_text(
+            item, trade_date=None if signals is None else signals.trade_date
         )
-        for alert in rows_alerts
-    )
-
-    unjudged_badge = None
-    if unjudged:
-        unjudged_badge = StatusBadge(
-            Status.MISSING, f"{len(unjudged)}銘柄はまだ判定できていません"
-        )
-
-    return AlertsCardView(
-        count_text=count_text,
-        criteria_text=criteria_text,
-        rows=rows,
-        # 要確認は「人の作業が要る」＝ 琥珀。記号 ! は StatusBadge が付ける
-        count_badge=StatusBadge(Status.CAUTION, count_text),
-        unjudged_badge=unjudged_badge,
-    )
-
-
-def _zero_card(snapshot: PortfolioSnapshot) -> ZeroCardView:
-    next_check_text = (
-        fmt.ymd_hm(snapshot.next_auto_check) if snapshot.next_auto_check else "未定"
-    )
-    badge = StatusBadge(
-        Status.UNCHANGED,
-        f"確認が必要な項目はありません。次の自動チェックは {next_check_text} です。",
-    )
-    last_review_text = None
-    if snapshot.last_review_date is not None and snapshot.last_review_count is not None:
-        last_review_text = (
-            f"前回の確認 {fmt.ymd(snapshot.last_review_date)} ／ "
-            f"{snapshot.last_review_count}件を確認済み"
-        )
-    count_text = "0 件"
-    return ZeroCardView(
-        count_text=count_text,
-        badge=badge,
-        # 0件は「変化なし」。直書きの text-secondary は UNCHANGED の色と同じ
-        count_badge=StatusBadge(Status.UNCHANGED, count_text),
-        last_review_text=last_review_text,
-    )
-
-
-def _missing_card(snapshot: PortfolioSnapshot) -> MissingCardView:
-    items = collect_missing_items(snapshot)
-    count_text = f"{len(items)} 件"
-    return MissingCardView(
-        count_text=count_text,
-        items=tuple(item.description for item in items),
-        # 中身は「値そのものを取得できていない」＝ データ不足。琥珀ではない
-        count_badge=StatusBadge(Status.MISSING, count_text),
+        edit_path = None
+        if text.needs_edit and holding.instrument_id is not None:
+            edit_path = f"/settings/instruments/{holding.instrument_id}/edit"
+        rows.append(UndecidedRowView(text=text.text, note=text.note, edit_path=edit_path))
+    tickers = len({item.ticker for item in board.undecided})
+    return UndecidedCardView(
+        count_badge=StatusBadge(Status.MISSING, f"{tickers}銘柄"),
+        rows=tuple(rows),
     )
 
 
@@ -293,10 +316,12 @@ def _rule_changes_view(
 # --- 保有銘柄カード -------------------------------------------------------------
 
 
-def _alert_count_text(holding: Holding) -> str:
-    if holding.alerts is None:
-        return "要確認 ? 件"
-    return f"要確認 {len(holding.alerts)} 件"
+def _basis_text(holding: Holding) -> str:
+    """カードの値が、いつの引けのものか。"""
+    signals = holding.signals
+    if signals is None or signals.trade_date is None:
+        return "まだ判定していません"
+    return f"{fmt.month_day(signals.trade_date)}の引け"
 
 
 def _last_analyzed_text(holding: Holding) -> str:
@@ -337,19 +362,16 @@ def _summary(holding: Holding) -> SummaryView:
 
 
 def _holding_card(holding: Holding) -> HoldingCardView:
-    classification_token = (
-        "core" if holding.classification is Classification.CORE else "satellite"
-    )
     return HoldingCardView(
         ticker=holding.ticker,
         name=holding.name,
-        classification_token=classification_token,
+        segment_token=holding.segment.value,
         category_label=holding.category_label,
         entry_date=entry_date_value(holding),
         entry_price=entry_price_value(holding),
         pct=pct_from_entry_value(holding),
         overall=overall_status(holding),
-        alert_count_text=_alert_count_text(holding),
+        basis_text=_basis_text(holding),
         last_analyzed_text=_last_analyzed_text(holding),
         thesis_text=_thesis_text(holding),
         summary=_summary(holding),
@@ -361,45 +383,38 @@ def _holding_cards(snapshot: PortfolioSnapshot) -> tuple[HoldingCardView, ...]:
 
 
 # 組の定義。ラベルと注記は表示専用で、判定には使わない
-_GROUPS: tuple[tuple[Classification, str, str], ...] = (
-    (Classification.CORE, CLASSIFICATION_LABEL[Classification.CORE], "長期で持つ銘柄"),
-    (
-        Classification.SATELLITE,
-        CLASSIFICATION_LABEL[Classification.SATELLITE],
-        "乗換戦略・育成戦略",
-    ),
+_GROUPS: tuple[tuple[Segment, str, str], ...] = (
+    (Segment.CORE, SEGMENT_LABEL[Segment.CORE], "長期で持つ銘柄"),
+    (Segment.ROTATION, SEGMENT_LABEL[Segment.ROTATION], "乗り換えて増やす銘柄"),
+    (Segment.MULTIBAGGER, SEGMENT_LABEL[Segment.MULTIBAGGER], "育つのを待つ銘柄"),
 )
 
 
 def _holding_groups(
     snapshot: PortfolioSnapshot, cards: tuple[HoldingCardView, ...]
 ) -> tuple[HoldingGroupView, ...]:
-    """カードをコアとサテライトの2組へ分ける。並べ替えはしない。
+    """カードを 3 つの枠の組へ分ける。組の中は並べ替えない。
 
     0件の組は出さない。見出しだけが残ると「あるはずのものが無い」と読めるため。
     """
     by_ticker = {holding.ticker: holding for holding in snapshot.holdings}
 
-    # _GROUPS は Classification の値を手書きで並べた並行リスト。ここで
-    # 網羅性を確かめないと、_GROUPS に無い区分のカードが下のループで
-    # 無言で捨てられる（区分が増えたときにホーム画面から銘柄が消える）。
-    known_classifications = {classification for classification, *_ in _GROUPS}
-    missing_classifications = {
-        holding.classification for holding in snapshot.holdings
-    } - known_classifications
-    if missing_classifications:
-        missing_text = ", ".join(sorted(c.value for c in missing_classifications))
+    # _GROUPS は Segment の値を手書きで並べた並行リスト。ここで
+    # 網羅性を確かめないと、_GROUPS に無い枠のカードが下のループで
+    # 無言で捨てられる（枠が増えたときにホーム画面から銘柄が消える）。
+    known_segments = {segment for segment, *_ in _GROUPS}
+    missing_segments = {holding.segment for holding in snapshot.holdings} - known_segments
+    if missing_segments:
+        missing_text = ", ".join(sorted(s.value for s in missing_segments))
         raise ValueError(
-            f"_GROUPS が網羅していない区分がある: {missing_text}"
+            f"_GROUPS が網羅していない枠がある: {missing_text}"
             "（_holding_groups に組の定義を追加すること）"
         )
 
     groups: list[HoldingGroupView] = []
-    for classification, label, note in _GROUPS:
+    for segment, label, note in _GROUPS:
         members = tuple(
-            card
-            for card in cards
-            if by_ticker[card.ticker].classification is classification
+            card for card in cards if by_ticker[card.ticker].segment is segment
         )
         if not members:
             continue
@@ -409,6 +424,9 @@ def _holding_groups(
                 count_text=f"{len(members)}件",
                 note=note,
                 cards=members,
+                notice=second_rotation_notice(len(members))
+                if segment is Segment.ROTATION and len(members) >= 2
+                else None,
             )
         )
     return tuple(groups)
@@ -418,16 +436,20 @@ def _holding_groups(
 
 
 def _footer(snapshot: PortfolioSnapshot) -> SourceFooterView:
-    if snapshot.data_as_of and snapshot.updated_at:
-        first_line = (
-            f"データ基準日 {fmt.ymd(snapshot.data_as_of)} ／ "
-            f"最終更新 {fmt.ymd_hm(snapshot.updated_at)}"
-        )
-    else:
-        first_line = "データ基準日・最終更新：データ不足"
+    trade_dates = [
+        h.signals.trade_date
+        for h in snapshot.holdings
+        if h.signals is not None and h.signals.trade_date is not None
+    ]
+    first_line = (
+        f"株価の基準日 {fmt.ymd(max(trade_dates))}"
+        if trade_dates
+        else "株価の基準日：まだありません"
+    )
 
     lines = [
         first_line,
+        "株価：Twelve Data ／ 財務：SEC",
         "買値：SBI証券の約定を入力した値（約定でない値には「参考」を付けています）",
     ]
     if snapshot.is_sample:

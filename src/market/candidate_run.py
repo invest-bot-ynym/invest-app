@@ -1,0 +1,195 @@
+"""次に買う候補の判定（作り直し② C 部 Task 5）。毎日の処理（Actions）だけが使う。DB には書かない。
+
+会社の一覧は `candidate_companies`、株価の材料は `price_windows`、条件の式は
+`src/analysis/candidates.py`、行の形は `candidate_overlay`。判定の日は、指数の最新の足の日。
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import replace
+from datetime import date, timedelta
+from fractions import Fraction
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from src.analysis.candidates import (
+    CandidateState,
+    candidate_state,
+    multibagger_checks,
+    rank_key,
+    rank_value,
+    rotation_company_checks,
+    rotation_price_checks,
+)
+from src.analysis.industry import industry_strength
+from src.analysis.judgement import Check, Verdict, ratio
+from src.analysis.price_materials import market_cap, to_eval_basis
+from src.analysis.segments import Segment
+from src.market import us_market_calendar
+from src.market.candidate_companies import (
+    CandidateCompany,
+    multibagger_companies,
+    rotation_companies,
+)
+from src.market.candidate_overlay import PRICE_CHECK, CandidateRow, CandidateSet
+from src.market.price_selection import BENCHMARK_SYMBOL
+from src.market.price_windows import price_materials
+from src.market.shares_outstanding import SharesAvailable, shares_outstanding_at
+from src.market.signal_inputs import SeriesBars, load_bars
+from src.storage.models import (
+    PriceBar,
+    PriceFetchRun,
+    PriceSelection,
+    SecCompanyInfo,
+    Security,
+)
+
+_SEGMENT_ORDER = (Segment.ROTATION.value, Segment.MULTIBAGGER.value)
+
+
+def _latest_run(session: Session) -> PriceFetchRun:
+    """最新の価格 run。完了していなければ ValueError（古い run で代用しない）。"""
+    run = session.scalar(select(PriceFetchRun).order_by(PriceFetchRun.id.desc()).limit(1))
+    if run is None or run.status != "completed":
+        raise ValueError("最新の価格 run が完了していません（先に prices を実行してください）")
+    return run
+
+
+def failed_candidates(session: Session) -> tuple[int, int]:
+    """最新の価格 run で取りに行った候補（`selected` と `fetch_failed`）の `(失敗, 全体)`。
+
+    取りに行っていない候補（`excluded_by_cap`・`not_updated`）は数えない。
+    """
+    rows = session.execute(
+        select(PriceSelection.status, func.count())
+        .where(
+            PriceSelection.price_run_id == _latest_run(session).id,
+            PriceSelection.basis == "candidate",
+            PriceSelection.status.in_(("selected", "fetch_failed")),
+        )
+        .group_by(PriceSelection.status)
+    ).all()
+    counts = {status: count for status, count in rows}
+    failed = counts.get("fetch_failed", 0)
+    return failed, failed + counts.get("selected", 0)
+
+
+def _index(session: Session, run_id: int) -> tuple[date, SeriesBars]:
+    """(判定の日, 指数の足)。判定の日は、指数の分割調整の足がある最新の取引日。"""
+    spy_id = session.scalar(select(Security.id).where(Security.symbol == BENCHMARK_SYMBOL))
+    days = session.scalars(
+        select(PriceBar.bar_date).where(
+            PriceBar.price_run_id == run_id,
+            PriceBar.security_id == spy_id,
+            PriceBar.adjustment_mode == "splits",
+            PriceBar.close_micros > 0,
+        )
+    )
+    latest = max((d for d in days if us_market_calendar.is_trading_day(d)), default=None)
+    if spy_id is None or latest is None:
+        raise ValueError(f"価格 run に {BENCHMARK_SYMBOL} の日足がありません")
+    return latest, load_bars(session, run_id, spy_id)
+
+
+def _fcf_yield(
+    session: Session, company: CandidateCompany, bars: SeriesBars, day: date
+) -> Fraction | None:
+    """FCF ÷ 時価総額。時価総額は、表紙の株数と判定の日の調整なしの終値から出す。"""
+    shares = shares_outstanding_at(session, company.cik, price_as_of=day)
+    if not isinstance(shares, SharesAvailable):
+        return None
+    close = bars.raw.get(day)
+    ratio_now = bars.ratios.get(day)
+    # 株数の日（休みの日なら直前の取引日）の比率だけを使う。欠けた日を前の日で代えると、間の分割を見落とす
+    shares_day = us_market_calendar.trading_days(shares.end - timedelta(days=8), shares.end)[-1]
+    ratio_then = bars.ratios.get(shares_day)
+    if close is None or ratio_now is None or ratio_then is None:
+        return None
+    # 終値を株数の日の基準に直してから掛ける（その後の分割で時価総額が変わらない）
+    close_then = to_eval_basis(close, ratio_at_value=ratio_now, ratio_at_eval=ratio_then)
+    return ratio(company.fcf_ttm, market_cap(close_then, Fraction(shares.val)))
+
+
+def _sic2(session: Session, companies: Sequence[CandidateCompany]) -> dict[str, int | None]:
+    """銘柄 → SIC の上 2 桁（分からなければ None）。"""
+    sic_by_cik: dict[int, int | None] = {
+        cik: sic
+        for cik, sic in session.execute(
+            select(SecCompanyInfo.cik, SecCompanyInfo.sic).where(
+                SecCompanyInfo.cik.in_([c.cik for c in companies])
+            )
+        )
+    }
+    result: dict[str, int | None] = {}
+    for company in companies:
+        sic = sic_by_cik.get(company.cik)
+        result[company.symbol] = None if sic is None else sic // 100
+    return result
+
+
+def judge_candidates(session: Session) -> CandidateSet:
+    """この run で株価を取った銘柄を、枠ごとに判定する。見送り（rejected）の行は入れない。
+
+    最新の価格 run が完了していない・指数の足が無いと ValueError。
+    """
+    run = _latest_run(session)
+    day, index_bars = _index(session, run.id)
+
+    targets = {(symbol, mode) for symbol, mode in json.loads(run.targets_json)}
+    rotation = [c for c in rotation_companies(session) if (c.symbol, "splits") in targets]
+    multibagger = [
+        c
+        for c in multibagger_companies(session, as_of=run.started_at)
+        if (c.symbol, "none") in targets
+    ]
+
+    companies = {c.symbol: c for c in (*rotation, *multibagger)}
+    bars = {s: load_bars(session, run.id, c.security_id) for s, c in companies.items()}
+    materials = {s: price_materials(bars[s], day, index_bars) for s in companies}
+    sic2 = _sic2(session, tuple(companies.values()))
+    excess = {s: m.excess for s, m in materials.items()}
+
+    judged = [
+        *((Segment.ROTATION, c) for c in rotation),
+        *((Segment.MULTIBAGGER, c) for c in multibagger),
+    ]
+    rows = []
+    for segment, company in judged:
+        symbol = company.symbol
+        usable = day in bars[symbol].splits
+        if segment is Segment.ROTATION:
+            value = materials[symbol].excess
+            checks = {
+                **rotation_company_checks(company.figures),
+                **rotation_price_checks(
+                    distance=materials[symbol].distance,
+                    excess=value,
+                    industry=industry_strength(symbol, sic2, excess) if usable else None,
+                    overextension=materials[symbol].over,
+                ),
+            }
+        else:
+            value = _fcf_yield(session, company, bars[symbol], day)
+            positive = None if value is None else value > 0
+            checks = multibagger_checks(replace(company.figures, fcf_positive=positive))
+        if not usable:
+            checks[PRICE_CHECK] = Check(Verdict.UNKNOWN, "株価")
+            value = None
+        state = candidate_state(checks)
+        if state is CandidateState.REJECTED:
+            continue
+        rows.append(
+            CandidateRow(
+                symbol=symbol,
+                cik=company.cik,
+                segment=segment.value,
+                state=state.value,
+                rank_value=rank_value(segment, value),
+                checks={key: check.verdict.value for key, check in checks.items()},
+            )
+        )
+    rows.sort(key=lambda r: (_SEGMENT_ORDER.index(r.segment), rank_key(r.symbol, r.rank_value)))
+    return CandidateSet(trade_date=day, rows=tuple(rows))

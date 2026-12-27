@@ -1,7 +1,7 @@
 """配当の棒グラフ（計画 `docs/plans/2026-09-24-3d2-core-dividend.md` Task 2、
 設計 `docs/specs/2026-09-24-3d-charts-design.md` 4-5章）。
 
-`score_chart.py` と同じ `src/charts/svg.py`・`src/charts/scale.py` を使う純粋関数。
+`src/charts/svg.py`・`src/charts/scale.py` を使う純粋関数。
 DB もテンプレートも触らない。
 """
 

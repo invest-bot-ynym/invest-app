@@ -71,11 +71,13 @@ async function runRequestInner(message, reply) {
   }
   const bytes = new Uint8Array(body);
   if (method.toUpperCase() === "GET") {
-    // GET /holdings/{ticker}/prompt も送らない（判断 9）。DB に足したプロンプトは次の書き込みと一緒に送られる
+    // GET /holdings/{ticker}/prompt と …/thesis/prompt も送らない（判断 9）。DB に足したプロンプトは次の書き込みと一緒に送られる
     try {
       // 銘柄の詳細・プロンプトの前に、その銘柄の facts を読み込む（取れなければそのまま出す。P3 判断 17）
       await ensureFacts(method, target);
-      reply(await callApp(method, target, headers, bytes));
+      const response = await callApp(method, target, headers, bytes);
+      screenDb = null; // 今の DB から画面を出したので、前の画面の DB は要らない
+      reply(response);
     } catch (error) {
       console.error("要求の処理に失敗", error);
       reply(screen(500, "処理できませんでした", "アプリの内部でエラーが起きました"));
@@ -242,6 +244,10 @@ async function reopen() {
   const result = await openVault();
   if (result.kind === "open") {
     postResolved(result.resolved);
+    if (!result.info.expected_head) {
+      refuseVersion(); // 通信できない間に、置き場が別の版に替わっていた
+      return;
+    }
     state = "unlocked";
     post({ type: "reopened" });
     await postSaveStatus("saved");
@@ -367,16 +373,16 @@ def _shell_no_entropy(n):
 os.urandom = _shell_no_entropy`);
     post({ type: "test-result", id: message.id });
   } else if (message.op === "today") {
-    // Python が読む「今日」（JST）と、そこから決まるアプリの計算（決算日までの平日数。決算日は試験が渡す）。
-    // 今の画面には、架空データで今日から決まる日数が出ないため、計算はアプリの関数をこの Worker の Python で呼んで見る
+    // Python が読む「今日」（JST）と、そこから決まるアプリの計算（決算日までの取引日の数。決算日は試験が渡す）。
+    // 計算は、アプリの関数をこの Worker の Python で呼んで見る
     py.globals.set("_shell_earnings", String(message.earnings));
     const text = py.runPython(`
 import json
 from datetime import date
 from src.domain.clock import today_jst
-from src.scoring.rotation_parts import business_days_until
+from src.market.us_market_calendar import trading_days
 _today = today_jst()
-json.dumps({"today": _today.isoformat(), "business_days": business_days_until(_today, date.fromisoformat(_shell_earnings))})`);
+json.dumps({"today": _today.isoformat(), "trading_days": len(trading_days(_today, date.fromisoformat(_shell_earnings)))})`);
     py.globals.delete("_shell_earnings");
     post({ type: "test-result", id: message.id, ...JSON.parse(text) });
   } else if (message.op === "shift-clock") {
@@ -457,6 +463,9 @@ self.onmessage = (event) => {
       break;
     case "set-price-key":
       enqueue(() => setPriceKey(message));
+      break;
+    case "pass-review":
+      passReview(message); // 通信の待ちがあるので、待ち行列には入れない（60-prices.js）
       break;
     case "diag-request":
       diag();

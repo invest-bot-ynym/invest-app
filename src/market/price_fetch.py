@@ -19,8 +19,7 @@ from sqlalchemy.orm import Session
 from src.market.credit_limiter import CreditLimiter
 from src.market.price_selection import (
     BENCHMARK_SYMBOL,
-    CandidateTarget,
-    HoldingTarget,
+    PriceCandidate,
     SelectionItem,
     select_price_targets,
 )
@@ -33,13 +32,12 @@ from src.market.twelve_data import (
 )
 from src.market.us_market_time import is_bar_final
 from src.storage.models import (
+    CompanyMaterials,
     Instrument,
     PriceApiCall,
     PriceBar,
     PriceFetchRun,
     PriceSelection,
-    ScreeningRun,
-    ScreeningScore,
     Security,
 )
 
@@ -49,19 +47,21 @@ CREDIT_RESERVE = 20
 _DAILY_CAP_REASON = "1日のクレジット上限"
 _BUDGET_TRIM_REASON = "当日のクレジット残が足りない"
 _NO_FINAL_BAR_REASON = "確定した日足が無い"
-# basis ごとの取得系列（D4）。PriceSelection には持たせず、ここで basis から引く
-_MODES_BY_BASIS = {
-    "holding": ("splits", "all"),
-    "benchmark": ("all",),
-    "candidate": ("splits", "all"),
-}
+# 1 銘柄の中で取る順（どの種類を取るかは `SelectionItem.modes`。run の `targets_json` に残す）
+_MODE_ORDER = ("splits", "none", "all")
+# `price_fetch_runs.screening_run_id` は空にできない列。総合点の run に結びつけるのをやめたので 0 を書く
+# （列を変えると株価 DB の版が上がり、端末が全部の系列を取り直す）
+NO_SCREENING_RUN = 0
+# 端末の取得（`browser_targets`）の枠の並びと、SPY のほかの比べる相手
+_BROWSER_SEGMENT_ORDER = ("rotation", "multibagger", "core")
+_VTI_SYMBOL = "VTI"
 
 
 def targets_json(items: tuple[SelectionItem, ...]) -> str:
     """この run で取る系列 `[[symbol, adjustment_mode], ...]`（名前の順）の JSON。
 
-    取るのは選抜が `selected` の銘柄の、basis ごとの調整方式（`item.modes`。`_fetch_selected` が
-    取る系列と同じ）。run を作ったときの対象を残し、後で今の対象と同じかを確かめる（P3 判断 12）。
+    取るのは選抜が `selected` の銘柄の `item.modes`。`_fetch_selected` もこの JSON から取る系列を決める。
+    run を作ったときの対象を残し、後で今の対象と同じかを確かめる（P3 判断 12）。
     """
     pairs = sorted(
         (item.symbol, mode) for item in items if item.status == "selected" for mode in item.modes
@@ -73,7 +73,6 @@ def create_price_run(
     session: Session,
     *,
     as_of_date: date,
-    screening_run_id: int,
     items: tuple[SelectionItem, ...],
     started_at: datetime,
     outputsize: int = DEFAULT_OUTPUTSIZE,
@@ -84,7 +83,7 @@ def create_price_run(
     """
     run = PriceFetchRun(
         as_of_date=as_of_date,
-        screening_run_id=screening_run_id,
+        screening_run_id=NO_SCREENING_RUN,
         status="running",
         started_at=started_at,
         finished_at=None,
@@ -100,7 +99,7 @@ def create_price_run(
             symbol=item.symbol,
             basis=item.basis,
             rank=item.rank,
-            radar_score=item.radar_score,
+            radar_score=None,  # 使わなくなった列（`NO_SCREENING_RUN` と同じ理由で残す）
             status=item.status,
             reason=item.reason,
         )
@@ -131,7 +130,7 @@ def price_bar_rows(
 
 
 class InsufficientCreditsError(Exception):
-    """保有・SPY だけで当日のクレジット残（予備を除く）を超える。新規 run は作らない。"""
+    """SPY だけで当日のクレジット残（予備を除く）を超える。新規 run は作らない。"""
 
 
 @dataclass(frozen=True)
@@ -144,13 +143,6 @@ class PriceFetchSummary:
     excluded_by_cap: int
 
 
-def published_screening_run_id(session: Session) -> int | None:
-    """公開中の screening run の id。無ければ None。"""
-    return session.execute(
-        select(ScreeningRun.id).where(ScreeningRun.status == "published")
-    ).scalar_one_or_none()
-
-
 def _benchmark_id(session: Session) -> int:
     spy_id = session.execute(
         select(Security.id).where(Security.symbol == BENCHMARK_SYMBOL)
@@ -160,90 +152,86 @@ def _benchmark_id(session: Session) -> int:
     return spy_id
 
 
-def _holding_targets(session: Session, screening_run_id: int | None) -> tuple[HoldingTarget, ...]:
-    """戦略運用（`satellite`）の保有中の銘柄。公開 run が分かれば、その run で範囲外の銘柄に印を付ける。"""
-    out_of_scope_ids: set[int] = set()
-    if screening_run_id is not None:
-        out_of_scope_ids = set(
-            session.execute(
-                select(ScreeningScore.security_id).where(
-                    ScreeningScore.run_id == screening_run_id,
-                    ScreeningScore.status == "model_out_of_scope",
-                )
-            ).scalars()
-        )
-
-    tickers = (
-        session.execute(
-            select(Instrument.ticker).where(
-                Instrument.classification == "satellite",
-                Instrument.status == "holding",
-            )
-        )
-        .scalars()
-        .all()
-    )
-    symbol_to_id = {
-        row.symbol: row.id
-        for row in session.execute(
-            select(Security.symbol, Security.id).where(Security.symbol.in_(tickers))
-        ).all()
-    }
-    return tuple(
-        HoldingTarget(
-            symbol=ticker,
-            security_id=symbol_to_id.get(ticker),
-            out_of_scope=symbol_to_id.get(ticker) in out_of_scope_ids,
-        )
-        for ticker in tickers
-    )
-
-
 def browser_targets(session: Session) -> tuple[SelectionItem, ...]:
-    """ブラウザが取る対象（戦略運用の保有と SPY。候補は入れない）。
+    """ブラウザが取る対象（全部の枠の保有と、比べる相手の SPY・VTI。候補は入れない）。
 
-    保有は `load_targets` と同じ条件。公開 screening run が無くても動く（範囲外の印を付けないだけ）。
-    SPY が securities に無いと ValueError。
+    保有は `splits` と `none`（調整なし）、SPY と VTI は `splits` だけ。長期保有があれば、その銘柄と VTI は
+    `all`（配当込み。成績にだけ使う）も取る。並びは rotation → multibagger → core の保有（同じ枠は ticker の順）→ SPY → VTI。
+    SPY・VTI を持っていれば保有の行だけにする。SPY が securities に無いと ValueError（VTI が無いのは、行を作らないだけ）。
     """
     spy_id = _benchmark_id(session)
-    holdings = _holding_targets(session, published_screening_run_id(session))
-    return select_price_targets(holdings, (), benchmark_security_id=spy_id)
+    holdings = session.execute(
+        select(Instrument.segment, Instrument.ticker).where(Instrument.status == "holding")
+    ).all()
+    tickers = [
+        row.ticker
+        for row in sorted(holdings, key=lambda r: (_BROWSER_SEGMENT_ORDER.index(r.segment), r.ticker))
+    ]
+    ids: dict[str, int] = {
+        row.symbol: row.id
+        for row in session.execute(
+            select(Security.symbol, Security.id).where(Security.symbol.in_([*tickers, _VTI_SYMBOL]))
+        ).all()
+    }
+
+    core = {row.ticker for row in holdings if row.segment == "core"}
+    with_total = core | ({_VTI_SYMBOL} if core else set())
+
+    def modes(symbol: str, *base: str) -> tuple[str, ...]:
+        return (*base, "all") if symbol in with_total else base
+
+    items = [
+        SelectionItem(
+            symbol=ticker,
+            security_id=ids.get(ticker),
+            basis="holding",
+            rank=rank,
+            status="selected" if ticker in ids else "fetch_failed",
+            reason="" if ticker in ids else "securities に無い",
+            modes=modes(ticker, "splits", "none"),
+        )
+        for rank, ticker in enumerate(tickers, start=1)
+    ]
+    for symbol, security_id in ((BENCHMARK_SYMBOL, spy_id), (_VTI_SYMBOL, ids.get(_VTI_SYMBOL))):
+        if security_id is None or symbol in tickers:
+            continue
+        items.append(
+            SelectionItem(
+                symbol=symbol,
+                security_id=security_id,
+                basis="benchmark",
+                rank=len(items) + 1,
+                status="selected",
+                reason="",
+                modes=modes(symbol, "splits"),
+            )
+        )
+    return tuple(items)
 
 
 def load_targets(
-    session: Session,
-) -> tuple[int, tuple[HoldingTarget, ...], tuple[CandidateTarget, ...], int]:
-    """(公開 screening run の id, 保有, 候補, SPY の security_id) を返す。
+    session: Session, *, as_of: datetime
+) -> tuple[tuple[PriceCandidate, ...], tuple[PriceCandidate, ...], int]:
+    """(乗換の候補, 育成の候補, SPY の security_id)。毎日の処理（Actions）の取得の対象の元。
 
-    公開 run が無い・SPY が securities に無いと ValueError（D1・D2）。
+    会社の材料が 1 行も無い・SPY が securities に無いと ValueError。
     """
-    screening_run_id = published_screening_run_id(session)
-    if screening_run_id is None:
-        raise ValueError("公開 screening run がありません")
+    if session.scalar(select(CompanyMaterials.cik).limit(1)) is None:
+        raise ValueError("会社の材料（company_materials）がありません（先に materials を実行してください）")
+    # 端末もこのファイルを読むので、財務の一式を組む側は使うときにだけ読む
+    from src.market.candidate_companies import multibagger_companies, rotation_companies
 
-    spy_id = _benchmark_id(session)
-    holdings = _holding_targets(session, screening_run_id)
-
-    candidate_rows = session.execute(
-        select(ScreeningScore.symbol, ScreeningScore.security_id, ScreeningScore.final)
-        .where(
-            ScreeningScore.run_id == screening_run_id,
-            ScreeningScore.score_kind == "radar",
-            ScreeningScore.status == "scored",
-            ScreeningScore.final >= 50,
-        )
-        .order_by(
-            ScreeningScore.final.desc(),
-            ScreeningScore.symbol.asc(),
-            ScreeningScore.security_id.asc(),
-        )
-    ).all()
-    candidates = tuple(
-        CandidateTarget(symbol=row.symbol, security_id=row.security_id, radar_score=row.final)
-        for row in candidate_rows
+    rotation = tuple(
+        PriceCandidate(c.symbol, c.security_id, c.figures.revenue_growth)
+        for c in rotation_companies(session)
+        if c.figures.revenue_growth is not None
     )
-
-    return screening_run_id, holdings, candidates, spy_id
+    multibagger = tuple(
+        PriceCandidate(c.symbol, c.security_id, c.figures.share_change)
+        for c in multibagger_companies(session, as_of=as_of)
+        if c.figures.share_change is not None
+    )
+    return rotation, multibagger, _benchmark_id(session)
 
 
 def credits_used_on(session: Session, day_utc: date) -> int:
@@ -263,7 +251,7 @@ def _apply_candidate_cap(
 ) -> tuple[SelectionItem, ...]:
     """`max_candidates` があれば、候補の `selected` を上位から打ち切る。
 
-    溢れた分は `excluded_by_cap` にする（保有・SPY は対象外）。
+    溢れた分は `excluded_by_cap` にする（SPY は対象外）。
     """
     if max_candidates is None:
         return items
@@ -282,9 +270,9 @@ def _apply_candidate_cap(
 def _trim_to_budget(
     items: tuple[SelectionItem, ...], *, budget: int
 ) -> tuple[SelectionItem, ...]:
-    """`budget`（credits）に収まるよう、候補の `selected` を Radar の低い方から間引く。
+    """`budget`（credits）に収まるよう、候補の `selected` を、取る順の後ろから間引く。
 
-    候補をすべて間引いても収まらない（＝保有・SPY だけで budget を超える）ときは
+    候補をすべて間引いても収まらない（＝SPY だけで budget を超える）ときは
     `InsufficientCreditsError`（run を作らない安全装置。ynym 要望「未更新は避けたい」）。
     """
     items_list = list(items)
@@ -292,7 +280,7 @@ def _trim_to_budget(
     if needed <= budget:
         return tuple(items_list)
 
-    # rank の大きい方（= Radar の低い方。候補は final 降順で rank を振ってある）から間引く
+    # rank の大きい方（= 乗換の、売上の伸びの低い方）から間引く
     candidate_indexes = sorted(
         (
             i
@@ -371,9 +359,13 @@ def _fetch_selected(
         .all()
     )
 
+    modes: dict[str, list[str]] = {}
+    for symbol, mode in json.loads(run.targets_json):
+        modes.setdefault(symbol, []).append(mode)
+
     fetched = 0
     for selection in selections:
-        for mode in _MODES_BY_BASIS[selection.basis]:
+        for mode in sorted(modes[selection.symbol], key=_MODE_ORDER.index):
             if _has_ok_call(session, run.id, selection.symbol, mode):
                 continue
 
@@ -534,18 +526,17 @@ def run_price_fetch(
         if not_updated_selections:
             session.commit()
     else:
-        screening_run_id, holdings, candidates, spy_id = load_targets(session)
-        items = select_price_targets(holdings, candidates, benchmark_security_id=spy_id)
+        rotation, multibagger, spy_id = load_targets(session, as_of=now())
+        items = select_price_targets(rotation, multibagger, benchmark_security_id=spy_id)
         items = _apply_candidate_cap(items, max_candidates)
         # 選抜を保存する前に予算を計算し、収まらない候補は excluded_by_cap で間引く
-        # （保有・SPY だけで budget を超えるなら run を作らず InsufficientCreditsError）
+        # （SPY だけで budget を超えるなら run を作らず InsufficientCreditsError）
         budget = daily_credit_limit - credits_fn(now().date()) - CREDIT_RESERVE
         items = _trim_to_budget(items, budget=budget)
 
         run = create_price_run(
             session,
             as_of_date=as_of_date,
-            screening_run_id=screening_run_id,
             items=items,
             started_at=now(),
         )

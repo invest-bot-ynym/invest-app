@@ -1,12 +1,8 @@
 {% extends "base.html" %}
-{% import "macros/ui.html" as ui %}
 {% block title %}銘柄捜査{% endblock %}
 {% block content %}
 <header class="screen-head">
   <h1 class="screen-head__title">銘柄捜査</h1>
-  {% if view.updated_at_text %}
-  <p class="screen-head__updated num">最終更新 {{ view.updated_at_text }}</p>
-  {% endif %}
   {% if view.is_sample %}
   <p class="screen-head__sample">サンプルデータ</p>
   {% endif %}
@@ -15,34 +11,12 @@
 {% include "_data_status.html" %}
 
 {#
-  出すものは Python（view/screening.py）が決める。ここの if は
+  出すものと文は Python（view/screening.py）が決める。ここの if は
   「どの節を描くか」を View のフィールドの有無で見ているだけ。
 #}
-{% if view.show_skeleton %}
-{% include "partials/skeleton.html" %}
-{% endif %}
-
-{% if view.error %}
-{% include "partials/error_card.html" %}
-{% endif %}
-
-{% if view.tabs %}
 <section class="section" data-section="market_tabs">
   {% with chips = view.tabs, group_label = "市場" %}{% include "partials/link_chips.html" %}{% endwith %}
 </section>
-{% endif %}
-
-{% if view.presets %}
-<section class="section" data-section="preset_chips">
-  {% with chips = view.presets, group_label = "プリセット" %}{% include "partials/link_chips.html" %}{% endwith %}
-</section>
-{% endif %}
-
-{% if view.strategies %}
-<section class="section" data-section="strategy_chips">
-  {% with chips = view.strategies, group_label = "戦略" %}{% include "partials/link_chips.html" %}{% endwith %}
-</section>
-{% endif %}
 
 {% if view.jp_notice_text %}
 <section class="section" data-section="jp_notice">
@@ -50,32 +24,123 @@
     <p class="jp-notice">{{ view.jp_notice_text }}</p>
   </div>
 </section>
-{% endif %}
+{% else %}
 
-{% if view.rows or view.empty_text %}
-<section class="section" data-section="results_section">
-  {{ ui.section_head("捜査結果", view.count_text or "", "num", "FINDINGS") }}
-  {% if view.source_note_text %}
-  <p class="sub">{{ view.source_note_text }}</p>
+<section class="section" data-section="segment_chips">
+  {% with chips = view.segments, group_label = "枠" %}{% include "partials/link_chips.html" %}{% endwith %}
+</section>
+
+<section class="section" data-section="summary_section">
+  <p class="cand-summary">{{ view.summary_text }}</p>
+  {% if view.limit_text %}
+  <p class="sub">{{ view.limit_text }}</p>
   {% endif %}
-  {% if view.empty_text %}
-  <p class="result-empty sub">{{ view.empty_text }}</p>
-  {% endif %}
-  {% with rows = view.rows %}{% include "partials/result_rows.html" %}{% endwith %}
+  {% for note in view.notes %}
+  <p class="sub cand-line" data-section="note">{{ note }}</p>
+  {% endfor %}
+</section>
+
+{% if view.held_lines %}
+<section class="section" data-section="held_section">
+  {% for line in view.held_lines %}
+  <p class="cand-line">{{ line }}</p>
+  {% endfor %}
 </section>
 {% endif %}
 
-{#
-  算出できなかった行は捜査結果の「下」に置く（仕様 3-5-b）。
-  画面から消さない——消すと欠損が直ったことにも気づけなくなる。
-#}
-{% if view.shortage_rows %}
-<section class="section" data-section="shortage_section">
-  {% include "partials/shortage_rows.html" %}
-</section>
-{% endif %}
+{% macro candidate(row) %}
+<li class="cand" data-row="{{ row.symbol }}">
+  {% if row.href %}
+  <a class="cand__link tap-row" href="{{ row.href }}">
+    <span class="cand__symbol">{{ row.symbol }}</span>
+    <span class="cand__name">{{ row.name or "" }}</span>
+  </a>
+  {% else %}
+  <p class="cand__link"><span class="cand__symbol">{{ row.symbol }}</span></p>
+  {% endif %}
+  {% if row.value_text %}<p class="cand-line num">{{ row.value_text }}</p>{% endif %}
+  {% if row.new_industry_text %}<p class="cand-line sub">{{ row.new_industry_text }}</p>{% endif %}
+  {% if row.note_text %}<p class="cand-line sub">{{ row.note_text }}</p>{% endif %}
+  {% if row.checks %}
+  <ul class="cand__checks">
+    {% for check in row.checks %}
+    <li><span class="sub">{{ check.name }}</span> <span>{{ check.state_text }}</span></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if row.earnings_text %}<p class="cand-line sub num">{{ row.earnings_text }}</p>{% endif %}
+  {% if row.reason_text %}<p class="cand-line">{{ row.reason_text }}</p>{% endif %}
+  {% if row.passed_text %}<p class="cand-line sub">{{ row.passed_text }}</p>{% endif %}
+  {% if row.pass_action %}
+  <form method="post" action="{{ row.pass_action }}">
+    <input type="hidden" name="segment" value="{{ view.segment_value }}" />
+    <button class="btn btn--outline" type="submit">見送る</button>
+  </form>
+  {% endif %}
+</li>
+{% endmacro %}
 
 {% if view.rows %}
+<section class="section" data-section="results_section">
+  <p class="sub">{{ view.order_text }}</p>
+  <ul class="cand-list">
+    {% for row in view.rows %}{{ candidate(row) }}{% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+{% if view.overextended %}
+<section class="section" data-section="overextended_section">
+  <details class="card">
+    <summary class="sub">{{ view.overextended_heading }}</summary>
+    <ul class="cand-list">
+      {% for row in view.overextended %}{{ candidate(row) }}{% endfor %}
+    </ul>
+  </details>
+</section>
+{% endif %}
+
+<section class="section" data-section="unknown_section">
+  <details class="card">
+    <summary class="sub">{{ view.unknown.heading }}</summary>
+    {% if view.unknown.stock_text %}
+    <p class="cand-line">{{ view.unknown.stock_text }}</p>
+    {% endif %}
+    <ul class="cand-list">
+      {% for stock in view.unknown.stocks %}
+      <li class="cand" data-unknown-row="{{ stock.symbol }}">
+        {% if stock.href %}
+        <a class="cand__link tap-row" href="{{ stock.href }}"><span class="cand__symbol">{{ stock.symbol }}</span></a>
+        {% else %}
+        <p class="cand__link"><span class="cand__symbol">{{ stock.symbol }}</span></p>
+        {% endif %}
+        <p class="cand-line sub">{{ stock.conditions_text }}</p>
+        {% if stock.note_text %}
+        <p class="cand-line sub">{{ stock.note_text }}</p>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="cand-line">{{ view.unknown.company_text }}</p>
+    {% for reason in view.unknown.reasons %}
+    <p class="cand-line sub num">{{ reason }}</p>
+    {% endfor %}
+    {% if view.unknown.note_text %}
+    <p class="cand-line sub">{{ view.unknown.note_text }}</p>
+    {% endif %}
+  </details>
+</section>
+
+<section class="section" data-section="rules_section">
+  <details class="card">
+    <summary class="sub">条件の決まり</summary>
+    {% for rule in view.rules %}
+    <p class="cand-line">{{ rule.name }}</p>
+    <p class="cand-line sub">{{ rule.text }}</p>
+    {% endfor %}
+  </details>
+</section>
+
 <section class="section" data-section="data_source_section">
   {% include "_data_source.html" %}
 </section>

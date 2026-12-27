@@ -1,74 +1,40 @@
-"""検証記録の型と状態判定。仕様 docs/specs/2026-07-31-history-screen-design.md、
-docs/specs/2026-09-25-4b-answers-design.md B6（社ごとの見立てと変化）。
-
-Phase 1 はダミーデータの表示だけ。分析の実行は Phase 4、保存は Phase 2。
-ここでは過去の分析結果を値として持つ。
-"""
+"""検証記録の型と状態判定（作り直し③ 設計 8-3）。1 件は、回答が 1 件以上ある本文 1 つ。"""
 
 from dataclasses import dataclass
 from datetime import date, datetime
-from enum import StrEnum
 
 from src.domain.list_state import ListState
 
 
-class AnalysisKind(StrEnum):
-    """分析の種類。7種（HANDOFF 10章の分析種類例）。"""
-
-    REGULAR = "regular"
-    EARNINGS = "earnings"
-    EARNINGS_COMPARE = "earnings_compare"
-    DIVIDEND_SAFETY = "dividend_safety"
-    COUNTER_VIEW = "counter_view"
-    THESIS_CHECK = "thesis_check"
-    STOCK_COMPARE = "stock_compare"
-
-
-class AnalysisEvaluation(StrEnum):
-    """その分析での現在の評価。5値（仕様 3-2）。"""
-
-    GOOD = "good"
-    STEADY = "steady"
-    CAUTION = "caution"
-    WORSENED = "worsened"
-    UNKNOWN = "unknown"
-
-
-class ChangeKind(StrEnum):
-    """前回からの変化の種類（`src/ai/compare.py` の `change_between` の戻り値。
-    domain は ai に依存させないためここに置き、ai 側が import する（設計 B6）。"""
-
-    FIRST = "first"
-    NO_DATA = "no_data"
-    SAME = "same"
-    IMPROVED = "improved"
-    WORSENED = "worsened"
-    MIXED = "mixed"
-
-
 @dataclass(frozen=True)
 class AnswerDigest:
-    """1社の回答の要点（設計 B6）。3社を1つの評価に畳まない（1-2）。"""
+    """1 社の回答。`old_evaluation` は前の形の回答だけが持つ見立ての 1 語（記号つき）。"""
 
     ai_label: str
-    evaluation: AnalysisEvaluation | None
-    summary: str | None
+    gist: str | None  # 要点（前の形では 30 秒要約）。None は読み取れなかった
+    raw_text: str
+    old_evaluation: str | None = None
 
 
 @dataclass(frozen=True)
 class AnalysisRecord:
-    """過去の分析1件（回答が1件以上あるプロンプト1件に対応。設計 B6）。"""
+    """過去の本文 1 つと回答。
+
+    `counter_symbol` は、2 銘柄の比べの本文だけが持つ相手の銘柄。
+    `headline` は 3 社の見比べの 1 行、`changes` は前回からの変化。どちらも前の形の本文では空
+    （前の形は読めるだけにし、比べない）。
+    """
 
     ticker: str
     name: str
     analyzed_on: date
-    kind: AnalysisKind
+    kind: str
     basis_date: date
-    # AI_SERVICES の順・貼られた社だけ（設計 B6）
-    answers: tuple[AnswerDigest, ...] = ()
-    # 前回からの変化。`change_between` の結果（種類と確定文言）をそのまま持つ（設計 B6 の表）
-    change_kind: ChangeKind = ChangeKind.FIRST
-    change_text: str = "－ 初回"
+    answers: tuple[AnswerDigest, ...] = ()  # 貼られた社だけ
+    is_old_form: bool = False
+    headline: str | None = None
+    changes: tuple[str, ...] = ()
+    counter_symbol: str | None = None
 
 
 @dataclass(frozen=True)

@@ -68,12 +68,6 @@ def rect(x: float, y: float, width: float, height: float, cls: str) -> str:
     )
 
 
-def circle(cx: float, cy: float, r: float, cls: str) -> str:
-    """`<circle>` 要素。座標・半径は `coord` を通す。"""
-    _validate_cls(cls)
-    return f'<circle cx="{coord(cx)}" cy="{coord(cy)}" r="{coord(r)}" class="{cls}" />'
-
-
 def text(
     x: float,
     y: float,

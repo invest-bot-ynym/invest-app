@@ -5,7 +5,6 @@
 ⚠ 0〜100 への変換と軸の合成はしない（10-17章。3c-5 の担当。計画 T1）。
 """
 
-from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
@@ -15,7 +14,7 @@ from typing import TypeAlias
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from src.scoring.price_structure import long_trend_collapse
+from src.market.price_selection import BENCHMARK_SYMBOL
 from src.scoring.technical_indicators import (
     RS_MONTHS,
     Macd,
@@ -30,6 +29,11 @@ from src.scoring.technical_indicators import (
 from src.storage.models import PriceBar, PriceFetchRun, PriceSelection, Security
 
 _MICROS_PER_DOLLAR = 1_000_000
+
+# 値動きの指標に使う直近の本数。毎日の処理が取る本数（`twelve_data.DEFAULT_OUTPUTSIZE`）と同じにする。
+# 端末の足は買った日まで最大 5,000 本あり、全部を使うと、MACD と RSI の分数の桁がふくらんで 1 銘柄に 10 秒以上
+# かかる（2026-12-24 に Pyodide で 14 秒だった）
+_METRIC_BARS = 300
 
 REASON_ETF = "ETF（保留）"
 REASON_NO_CLOSE = "評価日の終値が無い"
@@ -69,9 +73,6 @@ class TechnicalInputs:
     rs_pp: Mapping[int, Fraction | None]  # 1・3・6・12 か月の RS 原値（ポイント）
     rs_rotation: Fraction | None
     missing: tuple[str, ...]
-    # `ROTATION_TREND_BREAK`（6-4章）の前段。8指標の充足とは別枠なので
-    # `FIELD_NAMES` と `missing` には足さない（9-3章・計画 Task 5）。
-    long_trend_collapse: bool | None
 
 
 @dataclass(frozen=True)
@@ -130,7 +131,7 @@ def _latest_completed_run(session: Session) -> PriceFetchRun:
     return latest
 
 
-# ⚠ 他モジュール（`src/market/rotation_run.py` 等）から非公開名を import しないための
+# ⚠ 他モジュールから非公開名を import しないための
 # 公開エイリアス（rotation 計画 Task 8 注記B）。規則・実装は `_latest_completed_run` と同じ。
 latest_completed_price_run = _latest_completed_run
 
@@ -151,21 +152,27 @@ def splits_bars_through(
     ]
 
 
-def _benchmark_closes(session: Session, run_id: int) -> dict[date, Fraction]:
-    """SPY の `all` の終値（日付 → ドル）。無ければ ValueError（計画 T3・T4）。"""
+def _benchmark_closes(session: Session, run_id: int) -> tuple[dict[date, Fraction], bool]:
+    """SPY の終値（日付 → ドル）と、それが配当込みか。配当込み（`all`）が無ければ `splits`。どちらも無ければ ValueError。
+
+    端末の run の SPY は `splits` だけで、`all` があるのは長期保有の銘柄と VTI だけ。RS は配当込みどうしで
+    比べる指標なので、SPY が `splits` のときは欠損にする（`_inputs_for`）。
+    VTI も `benchmark` の行になり、SPY を持っていれば SPY は保有の行になるので、行は銘柄の名前で選ぶ。
+    """
     benchmark = session.scalars(
         select(PriceSelection).where(
             PriceSelection.price_run_id == run_id,
-            PriceSelection.basis == "benchmark",
+            PriceSelection.symbol == BENCHMARK_SYMBOL,
             PriceSelection.status == "selected",
         )
     ).first()
     if benchmark is None or benchmark.security_id is None:
         raise ValueError(f"価格 run（id={run_id}）に SPY の価格がありません")
-    bars = _bars(session, run_id, benchmark.security_id, "all")
-    if not bars:
-        raise ValueError(f"価格 run（id={run_id}）に SPY の `all` の価格がありません")
-    return {bar.bar_date: _dollars(bar.close_micros) for bar in bars}
+    for mode in ("all", "splits"):
+        bars = _bars(session, run_id, benchmark.security_id, mode)
+        if bars:
+            return {bar.bar_date: _dollars(bar.close_micros) for bar in bars}, mode == "all"
+    raise ValueError(f"価格 run（id={run_id}）に SPY の日足がありません")
 
 
 def _inputs_for(
@@ -176,6 +183,7 @@ def _inputs_for(
     evaluation_date: date,
     trading_days: tuple[date, ...],
     bench: Mapping[date, Fraction],
+    bench_is_total: bool,
 ) -> TechnicalResult:
     if selection.status != "selected":
         return TechnicalUnavailable(selection.security_id, selection.symbol, selection.status)
@@ -196,7 +204,8 @@ def _inputs_for(
     ]
     if not splits or splits[-1].bar_date != evaluation_date:
         return TechnicalUnavailable(security.id, selection.symbol, REASON_NO_CLOSE)
-    closes = [_dollars(bar.close_micros) for bar in splits]
+    splits = splits[-_METRIC_BARS:]
+    closes =[_dollars(bar.close_micros) for bar in splits]
     volumes = [bar.volume for bar in splits]
 
     stock_all = {
@@ -206,7 +215,12 @@ def _inputs_for(
     rs_pp: dict[int, Fraction | None] = {}
     for months in RS_MONTHS:
         start = rs_start_date(evaluation_date, months, trading_days)
-        if start is None or start not in stock_all or evaluation_date not in stock_all:
+        if (
+            not bench_is_total
+            or start is None
+            or start not in stock_all
+            or evaluation_date not in stock_all
+        ):
             rs_pp[months] = None
             continue
         rs_pp[months] = relative_strength_pp(
@@ -245,55 +259,20 @@ def _inputs_for(
         rs_pp=rs_pp,
         rs_rotation=rs_rotation,
         missing=tuple(name for name in FIELD_NAMES if values[name] is None),
-        long_trend_collapse=long_trend_collapse(closes),
-    )
-
-
-def benchmark_dates(session: Session, run_id: int) -> tuple[date, ...]:
-    """SPY の `all` の足がある日を古い順で返す（SPY が無ければ ValueError。`_benchmark_closes` と同じ規則）。"""
-    return tuple(sorted(_benchmark_closes(session, run_id)))
-
-
-def has_splits_bar(session: Session, run_id: int, security_id: int, day: date) -> bool:
-    """その日の `splits` の足があるか（さかのぼりが、判定の前に足の有無を確かめる）。"""
-    return (
-        session.scalars(
-            select(PriceBar.id)
-            .where(
-                PriceBar.price_run_id == run_id,
-                PriceBar.security_id == security_id,
-                PriceBar.adjustment_mode == "splits",
-                PriceBar.bar_date == day,
-            )
-            .limit(1)
-        ).first()
-        is not None
     )
 
 
 def technical_inputs_for_latest_run(
-    session: Session,
-    *,
-    security_id: int | None = None,
-    evaluation_date: date | None = None,
+    session: Session, *, security_id: int | None = None
 ) -> TechnicalRun:
     """最新の価格 run の、SPY 以外の全選定行について原値を組み立てる（計画 T5）。
 
     `security_id` を渡すとその銘柄の行だけにする（プロンプト画面は1銘柄しか使わない。
     全行だと毎回約15秒かかっていた＝C1 Task 0）。選定に無ければ `results` は空。
     評価日・SPY の扱いは全行のときと同じ（SPY の終値で評価日を決める）。
-
-    `evaluation_date` を渡すと、SPY と銘柄の日足をその日以前で切って計算する
-    （P3 Task 2。さかのぼりの 1 日ぶん）。SPY にその日の足が無ければ `ValueError`。
     """
     run = _latest_completed_run(session)
-    bench = _benchmark_closes(session, run.id)
-    if evaluation_date is not None:
-        if evaluation_date not in bench:
-            raise ValueError(
-                f"価格 run（id={run.id}）の SPY に {evaluation_date} の足がありません"
-            )
-        bench = {day: close for day, close in bench.items() if day <= evaluation_date}
+    bench, bench_is_total = _benchmark_closes(session, run.id)
     trading_days = tuple(sorted(bench))
     evaluation_date = trading_days[-1]
     query = select(PriceSelection).where(
@@ -311,35 +290,8 @@ def technical_inputs_for_latest_run(
             evaluation_date=evaluation_date,
             trading_days=trading_days,
             bench=bench,
+            bench_is_total=bench_is_total,
         )
         for selection in selections
     )
     return TechnicalRun(price_run_id=run.id, evaluation_date=evaluation_date, results=results)
-
-
-@dataclass(frozen=True)
-class TechnicalSummary:
-    """件数だけの集計（`technicals` コマンドの出力。実データの値は含めない）。"""
-
-    price_run_id: int
-    evaluation_date: date
-    targets: int
-    complete: int  # 全項目がそろった
-    partial: int  # 算出したが一部の項目が欠けた
-    unavailable: Mapping[str, int]  # 算出しない理由 → 件数
-    missing_by_field: Mapping[str, int]  # 欠けた項目 → 件数（FIELD_NAMES の順）
-
-
-def summarize(run: TechnicalRun) -> TechnicalSummary:
-    inputs = [r for r in run.results if isinstance(r, TechnicalInputs)]
-    unavailable = Counter(r.reason for r in run.results if isinstance(r, TechnicalUnavailable))
-    missing = Counter(name for r in inputs for name in r.missing)
-    return TechnicalSummary(
-        price_run_id=run.price_run_id,
-        evaluation_date=run.evaluation_date,
-        targets=len(run.results),
-        complete=sum(1 for r in inputs if not r.missing),
-        partial=sum(1 for r in inputs if r.missing),
-        unavailable=dict(unavailable),
-        missing_by_field={name: missing[name] for name in FIELD_NAMES if missing[name]},
-    )

@@ -71,8 +71,10 @@ def percent(value: Decimal) -> str:
 
 
 def signed_percent(value: Decimal) -> str:
-    """+7.5% / −6.0%。符号を必ず付ける。"""
+    """+7.5% / −6.0%。符号を必ず付ける（丸めて 0 になる値だけは、向きが無いので 0.0%）。"""
     ratio = _to_tenth(value)
+    if ratio == 0:
+        return "0.0%"
     sign = MINUS if ratio < 0 else "+"
     return f"{sign}{abs(ratio)}%"
 
@@ -95,6 +97,16 @@ def shares(value: Decimal) -> str:
 def ymd(value: date) -> str:
     """2026-09-05。"""
     return value.isoformat()
+
+
+def month_day(value: date) -> str:
+    """7月1日。"""
+    return f"{value.month}月{value.day}日"
+
+
+def slash_day(value: date) -> str:
+    """7/1。合図の文の中の短い日付。"""
+    return f"{value.month}/{value.day}"
 
 
 def ymd_hm(value: datetime) -> str:

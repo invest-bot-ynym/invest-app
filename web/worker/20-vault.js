@@ -712,11 +712,27 @@ async function ensureAppOpen() {
   appOpen = true;
 }
 
+// 読み込んだ版の personal の版がこの一式の期待と違う（配布の直後の古い一式・控えに戻した置き場など）。開かずに終える。
+// 登録し直しなどでアプリが既に開いているときは、メモリの DB がもう置き換わっているので、書き込みと取り直しも止める
+function refuseVersion() {
+  session = null;
+  post({ type: "unlock-failed", reason: "version" });
+  if (!appOpen) return;
+  state = "blocked";
+  blockText = TEXT.versionMismatch;
+  postVersionMismatch();
+}
+
 // 開く手順の結果を、Worker の状態と殻への知らせにする
 async function finishOpen(result) {
   postResolved(result.resolved);
   switch (result.kind) {
     case "open":
+      // info が無いのは控えからの送り直しの後（build_version が版を確かめてから送っている）
+      if (result.info && !result.info.expected_head) {
+        refuseVersion();
+        return;
+      }
       await ensureAppOpen();
       await loadDevicePrices(); // 端末に封じて置いた株価の DB を、最初の画面の前に置く（P3 Task 9）
       state = "unlocked";
@@ -729,10 +745,15 @@ async function finishOpen(result) {
     case "token": {
       // 控えで開く（見るだけ。W6）。控えが無ければ開けない
       const { files } = await readState();
-      if (files.size === 0 || !loadLocal(files)) {
+      const local = files.size === 0 ? null : loadLocal(files);
+      if (!local) {
         session = null;
         const reason = result.kind === "token" ? "token-invalid" : "unreachable";
         post({ type: "unlock-failed", reason });
+        return;
+      }
+      if (!local.expected_head) {
+        refuseVersion();
         return;
       }
       await ensureAppOpen();

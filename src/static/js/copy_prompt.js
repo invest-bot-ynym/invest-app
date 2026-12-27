@@ -25,7 +25,11 @@
     var button = event.target.closest("[data-copy-target]");
     if (!button) { return; }
     var textarea = document.getElementById(button.getAttribute("data-copy-target"));
-    var result = document.querySelector('[data-section="copy_result"]');
+    // 1 画面にボタンが複数あるときは、ボタンが結果を出す場所の id を持つ（無ければ画面に 1 つの欄）
+    var resultId = button.getAttribute("data-copy-result");
+    var result = resultId
+      ? document.getElementById(resultId)
+      : document.querySelector('[data-section="copy_result"]');
     if (!textarea || !result) { return; }
     var finish = function (ok) { show(result, ok ? OK : NG, ok); };
     if (navigator.clipboard && navigator.clipboard.writeText) {

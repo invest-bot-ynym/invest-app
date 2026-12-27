@@ -6,7 +6,7 @@
 1. 欠損は常に末尾（昇順でも降順でも）
 2. 同値はティッカーの昇順（読み込むたびに並びが入れ替わらないようにする）
 
-保有の軸は「既定の並び（ティッカー順）」と「買値からの %」の2つ。金額・上限・
+保有の軸は「既定の並び（枠の順〔長期保有・乗換・育成〕、枠の中はティッカー順）」と「買値からの %」の2つ。金額・上限・
 配当利回りの軸は外した（分析特化への作り直し）。
 
 向きは軸ごとに固定し、昇降の切り替えを作らない。どの軸にも役に立つ向きが
@@ -21,8 +21,11 @@ from enum import StrEnum
 
 from src.domain.candidate import buy_price_gap
 from src.domain.entry import holding_pct_from_entry
+from src.domain.labels import SEGMENT_LABEL
 from src.domain.types import Candidate, Holding
 
+# 枠の並び。表示名の表の順（長期保有 → 乗換戦略 → 育成戦略）を正とする
+_SEGMENT_ORDER = tuple(SEGMENT_LABEL)
 
 class HoldingSort(StrEnum):
     """保有節の並べ替えの軸。値がそのまま URL のクエリに入る。"""
@@ -73,10 +76,10 @@ def parse_candidate_sort(value: str | None) -> CandidateSort:
 
 
 def _holding_value(holding: Holding, key: HoldingSort) -> Decimal | None:
-    # DEFAULT は値で並べない（全員が同値になり、ティッカー順だけが効く）
     if key is HoldingSort.GAIN_RATIO:
         return holding_pct_from_entry(holding)
-    return Decimal("0")
+    # DEFAULT は枠の順。保有側は大きいほうが上なので、先の枠ほど大きい値にする
+    return Decimal(-_SEGMENT_ORDER.index(holding.segment))
 
 
 def _candidate_value(candidate: Candidate, key: CandidateSort) -> Decimal | None:
@@ -112,7 +115,7 @@ def _ordered[T](
 
 
 def sort_holdings(holdings: Sequence[Holding], key: HoldingSort) -> tuple[Holding, ...]:
-    """保有節の並べ替え。既定はティッカー順、買値からの % は大きいほうが上。"""
+    """保有節の並べ替え。既定は枠の順（同じ枠はティッカー順）、買値からの % は大きいほうが上。"""
     return _ordered(
         holdings,
         lambda h: _holding_value(h, key),

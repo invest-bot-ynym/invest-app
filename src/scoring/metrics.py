@@ -8,9 +8,7 @@
 `FactsProvider` から `MetricInputs` 全体を組み立てる）**・
 **`collect_common_equity`（Red Flag「普通株主資本が0以下」と PBR 用の普通株主資本を
 1時点ぶん組み立てるヘルパー。ROE は 2026-09-23 に株主資本合計へ変更したので、
-`collect_inputs` からは呼ばない。計画 N1・N5）**・
-**`collect_red_flag_inputs`（財務 Red Flag 5種の入力 `FinancialRedFlagInputs` を
-`MetricInputs` から組み立てるヘルパー。3c-5 Task 4）**を持つ。
+`collect_inputs` からは呼ばない。計画 N1・N5）**を持つ。
 
 - **取得（`collect_inputs`）と計算（`compute_metrics`）を分ける。**
   ⚠ **`compute_metrics` は純粋関数**（固定入力だけで単独確認できる。
@@ -48,7 +46,6 @@ from src.scoring.common_equity import (
     derive_common_equity,
 )
 from src.scoring.fcf import FcfTtm, build_fcf_quarters, build_fcf_ttm
-from src.scoring.financial_red_flags import FinancialRedFlagInputs
 from src.scoring.metric_value import MetricInput, MetricOutcome
 from src.scoring.metrics_growth import (
     EPS_GROWTH,
@@ -523,55 +520,6 @@ def collect_common_equity(
     evidence = PreferredEvidence(facts=tuple(facts))
 
     return derive_common_equity(stockholders_equity, preferred_stock_value, evidence)
-
-
-def collect_red_flag_inputs(
-    provider: FactsProvider, inputs: MetricInputs, *, as_of: datetime
-) -> FinancialRedFlagInputs:
-    """財務 Red Flag 5種の判定に要る入力（`FinancialRedFlagInputs`）を組む
-    （3c-5 Task 4。正本 6-3章）。
-
-    ⚠ `assess_financial_red_flags` の呼び出しはここでは行わない（判定は
-    呼び出し側の責務。ここは `collect_inputs` が組んだ `MetricInputs` から、
-    Red Flag 専用の追加取得（普通株主資本・長期負債）を足して束ねるだけ）。
-    """
-    common_equity: Datum[CommonEquityValue]
-    if isinstance(inputs.total_assets, NotAcquired):
-        # 基準日が決まらなかった原因が取得失敗かもしれない
-        # （_current_ratio_metric・valuation_inputs.financial_snapshot と同じ判定）
-        common_equity = inputs.total_assets
-    elif inputs.latest_balance_end is None:
-        common_equity = Missing(MissingKind.DATA_INSUFFICIENT, "残高の基準日が決まっていません")
-    else:
-        common_equity = collect_common_equity(
-            provider, balance_end=inputs.latest_balance_end, as_of=as_of
-        )
-
-    long_term_debt: Datum[BalanceValue]
-    if "long_term_debt" not in SPECS:
-        # ⚠ 初版では減点に使わない（6-3-2章。risk.py の SUPPRESSED_KINDS）が、
-        # 判定・記録用の取得はここで行う（範囲書4章）。SPECS 自体から消える
-        # 将来の縮退にも備えて分岐しておく
-        long_term_debt = Missing(
-            MissingKind.DATA_INSUFFICIENT, "長期負債は初版非発動のため取得しない"
-        )
-    elif inputs.latest_balance_end is None:
-        long_term_debt = Missing(MissingKind.DATA_INSUFFICIENT, "残高の基準日が決まっていません")
-    else:
-        long_term_debt = normalize_balance(
-            "long_term_debt", provider, ttm_end=inputs.latest_balance_end, as_of=as_of
-        )
-
-    return FinancialRedFlagInputs(
-        common_equity=common_equity,
-        net_income_ttm=inputs.net_income.current_ttm,
-        net_income_ttm_prior=inputs.net_income.prior_ttm,
-        fcf_ttm=collect_fcf_ttm(inputs),
-        fcf_ttm_prior=collect_fcf_ttm(inputs, prior=True),
-        current_ratio=_current_ratio_metric(inputs),
-        long_term_debt=long_term_debt,
-        total_assets=inputs.total_assets,
-    )
 
 
 def _is_instant(fact: CandidateFact) -> bool:

@@ -20,18 +20,8 @@
   ここに基本状態による分岐を書かないこと。条件式が散ると、状態の組み合わせが
   静かに壊れる。
 #}
-{% for section in view.sections %}{% include section.template %}
-{%- if section.value == "holdings" and view.rotation_cards %}
-{#
-  ROTATION カードの節（設計6章・9-8）。乗換戦略の保有にだけ出る
-  （view.rotation_cards が空なら節ごと出さない。?scenario= 指定時は常に空）。
-  既存の節の並びを崩さないため、保有銘柄の節（holdings）の直後にだけ置く。
-#}
-<section class="section rotation" data-section="rotation_cards">
-  {{ ui.section_head("ROTATION", view.rotation_cards|length ~ " 銘柄", "", "ROTATION") }}
-  {% for card in view.rotation_cards %}
-  {% include "partials/rotation_card.html" %}
-  {% endfor %}
-</section>
-{%- endif %}{% endfor %}
+{% if view.brake_text %}
+<p data-section="brake_notice"><a class="rule-edit-link" href="/performance">{{ view.brake_text }}</a></p>
+{% endif %}
+{% for section in view.sections %}{% include section.template %}{% endfor %}
 {% endblock %}

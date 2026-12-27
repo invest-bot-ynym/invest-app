@@ -1,0 +1,36 @@
+{% import "macros/ui.html" as ui %}
+{#
+  今日の合図（作り直し② B 部）。何が起きたか・次にすること・理由の 3 文を 1 行にする。
+  行の全体が銘柄の詳細へのリンク。出す行と文は Python が決めている。
+#}
+<section class="section alerts" data-section="actions_card">
+  <div class="card alerts__card">
+    <div class="alerts__head">
+      <h2 class="alerts__title">今日の合図</h2>
+      {% if view.actions.count_badge %}{{ ui.count_badge(view.actions.count_badge) }}{% endif %}
+    </div>
+
+    {% for row in view.actions.rows %}
+    <a class="list-row" href="{{ row.href }}">
+      <p class="alerts__row-desc">
+        {{ ui.status_symbol(row.badge) }}<span class="sr-only">{{ row.badge.screen_reader_label }}</span>
+        {{ row.what }}
+      </p>
+      <p class="alerts__row-desc">{{ row.next_step }}</p>
+      <p class="sub">{{ row.reason }}</p>
+      {% if row.note %}
+      <p class="sub">{{ row.note }}</p>
+      {% endif %}
+    </a>
+    <p><a class="rule-edit-link" href="{{ row.guide_href }}">この合図の説明</a></p>
+    {% endfor %}
+
+    {% if view.actions.message %}
+    <p class="alerts__row-desc" data-section="actions_message">
+      {{ ui.status_badge(view.actions.message, "zero__message-badge") }}
+    </p>
+    {% endif %}
+
+    <p data-section="candidates_line"><a class="rule-edit-link" href="/screening">{{ view.actions.candidates_text }}</a></p>
+  </div>
+</section>

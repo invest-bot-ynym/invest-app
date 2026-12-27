@@ -5,6 +5,9 @@
 #   app  : <フォルダ>（`python -m tools.build_web` の site）の、`data/` 以外で置き換える。今の `data/` は残す
 #   data : <フォルダ>/data/（`python -m tools.build_data` の出力）で `data/` だけを置き換える。残すのは
 #          新しい manifest の data_id のフォルダと、置き換える前の manifest の data_id のフォルダだけ
+#   どちらも、今の公開データの市場の版（manifest の `schema_head`）が <フォルダ>/data/manifest.json の版と違えば、
+#   今の公開データは写さない（新しいアプリは読めず、許可リストも違うので、下の検査で必ず止まる）。市場の版が変わる配布は
+#   app → data の順にする。data を書くまでの間、アプリは「まだこのアプリの版になっていません」と出す
 #
 # 手順: 今の gh-pages を浅く取り（無ければ空）、先頭の commit を控える → 新しい木を、今の木から必要な部分を
 # 写して作る（消す操作は無い）→ 組み上がった木を検査する（`check_public_tree(…, allow_previous=True)` と
@@ -202,6 +205,26 @@ print(data_id)
 PY
 }
 
+# 2 つの manifest.json の `schema_head`（市場の版）が、どちらも読めて違うときだけ 0。読めなければ 1（判断は後の検査に任せる）
+other_version() {
+  "$py" - "$1" "$2" <<'PY'
+import json
+import sys
+
+heads = []
+for path in sys.argv[1:3]:
+    try:
+        with open(path, "rb") as stream:
+            head = json.loads(stream.read(4 * 1024 * 1024).decode("utf-8"))["schema_head"]
+    except (OSError, ValueError, KeyError, TypeError):
+        raise SystemExit(1)
+    if not isinstance(head, str) or not head:
+        raise SystemExit(1)
+    heads.append(head)
+raise SystemExit(0 if heads[0] != heads[1] else 1)
+PY
+}
+
 # $1 の直下のものを $2 へ写す（`.git`・`data` とその別名は除く。除くものは $3 以降）
 copy_top() {
   local src="$1" dst="$2"
@@ -243,7 +266,9 @@ attempt_once() {
 
   if [ "$mode" = app ]; then
     copy_top "$folder" "$new" .git data
-    if [ -d "$old/data" ]; then
+    if other_version "$folder/data/manifest.json" "$old/data/manifest.json"; then
+      echo "今の公開データは、このアプリと市場の版が違うので残さない（毎日の処理が作り直すまで、アプリは開かない）"
+    elif [ -d "$old/data" ]; then
       cp -a "$old/data" "$new/"
     fi
   else
@@ -252,7 +277,9 @@ attempt_once() {
     [ -d "$folder/data/$new_id" ] || { echo "$folder/data/$new_id（manifest の data_id のフォルダ）が無い" >&2; exit 1; }
     copy_top "$old" "$new" .git data
     mkdir -p "$new/data"
-    if [ -f "$old/data/manifest.json" ]; then
+    if other_version "$folder/data/manifest.json" "$old/data/manifest.json"; then
+      echo "前の公開データは、市場の版が違うので残さない"
+    elif [ -f "$old/data/manifest.json" ]; then
       prev_id="$(manifest_id "$old/data/manifest.json")" || prev_id=""
     fi
     cp -a "$folder/data/manifest.json" "$new/data/"

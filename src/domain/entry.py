@@ -25,12 +25,13 @@ def pct_from_entry(close: Fraction, entry_price_micros: int | None) -> Fraction 
 def holding_pct_from_entry(holding: Holding) -> Decimal | None:
     """持っている銘柄の、買値からの変化を % の数値で返す（+25 なら +25%）。
 
-    株価か買値が無ければ `None`。画面の一覧と並べ替えが同じ値を使う。
+    終値も買値も、判定の行の日の株数の基準で比べる（分割をまたいでも狂わない）。
+    どちらかが無ければ `None`。画面の一覧と並べ替えが同じ値を使う。
     """
-    if holding.price is None or holding.entry_price is None:
+    signals = holding.signals
+    if signals is None or signals.close is None or signals.entry_value is None:
         return None
-    micros = int(holding.entry_price * MICROS_PER_DOLLAR)
-    ratio = pct_from_entry(Fraction(holding.price), micros)
-    if ratio is None:
+    if signals.entry_value <= 0:
         return None
+    ratio = Fraction(signals.close) / Fraction(signals.entry_value) - 1
     return Decimal(ratio.numerator * 100) / Decimal(ratio.denominator)

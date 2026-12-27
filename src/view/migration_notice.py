@@ -9,6 +9,7 @@
 
 from typing import assert_never
 
+from src.browser.runtime import is_browser
 from src.storage.migration_state import MigrationState, MigrationStatus
 from src.view.system_notice import SystemNotice, SystemState
 
@@ -37,8 +38,17 @@ _LEGACY_SPLIT_MESSAGE = (
 )
 
 
+# ブラウザ（スマホ）では PC のコマンドを打てない。版の違いはアプリの一式が古いか、置き場が古いかなので、再読み込みを案内する
+_BROWSER_MESSAGE = "アプリの版と、保存したデータの版が合いません。再読み込みしてください"
+_BROWSER_UNKNOWN_MESSAGE = "データの版を確認できません。再読み込みしてください"
+
+
 def build_migration_notice(state: MigrationState) -> SystemNotice | None:
     """帯に出す通知を作る。問題なければ None（＝帯を出さない）。"""
+    if state.status is not MigrationStatus.OK and is_browser():
+        unknown = state.status is MigrationStatus.UNKNOWN
+        message = _BROWSER_UNKNOWN_MESSAGE if unknown else _BROWSER_MESSAGE
+        return SystemNotice(SystemState.ACTION_REQUIRED, message)
     match state.status:
         case MigrationStatus.OK:
             return None

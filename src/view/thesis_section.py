@@ -1,7 +1,6 @@
 """銘柄詳細の「投資理由と条件」節（4a Task 7）。
 
-汎用の銘柄詳細（`holding_general.py`）と Rotation 詳細（`rotation_detail.py`）の
-両方から使う共通ヘルパ。`StoredInstrument` の4欄（投資理由・継続条件・見直し条件・
+銘柄詳細（`holding_detail.py`）で使うヘルパ。`StoredInstrument` の4欄（投資理由・継続条件・見直し条件・
 売却理由）から、記入のある欄だけを表示用の行に組み替える。
 """
 

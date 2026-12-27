@@ -5,12 +5,13 @@ tz 付きのまま入れると読み戻しで比較が壊れる）。
 """
 
 import re
+from dataclasses import asdict, fields, replace
 from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
 
 from src.domain.rule_changes import settings_rule_changes
-from src.domain.types import Settings
+from src.domain.types import SETTING_RANGES, Settings
 from src.storage.models import AppSettings
 from src.storage.rule_changes_repo import add_rule_changes
 
@@ -18,24 +19,34 @@ _ROW_ID = 1
 
 
 def load_settings(session: Session) -> Settings:
-    """保存済みの運用ルールを返す。行が無ければ既定値（初回は書き込み不要）。"""
+    """保存済みの運用ルールを返す。行が無ければ既定値（初回は書き込み不要）。
+
+    範囲の外の値と NULL（後から足した列）は、その項目だけ既定値で読む（1 列の壊れで全部の画面が開かなくならないように）。
+    """
     row = session.get(AppSettings, _ROW_ID)
     if row is None:
         return Settings()
-    return Settings(
-        protection_ready_pct=row.protection_ready_pct,
-        protection_active_pct=row.protection_active_pct,
-        protection_trailing_pct=row.protection_trailing_pct,
-        earnings_risk_days=row.earnings_risk_days,
-    )
+    values = {}
+    for item in fields(Settings):
+        value = getattr(row, item.name)
+        if value is None:
+            continue
+        bounds = SETTING_RANGES.get(item.name)
+        if bounds is None or bounds[0] <= value <= bounds[1]:
+            values[item.name] = value
+    return Settings(**values)
 
 
 def save_settings(
-    session: Session, settings: Settings, now: datetime | None = None
+    session: Session,
+    settings: Settings,
+    now: datetime | None = None,
+    *,
+    reason: str | None = None,
 ) -> None:
     """id=1 に upsert する。now はテストが時刻を差し込むための口。
 
-    naive は UTC とみなす。閾値などが動いたら記録を積む（設計書 6-1）。
+    naive は UTC とみなす。値が動いたら記録を積む（設計書 6-1）。`reason` は積む全部の行に付ける。
     """
     aware = now or datetime.now(UTC)
     if aware.tzinfo is None:
@@ -48,25 +59,14 @@ def save_settings(
     before = load_settings(session)
     row = session.get(AppSettings, _ROW_ID)
     if row is None:
-        session.add(
-            AppSettings(
-                id=_ROW_ID,
-                protection_ready_pct=settings.protection_ready_pct,
-                protection_active_pct=settings.protection_active_pct,
-                protection_trailing_pct=settings.protection_trailing_pct,
-                earnings_risk_days=settings.earnings_risk_days,
-                updated_at=updated_at,
-            )
-        )
+        session.add(AppSettings(id=_ROW_ID, updated_at=updated_at, **asdict(settings)))
     else:
-        row.protection_ready_pct = settings.protection_ready_pct
-        row.protection_active_pct = settings.protection_active_pct
-        row.protection_trailing_pct = settings.protection_trailing_pct
-        row.earnings_risk_days = settings.earnings_risk_days
+        for name, value in asdict(settings).items():
+            setattr(row, name, value)
         row.updated_at = updated_at
     add_rule_changes(
         session,
-        settings_rule_changes(before, settings),
+        tuple(replace(c, reason=reason) for c in settings_rule_changes(before, settings)),
         occurred_at=updated_at,
     )
     session.commit()
@@ -103,18 +103,11 @@ def set_price_api_key(session: Session, key: str, now: datetime | None = None) -
     if row is None:
         if value is None:
             return  # 消す対象が無い
-        defaults = Settings()
         aware = now or datetime.now(UTC)
         stamp = aware if aware.tzinfo is None else aware.astimezone(UTC).replace(tzinfo=None)
         session.add(
             AppSettings(
-                id=_ROW_ID,
-                protection_ready_pct=defaults.protection_ready_pct,
-                protection_active_pct=defaults.protection_active_pct,
-                protection_trailing_pct=defaults.protection_trailing_pct,
-                earnings_risk_days=defaults.earnings_risk_days,
-                updated_at=stamp,
-                twelve_data_api_key=value,
+                id=_ROW_ID, updated_at=stamp, twelve_data_api_key=value, **asdict(Settings())
             )
         )
     else:

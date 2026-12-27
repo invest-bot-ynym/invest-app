@@ -47,6 +47,14 @@ class TwelveDataAuthError(TwelveDataError):
     """401 / 403。全体を止める。"""
 
 
+class TwelveDataParseError(TwelveDataError):
+    """`status` が ok の応答の `values` が壊れている（無い・形が違う・日付が重複する）。
+
+    通信の失敗（同じく code が None）と見分けるための子クラス。親で捕まえる既存の呼び出しの動きは変わらない
+    （作り直し② A 部の裁定 10。試しの日足の取得が、この系列だけを飛ばすために使う）。
+    """
+
+
 GetJson = Callable[[str, Mapping[str, str], Mapping[str, str]], tuple[int, object]]
 # (url, params, headers) -> (HTTP ステータス, JSON を解析した値)
 # ⚠ URL を引数にしたのは api_usage（Task 6）が time_series と別エンドポイントを
@@ -58,14 +66,17 @@ def to_micros(text: str) -> int:
 
     配当調整後の値は小数第7位まで返ることがあるため、小数第6位（100万分の1ドル）に
     偶数丸め（ROUND_HALF_EVEN）で揃える。1ドルの100万分の1未満の差は指標に影響しない。
+
+    数でない値・NaN・無限大・桁の大きすぎる値は、どれも ValueError にする（`Decimal` は比べるときや丸めるときにも
+    `InvalidOperation` を投げる。漏れると、1 つの系列の壊れた値で、毎日の株価の取得の全体が止まる）。
     """
     try:
         value = Decimal(text)
+        if value < 0:
+            raise ValueError("負の値は扱えません")
+        rounded = value.quantize(Decimal("0.000001"), rounding=ROUND_HALF_EVEN)
     except InvalidOperation as exc:
-        raise ValueError(f"数値として解析できません: {text!r}") from exc
-    if value < 0:
-        raise ValueError("負の値は扱えません")
-    rounded = value.quantize(Decimal("0.000001"), rounding=ROUND_HALF_EVEN)
+        raise ValueError(f"数値として解析できません: {text[:40]!r}") from exc
     return int(rounded * 1_000_000)
 
 
@@ -78,7 +89,11 @@ def _error_code(body: object) -> int | None:
 
 
 def parse_time_series(body: object) -> tuple[PriceBarValue, ...]:
-    """`{"status": "ok", "values": [...]}` を日付昇順の `PriceBarValue` へ変換する。"""
+    """`{"status": "ok", "values": [...]}` を日付昇順の `PriceBarValue` へ変換する。
+
+    終値が 0（丸めて 0 を含む）の行は、足の無い日として捨てる。応答ごと拒むと、その 1 行が窓から消えるまで
+    銘柄の全部の足が古いまま残るため。どの行も 0 なら、応答がおかしいので拒む。
+    """
     if not isinstance(body, dict):
         raise TwelveDataError("応答がJSONオブジェクトではありません", code=None)
 
@@ -91,12 +106,12 @@ def parse_time_series(body: object) -> tuple[PriceBarValue, ...]:
 
     values = body.get("values")
     if not isinstance(values, list) or not values:
-        raise TwelveDataError("values がありません", code=None)
+        raise TwelveDataParseError("values がありません", code=None)
 
     bars: dict[date, PriceBarValue] = {}
     for row in values:
         if not isinstance(row, dict):
-            raise TwelveDataError("valuesの要素がJSONオブジェクトではありません", code=None)
+            raise TwelveDataParseError("valuesの要素がJSONオブジェクトではありません", code=None)
         try:
             bar_date = date.fromisoformat(str(row["datetime"]))
             open_micros = to_micros(str(row["open"]))
@@ -106,14 +121,17 @@ def parse_time_series(body: object) -> tuple[PriceBarValue, ...]:
             volume_text = str(row["volume"])
             volume = int(volume_text) if volume_text != "" else None
         except (KeyError, ValueError) as exc:
-            raise TwelveDataError("valuesの値を解析できません", code=None) from exc
+            raise TwelveDataParseError("valuesの値を解析できません", code=None) from exc
         if bar_date in bars:
-            raise TwelveDataError(f"日付が重複しています: {bar_date.isoformat()}", code=None)
+            raise TwelveDataParseError(f"日付が重複しています: {bar_date.isoformat()}", code=None)
         bars[bar_date] = PriceBarValue(
             bar_date, open_micros, high_micros, low_micros, close_micros, volume
         )
 
-    return tuple(bars[d] for d in sorted(bars))
+    priced = tuple(bars[d] for d in sorted(bars) if bars[d].close_micros > 0)
+    if not priced:
+        raise TwelveDataParseError("終値がどれも 0 です", code=None)
+    return priced
 
 
 def _retry_wait(status: int, body: object) -> float | None:

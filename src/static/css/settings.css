@@ -27,6 +27,28 @@
   font-weight: 700;
 }
 
+/* 名前と値の下に説明が付く 2 行の項目。項目どうしの間を、説明との間より広くする */
+.rule-item--two-line {
+  margin-bottom: 12px;
+}
+
+.rule-item--two-line .rule-item__label {
+  color: var(--text-primary);
+}
+
+.rule-item--two-line .rule-item__value {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* 値と名前の下に添える小さな説明（何を数えた値か・既定値） */
+.rule-item__sub {
+  display: block;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .rule-item__note {
   margin: -8px 0 8px;
 }
@@ -39,8 +61,15 @@
   gap: 8px;
 }
 
+/* 名前が残りの幅を全部使うので、札と「編集」の位置がどの行でもそろう */
 .rule-row__head {
+  flex: 1;
   min-width: 0;
+}
+
+.rule-row .segment-chip {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .rule-row__ticker {
@@ -52,11 +81,6 @@
   margin-left: 8px;
   color: var(--text-secondary);
   font-size: 13px;
-}
-
-.rule-row__classification {
-  font-size: 13px;
-  white-space: nowrap;
 }
 
 .rule-empty {
@@ -175,6 +199,21 @@
   border: 0;
   padding: 0;
   margin: 0 0 var(--gap-card);
+}
+
+/* legend の既定の余白を消し、ほかの欄の名前と左端をそろえる */
+.form-choice > legend {
+  padding: 0;
+}
+
+/* 選べない（文字だけの）値 */
+.form-choice__fixed {
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.form-choice__fixed + .form-field__note {
+  margin: 4px 0 0;
 }
 
 .form-choice__option {

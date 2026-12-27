@@ -1,6 +1,6 @@
 """業績推移の表示モデル（3d-3 Task 4。計画 `docs/plans/2026-09-24-3d3-financial-trends.md`）。
 
-`src/scoring/fy_series.py` が組んだ4指標の FY 時系列を、汎用の銘柄詳細・Rotation 詳細の
+`src/scoring/fy_series.py` が組んだ4指標の FY 時系列を、銘柄詳細の
 「業績の推移」節が使う文字列・グラフ（`Markup`）・数値表へ組み替えるだけの純粋関数。
 DB もテンプレートも触らない。このモジュールで `Markup` を新しく作らない
 （`render_signed_bar_chart` が返したものをそのまま渡す）。

@@ -10,6 +10,7 @@
 //   {type: "refresh"}（前面に戻ったとき。公開データと上書きと株価を取り直す。P3 判断 26）/
 //   {type: "set-third", id, repo, token}（置き場③のリポジトリとトークンを登録する。空のリポジトリは③を使わない。結果は op-result。P3 Task 10）/
 //   {type: "set-price-key", id, key}（Twelve Data の API キーを登録する。結果は op-result {ok, reason, text}。P3 Task 9）/
+//   {type: "pass-review", id}（見送った候補の値動きを取る。結果は op-result {ok}。作り直し② C 部）/
 //   {type: "test", op, ...}（一式が test_hooks で、`boot` に test: true があるときだけ。?test=1 の試験の入口）
 // Worker → 殻: progress・ready・unlocked {mode}・unlock-failed {reason}・response {keepInput?}・asset-missing・
 //   network-error・fatal、P2 の version-mismatch（メモリの DB の版が一式の期待と違う。保存せずに知らせる）・save-status・halted・confirm-latest・need-new-passphrase・unsure-resolved・
@@ -60,7 +61,7 @@ const decoder = new TextDecoder();
 
 // "booting" | "saving" | "ready" | "unlocked"（書ける）| "offline"（控えで開いた。見るだけ）|
 // "unsure"（送ったか分からない書き込みがある。見るだけ）| "token"（トークンが無効。見るだけ）|
-// "blocked"（置き場の合言葉が変わった。見るだけ）| "halted"（止めた）| "closed"（別のタブが取り上げた）
+// "blocked"（置き場の合言葉か、個人データの版が変わった。書けない）| "halted"（止めた）| "closed"（別のタブが取り上げた）
 let state = "booting";
 let base = "";
 let testMode = false;
@@ -326,6 +327,10 @@ def _shell_clear_overlay():
     return _shell_market("clear_overlay")
 
 
+def _shell_set_guides(data):
+    return _shell_market("set_guides", _shell_bytes(data))
+
+
 def _shell_set_fetch_state(kind, value):
     return _shell_market("set_fetch_state", str(kind), str(value))
 
@@ -367,6 +372,14 @@ def _shell_ingest_series(run_id, symbol, mode, status, body, now_iso):
     return _shell_price(
         "ingest_series", int(run_id), str(symbol), str(mode), int(status), str(body), str(now_iso)
     )
+
+
+def _shell_pass_review_plan(now_iso, calls_today):
+    return _shell_price("pass_review_plan", str(now_iso), int(calls_today))
+
+
+def _shell_pass_review_ingest(symbol, status, body, now_iso):
+    return _shell_price("pass_review_ingest", str(symbol), int(status), str(body), str(now_iso))
 
 
 def _shell_finish_price_run(run_id, now_iso):
@@ -450,6 +463,7 @@ const HELPER_NAMES = {
   pickOverlay: "_shell_pick_overlay",
   applyOverlay: "_shell_apply_overlay",
   clearOverlay: "_shell_clear_overlay",
+  setGuides: "_shell_set_guides",
   setFetchState: "_shell_set_fetch_state",
   dataStatus: "_shell_data_status",
   pricePlan: "_shell_price_plan",
@@ -459,6 +473,8 @@ const HELPER_NAMES = {
   ingestSeries: "_shell_ingest_series",
   finishPriceRun: "_shell_finish_price_run",
   backfill: "_shell_backfill",
+  passReviewPlan: "_shell_pass_review_plan",
+  passReviewIngest: "_shell_pass_review_ingest",
   loadPrices: "_shell_load_prices",
   dumpPrices: "_shell_dump_prices",
   describeInternal: "_shell_describe_internal",

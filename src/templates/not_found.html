@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{#
+  開こうとした画面の対象が無いとき（404）。売った銘柄の「全部売った」へブラウザで戻った・消した銘柄の編集へ戻った、など。
+  ブラウザの殻は HTML でない応答を画面に出せないので、行き先のある画面を返す（src/app.py の not_found）。
+#}
+{% block title %}開けません{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">開けません</h1>
+</header>
+<section class="card" data-section="not_found">
+  <p>{{ view.message }}</p>
+  {% if view.link %}
+  <p class="note"><a class="tap-row" href="{{ view.link[0] }}">{{ view.link[1] }}</a></p>
+  {% else %}
+  <p class="note"><a href="/holdings">保有・候補の一覧へ</a></p>
+  {% endif %}
+</section>
+{% endblock %}

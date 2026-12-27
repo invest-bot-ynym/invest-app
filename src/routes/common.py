@@ -96,6 +96,15 @@ def _check_both_systems(engine: Engine) -> MigrationState:
     return MigrationState(MigrationStatus.UNAPPLIED, personal_current, personal_head)
 
 
+def _data_id() -> str | None:
+    """ブラウザの中で公開データを置いてあるときの、その版。それ以外は None。"""
+    if not is_browser():
+        return None
+    from src.browser import market_entry
+
+    return market_entry.current_data_id() or None
+
+
 def _instrument_by_ticker(session: Session, ticker: str) -> StoredInstrument | None:
     """ティッカー一致の銘柄を1件返す（区分・状態は問わない。無ければ None）。"""
     return next((i for i in list_instruments(session) if i.ticker == ticker), None)

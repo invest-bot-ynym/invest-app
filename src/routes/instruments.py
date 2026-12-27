@@ -7,9 +7,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.orm import Session
 
-from src.domain.labels import INSTRUMENT_FORM_TITLE
+from src.analysis.segments import Segment
+from src.domain.labels import INSTRUMENT_FORM_TITLE, second_rotation_notice
 from src.domain.types import InstrumentStatus
 from src.routes.common import templates
+from src.storage import positions_repo
 from src.storage.deps import get_db_session
 from src.storage.instruments_repo import (
     StoredInstrument,
@@ -17,9 +19,12 @@ from src.storage.instruments_repo import (
     delete_instrument,
     get_instrument,
     ticker_exists,
+    ticker_has_other_trades,
     update_instrument,
 )
 from src.view.instruments_form import (
+    NAME_FIELD,
+    SEGMENT_FIELD,
     TICKER_FIELD,
     DeleteConfirmView,
     InstrumentInput,
@@ -37,13 +42,13 @@ _HOLDING_FORM: "_FormConfig" = dict(
     title=INSTRUMENT_FORM_TITLE["new_holding"],
     action="/settings/instruments/new/holding",
     show_entry=True,
-    classification_label="分類",
+    segment_legend="枠",
 )
 _CANDIDATE_FORM: "_FormConfig" = dict(
     title=INSTRUMENT_FORM_TITLE["new_candidate"],
     action="/settings/instruments/new/candidate",
     show_entry=False,
-    classification_label="想定分類",
+    segment_legend="買うならどの枠か",
 )
 
 
@@ -53,25 +58,46 @@ def _render_instrument_form(
     values: Mapping[str, str],
     errors: Mapping[str, str] | None = None,
     status_code: int = 200,
+    rotation_notice: str | None = None,
 ) -> HTMLResponse:
+    view = build_instrument_form(
+        **config, values=values, errors=errors, rotation_notice=rotation_notice
+    )
     return templates.TemplateResponse(
         request=request,
         name="instruments_form.html",
-        context={"view": build_instrument_form(**config, values=values, errors=errors)},
+        context={"view": view},
         status_code=status_code,
     )
 
 
+def _prefill(request: Request) -> dict[str, str]:
+    """持っていない銘柄の画面から来たときの初期値（検査は送るときにする）。知らない枠は入れない。"""
+    query = request.query_params
+    values = {key: query[key] for key in (TICKER_FIELD, NAME_FIELD) if key in query}
+    segment = query.get(SEGMENT_FIELD)
+    if segment in {option.value for option in Segment}:
+        values[SEGMENT_FIELD] = segment
+    return values
+
+
+def _rotation_notice(session: Session) -> str | None:
+    """乗換戦略の保有が今 1 つ以上あるときの知らせ（拒まない）。"""
+    return second_rotation_notice(positions_repo.rotation_holdings(session))
+
+
 @router.get("/settings/instruments/new/holding", response_class=HTMLResponse)
-def new_holding(request: Request) -> HTMLResponse:
+def new_holding(request: Request, session: Session = Depends(get_db_session)) -> HTMLResponse:
     """保有の登録フォーム（instruments 仕様 3-2）。"""
-    return _render_instrument_form(request, _HOLDING_FORM, values={})
+    return _render_instrument_form(
+        request, _HOLDING_FORM, values=_prefill(request), rotation_notice=_rotation_notice(session)
+    )
 
 
 @router.get("/settings/instruments/new/candidate", response_class=HTMLResponse)
 def new_candidate(request: Request) -> HTMLResponse:
     """候補の登録フォーム。買った日・買値の欄は無い（instruments 仕様 3-2）。"""
-    return _render_instrument_form(request, _CANDIDATE_FORM, values={})
+    return _render_instrument_form(request, _CANDIDATE_FORM, values=_prefill(request))
 
 
 async def _create_from_form(
@@ -91,16 +117,22 @@ async def _create_from_form(
         parsed = None
     if parsed is None:
         return _render_instrument_form(
-            request, config, values=raw, errors=errors, status_code=400
+            request,
+            config,
+            values=raw,
+            errors=errors,
+            status_code=400,
+            rotation_notice=(
+                _rotation_notice(session) if status is InstrumentStatus.HOLDING else None
+            ),
         )
     create_instrument(
         session,
         ticker=parsed.ticker,
         name=parsed.name,
         kind=parsed.kind,
-        classification=parsed.classification,
+        segment=parsed.segment,
         status=status,
-        strategy=parsed.strategy,
         entry_date=parsed.entry_date,
         entry_price=parsed.entry_price,
         entry_price_source=parsed.entry_price_source,
@@ -144,7 +176,12 @@ class _FormConfig(TypedDict):
     title: str
     action: str
     show_entry: bool
-    classification_label: str
+    segment_legend: str
+
+
+def _locked_segment(stored: StoredInstrument) -> Segment | None:
+    """保有の枠は編集の画面から変えられない。候補は変えられる。"""
+    return stored.segment if stored.status is InstrumentStatus.HOLDING else None
 
 
 def _form_config_for(stored: StoredInstrument) -> _FormConfig:
@@ -154,14 +191,38 @@ def _form_config_for(stored: StoredInstrument) -> _FormConfig:
             title=INSTRUMENT_FORM_TITLE["edit_holding"],
             action=f"/settings/instruments/{stored.id}/edit",
             show_entry=True,
-            classification_label="分類",
+            segment_legend="枠",
         )
     return _FormConfig(
         title=INSTRUMENT_FORM_TITLE["edit_candidate"],
         action=f"/settings/instruments/{stored.id}/edit",
         show_entry=False,
-        classification_label="想定分類",
+        segment_legend="買うならどの枠か",
     )
+
+
+class _PositionLinks(TypedDict, total=False):
+    sold_path: str
+    segment_path: str
+    hold_path: str
+    undo_sold: tuple[str, int]
+
+
+def _position_links(session: Session, stored: StoredInstrument) -> _PositionLinks:
+    """編集の画面に置く、操作への入口。"""
+    if stored.status is InstrumentStatus.HOLDING:
+        return _PositionLinks(
+            sold_path=f"/holdings/{stored.ticker}/sold",
+            segment_path=f"/holdings/{stored.ticker}/segment",
+        )
+    links = _PositionLinks(hold_path=f"/settings/instruments/{stored.id}/hold")
+    trade = positions_repo.undoable_trade(session, stored)
+    if trade is not None:
+        links["undo_sold"] = (
+            f"/settings/instruments/{stored.id}/undo-sold",
+            trade.position_no,
+        )
+    return links
 
 
 def _stored_or_404(session: Session, instrument_id: int) -> StoredInstrument:
@@ -186,9 +247,11 @@ def edit_instrument(
             "view": build_instrument_form(
                 **_form_config_for(stored),
                 values=values_from_stored(stored),
+                locked_segment=_locked_segment(stored),
                 delete_path=f"/settings/instruments/{stored.id}/delete",
                 show_reason=True,
                 entry_price_source=stored.entry_price_source,
+                **_position_links(session, stored),
             )
         },
     )
@@ -215,6 +278,13 @@ async def edit_instrument_save(
     ):
         errors = {**errors, TICKER_FIELD: "このティッカーは登録済みです"}
         parsed = None
+    if (
+        parsed is not None
+        and parsed.ticker != stored.ticker
+        and ticker_has_other_trades(session, stored, parsed.ticker)
+    ):
+        errors = {**errors, TICKER_FIELD: "このティッカーには売った記録があるので、変えられません"}
+        parsed = None
     if parsed is None:
         return templates.TemplateResponse(
             request=request,
@@ -224,9 +294,11 @@ async def edit_instrument_save(
                     **config,
                     values=raw,
                     errors=errors,
+                    locked_segment=_locked_segment(stored),
                     delete_path=f"/settings/instruments/{stored.id}/delete",
                     show_reason=True,
                     entry_price_source=stored.entry_price_source,
+                    **_position_links(session, stored),
                 )
             },
             status_code=400,
@@ -237,8 +309,7 @@ async def edit_instrument_save(
         ticker=parsed.ticker,
         name=parsed.name,
         kind=parsed.kind,
-        classification=parsed.classification,
-        strategy=parsed.strategy,
+        segment=parsed.segment,
         entry_date=parsed.entry_date,
         entry_price=parsed.entry_price,
         entry_price_source=parsed.entry_price_source,

@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ view.title }}{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">{{ view.title }}</h1>
+</header>
+
+{% if view.blocked %}
+<div class="card">
+  <p class="delete-confirm">{{ view.ticker }} {{ view.name }}</p>
+  <p class="form-field__error" data-section="blocked"><span aria-hidden="true">!</span> {{ view.blocked }}</p>
+</div>
+<p class="rules-form__actions"><a class="rules-form__cancel" href="{{ view.cancel_path }}">{{ view.back_label }}</a></p>
+{% else %}
+<form class="rules-form" method="post" action="{{ view.action }}">
+  <div class="card">
+    <p class="delete-confirm">{{ view.ticker }} {{ view.name }}</p>
+    {% if view.notice %}
+    <p class="form-field__note sub" data-section="rotation_notice"><span aria-hidden="true">!</span> {{ view.notice }}</p>
+    {% endif %}
+    <fieldset class="form-choice">
+      <legend class="form-field__label">枠</legend>
+      {% for option in view.options %}
+      <label class="form-choice__option"><input type="radio" name="segment" value="{{ option.value }}" {% if view.segment_value == option.value %}checked{% endif %} /> {{ option.label }}</label>
+      {% endfor %}
+      {% if view.errors.segment %}
+      <p class="form-field__error" data-section="segment_error"><span aria-hidden="true">!</span> {{ view.errors.segment }}</p>
+      {% endif %}
+    </fieldset>
+    <div class="form-field">
+      <label class="form-field__label" for="entry_date">買った日</label>
+      <input class="form-field__input num" id="entry_date" name="entry_date" type="date" min="1990-01-01" value="{{ view.entry_date_value }}" />
+      <p class="form-field__note sub">乗換戦略と育成戦略では必須。長期保有は空でも保存できます</p>
+      {% if view.errors.entry_date %}
+      <p class="form-field__error" data-section="entry_date_error"><span aria-hidden="true">!</span> {{ view.errors.entry_date }}</p>
+      {% endif %}
+    </div>
+    <div class="form-field">
+      <label class="form-field__label" for="entry_price">1株の買値（USD）</label>
+      <input class="form-field__input num" id="entry_price" name="entry_price" inputmode="decimal" value="{{ view.entry_price_value }}" />
+      <p class="form-field__note sub">空でも保存できます。小数は4桁まで。SBI 証券の約定の値を入れます</p>
+      {% if view.errors.entry_price %}
+      <p class="form-field__error" data-section="entry_price_error"><span aria-hidden="true">!</span> {{ view.errors.entry_price }}</p>
+      {% endif %}
+    </div>
+  </div>
+  <div class="rules-form__actions">
+    <button class="btn btn--primary" type="submit">持ち始める</button>
+    <a class="rules-form__cancel" href="{{ view.cancel_path }}">キャンセル</a>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

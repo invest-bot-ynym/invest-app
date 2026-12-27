@@ -85,14 +85,16 @@
       transparent 3px 7px
     );
 
-  /* 運用区分は「暗い塗り」。CORE＝御剣ワインレッド、SATELLITE＝成歩堂ブルー。
+  /* 枠は「暗い塗り」。CORE＝御剣ワインレッド、ROTATION・MULTIBAGGER＝成歩堂ブルー
+     （2 つは同じ紺青で、文字で区別する）。
      損益も赤と青を使うので、色相ではなく層（塗り／文字）と明度で分ける
      （docs/specs/2026-08-11-court-record-world-first-design.md 2章）。
      **金の細枠を添えるのは凡例のチップだけ**（2026-08-13）。バーと背表紙は
      枠を外した——4px のバーに 1px の枠は入らず、背表紙は枠で囲わない方針のため。
      区分の必守経路は「位置」と「文字」なので、枠が無くても情報は落ちない。 */
   --core: #721d28;
-  --satellite: #1d3c72;
+  --rotation: #1d3c72;
+  --multibagger: #1d3c72;
 
   /* 損益は日本式（利益が赤、損失が青）。向きは SBI証券アプリに合わせ、
      色味は法廷の対決構図から起こす。利益＝御剣の緋、損失＝成歩堂の青 */
@@ -104,7 +106,7 @@
 
   /* 塗りの上に置く文字。前景と背景が入れ替わるので暗色になる */
   --on-fill: #231a05; /* gold / warning の塗りの上 */
-  --on-segment: #f4efe0; /* core / satellite の暗い塗りの上に置く文字（象牙） */
+  --on-segment: #f4efe0; /* core / rotation / multibagger の暗い塗りの上に置く文字（象牙） */
 
   /* 書体は3つの役割で分ける。
      読む文字はシステムのゴシック、数値は同梱の等幅、見出しは同梱の明朝。
@@ -142,7 +144,6 @@
   --chart-volume: var(--neutral);
   --chart-stop: var(--loss);
   --chart-marker: var(--text-secondary);
-  --chart-score: var(--gold);
   --chart-bar: var(--gold);
   --chart-bar-negative: var(--loss);
 }

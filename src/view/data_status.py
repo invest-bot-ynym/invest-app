@@ -22,7 +22,7 @@ class DataStatusView:
     """`_data_status.html` が描く値。`notices` は文言を完成させたもの（先頭の記号を含む）。"""
 
     notices: tuple[str, ...]
-    prices_date_text: str  # 候補の株価の最終取得日
+    prices_date_text: str  # 候補のデータの取引日
     sec_date_text: str  # 決算データの最終取り込み日
     quarantined_text: str  # 検疫中の件数
 
@@ -39,20 +39,20 @@ def build_data_status(status: Mapping[str, Any]) -> DataStatusView:
     overlay_day = _day(status.get("overlay_trade_date"))
     showing = f"（{overlay_day} の値を表示しています）" if source == "device" and overlay_day != _DASH else ""
     if status.get("stale_prices"):
-        notices.append(f"! 候補の株価は {overlay_day} の取引日まで（毎日の更新が止まっているか、遅れています）")
+        notices.append(f"! 候補のデータは {overlay_day} の取引日まで（毎日の更新が止まっているか、遅れています）")
     if status.get("stale_sec"):
         notices.append(
             f"! 決算データは {_day(status.get('sec_through'))} の提出分まで（毎日の更新が止まっているか、遅れています）"
         )
     if error == "auth":
-        notices.append(f"? 候補の株価を読めていません（置き場③のトークンを確かめてください）{showing}")
+        notices.append(f"? 候補のデータを読めていません（置き場③のトークンを確かめてください）{showing}")
     elif error == "unreachable" and source == "device":
-        notices.append(f"? 候補の株価を更新できませんでした（{overlay_day} の値を表示しています）")
-    elif error == "waiting":
-        notices.append(f"? 候補の株価は更新を待っています{showing}")
+        notices.append(f"? 候補のデータを更新できませんでした（{overlay_day} の値を表示しています）")
+    elif error in ("format", "waiting"):
+        notices.append(f"? 候補のデータを読めません（更新を待っています）{showing}")
     elif source == "none":
         # 上の 3 つのどれでもない（更新できず表示できる値も無い unreachable を含む）
-        notices.append("? 候補の株価をまだ読めていません")
+        notices.append("? 候補のデータをまだ読めていません")
     if status.get("core_state") == "fallback":
         notices.append(f"! 公開データを更新できませんでした（{_day(status.get('built_at'))} の版で表示しています）")
     return DataStatusView(

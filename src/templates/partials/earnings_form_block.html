@@ -1,0 +1,30 @@
+{#
+  決算日の入力フォーム（3c-6 設計 9-6 章。src/view/earnings_form.py の EarningsFormView）。
+  次回決算日は「確定（手入力）」だけ（推定は未実装）。
+#}
+<section class="section" data-section="earnings_form">
+  {{ ui.section_head("決算日の入力", "", "", "EARNINGS") }}
+  <form class="rules-form" method="post" action="{{ view.earnings_form.action }}">
+    <div class="form-field">
+      <label class="form-field__label" for="earnings_date">次回決算日（確定・手入力）</label>
+      <input
+        class="form-field__input"
+        type="date"
+        id="earnings_date"
+        name="earnings_date"
+      />
+      {% if view.earnings_form.error_text %}
+      <p class="form-field__error" data-section="earnings_date_error"><span aria-hidden="true">!</span> {{ view.earnings_form.error_text }}</p>
+      {% endif %}
+    </div>
+    <div class="rules-form__actions">
+      <button class="btn btn--primary" type="submit">保存する</button>
+    </div>
+  </form>
+  {% if view.earnings_form.latest_text %}
+  <p class="sub">{{ view.earnings_form.latest_text }}</p>
+  {% endif %}
+  {% if view.earnings_form.settled_text %}
+  <p class="sub">{{ view.earnings_form.settled_text }}</p>
+  {% endif %}
+</section>

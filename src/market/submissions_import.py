@@ -232,6 +232,33 @@ def find_filing(payload: str, accn: str) -> ParsedFiling | None:
     return None
 
 
+_SIC_MIN, _SIC_MAX = 100, 9999
+
+
+def parse_sic(payload: object) -> int | None:
+    """submissions の最上位の `sic`（文字列）を整数にする（作り直し② A 部 判断 7）。
+
+    `payload` は応答の JSON 文字列か、それを読んだ辞書。空・数でない・範囲（100〜9999）の外・
+    欠け・読めない応答は None（例外にしない）。
+    """
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError:
+            return None
+    if not isinstance(payload, dict):
+        return None
+    raw = payload.get("sic")
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    # 長すぎる数字は範囲の外（`int()` の桁数の上限に当たる前に止める）
+    if not (text.isascii() and text.isdigit()) or len(text) > 8:
+        return None
+    sic = int(text)
+    return sic if _SIC_MIN <= sic <= _SIC_MAX else None
+
+
 def merge_filing_without_commit(
     session: Session, cik: int, filing: ParsedFiling
 ) -> MergeApiResult:

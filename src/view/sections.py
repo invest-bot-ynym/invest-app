@@ -20,6 +20,14 @@ class NavItem:
 
 
 @dataclass(frozen=True)
+class LinkView:
+    """文 1 つのリンク。"""
+
+    label: str
+    href: str
+
+
+@dataclass(frozen=True)
 class RowValueView:
     """一覧の行・カードの中の1つの値。
 
@@ -34,37 +42,52 @@ class RowValueView:
 
 
 @dataclass(frozen=True)
-class AlertRowView:
-    """要確認カードの1行。"""
+class ActionRowView:
+    """行動の 1 行。何が起きたか・次にすること・理由（行の全体が銘柄の詳細へのリンク）。"""
 
     badge: StatusBadge
-    kind_label: str
-    ticker: str
-    description: str
+    what: str
+    next_step: str
+    reason: str
+    note: str | None
+    href: str
+    guide_href: str  # 合図の説明（`/signals/{kind}`）
 
 
 @dataclass(frozen=True)
-class AlertsCardView:
-    count_text: str
-    criteria_text: str
-    rows: tuple[AlertRowView, ...]
-    count_badge: StatusBadge
-    unjudged_badge: StatusBadge | None = None
+class ActionsCardView:
+    rows: tuple[ActionRowView, ...]
+    count_badge: StatusBadge | None = None
+    # 行動が無いときの文、または行動の下に添える「判定できていない」の文
+    message: StatusBadge | None = None
+    # いちばん下の 1 行（条件がそろった候補の数。行き先は銘柄捜査）
+    candidates_text: str = ""
 
 
 @dataclass(frozen=True)
-class ZeroCardView:
-    count_text: str
-    badge: StatusBadge
-    count_badge: StatusBadge
-    last_review_text: str | None = None
+class AskRowView:
+    """AI に聞くとよい場面の 1 行（1 銘柄に 1 行）。"""
+
+    text: str
+    link: LinkView
 
 
 @dataclass(frozen=True)
-class MissingCardView:
-    count_text: str
-    items: tuple[str, ...]
+class AskCardView:
+    rows: tuple[AskRowView, ...]
+
+
+@dataclass(frozen=True)
+class UndecidedRowView:
+    text: str
+    note: str | None = None
+    edit_path: str | None = None
+
+
+@dataclass(frozen=True)
+class UndecidedCardView:
     count_badge: StatusBadge
+    rows: tuple[UndecidedRowView, ...]
 
 
 @dataclass(frozen=True)
@@ -82,13 +105,13 @@ class SummaryView:
 class HoldingCardView:
     ticker: str
     name: str
-    classification_token: str
+    segment_token: str
     category_label: str
     entry_date: RowValueView
     entry_price: RowValueView
     pct: RowValueView
     overall: StatusBadge
-    alert_count_text: str
+    basis_text: str
     last_analyzed_text: str
     thesis_text: str | None = None
     summary: SummaryView | None = None
@@ -161,16 +184,17 @@ class SectionUnreadableView:
 class HoldingRowView:
     """保有の行。3行に収める（ui.list_row の 3行）。
 
-    1行目右＝買った日、2行目右＝1 株の買値、3行目右＝買値からの %。
+    1行目右＝高値からの %、2行目右＝基準の取引日、3行目右＝買値からの %。
+    買値と買った日は詳細だけに出す。
     """
 
     ticker: str
     name: str
     href: str
-    classification_token: str
+    segment_token: str
     category_label: str
-    entry_date: RowValueView
-    entry_price: RowValueView
+    high_gap: RowValueView
+    basis: RowValueView
     overall: StatusBadge
     pct_label: str
     pct: RowValueView
@@ -183,7 +207,7 @@ class CandidateRowView:
     ticker: str
     name: str
     href: str
-    classification_token: str
+    segment_token: str
     category_label: str
     price: RowValueView
     gap: RowValueView
@@ -197,6 +221,8 @@ class HoldingsSectionView:
     chips: tuple[SortChipView, ...] = ()
     rows: tuple[HoldingRowView, ...] = ()
     empty: SectionEmptyView | None = None
+    notice: str | None = None  # 乗換戦略が 2 銘柄以上のとき
+    industry_lines: tuple[str, ...] = ()  # 同じ業種の組
 
 
 @dataclass(frozen=True)
@@ -231,23 +257,6 @@ class RulesSectionView:
     candidates_rows: tuple[ClassificationRowView, ...] = ()
     holdings_empty_text: str | None = None
     candidates_empty_text: str | None = None
-
-
-@dataclass(frozen=True)
-class AiLinkRowView:
-    """AI のリンク節の1行（1社ぶん。4b 設計 B8）。"""
-
-    label: str
-    status_text: str  # "既定" か "設定済み"
-
-
-@dataclass(frozen=True)
-class AiLinksSectionView:
-    """AI のリンク節。読めなかったとき（表が無い）は rows が空で error_text が入る。"""
-
-    rows: tuple[AiLinkRowView, ...]
-    edit_path: str = "/settings/ai-links/edit"
-    error_text: str | None = None
 
 
 @dataclass(frozen=True)

@@ -7,8 +7,9 @@
 
 from decimal import ROUND_HALF_UP, Decimal
 
+from src.analysis.segments import Segment
 from src.domain.entry import holding_pct_from_entry
-from src.domain.types import EntryPriceSource, Holding, SatelliteStrategy
+from src.domain.types import EntryPriceSource, Holding
 from src.view import format as fmt
 from src.view.badge import Status, StatusBadge, missing_amount_view
 from src.view.sections import RowValueView
@@ -69,7 +70,7 @@ def entry_price_value(holding: Holding, *, labeled: bool = True) -> RowValueView
     """1 株の買値。出どころが約定でなければ「参考」の印を付ける。"""
     if holding.entry_price is None:
         # 乗換戦略は買値が判定の入力なので欠けとして出す。ほかの枠は任意
-        if holding.strategy is SatelliteStrategy.ROTATION:
+        if holding.segment is Segment.ROTATION:
             return _from_badge(StatusBadge(Status.MISSING, "買値未入力"))
         return _from_badge(StatusBadge(Status.UNCHANGED, "買値なし"))
     text = f"{'買値 ' if labeled else ''}{fmt.unit_price(holding.entry_price)}"

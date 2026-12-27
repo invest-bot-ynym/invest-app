@@ -28,9 +28,15 @@ _WARRANT_PATTERN = re.compile(r"\bWarrants?\b", re.IGNORECASE)
 _UNIT_PATTERN = re.compile(r"\bUnits?\b", re.IGNORECASE)
 _RIGHT_PATTERN = re.compile(r"\bRights?\b", re.IGNORECASE)
 _PREFERRED_NAME_PATTERN = re.compile(
-    r"\bPreferred\s+(?:Stock|Shares?|Securities)\b", re.IGNORECASE
+    r"\b(?:Preferred\s+(?:Stock|Shares?|Securities)|Preference\s+Shares?)\b", re.IGNORECASE
 )
 _DEPOSITARY_PATTERN = re.compile(r"\bDepositary\b", re.IGNORECASE)
+# 上場している社債（"5.25% Subordinated Notes due 2061" など）。発行した会社と同じ CIK なので、外さないと
+# 会社の財務のまま株の候補に並ぶ（2026-12-24 に写しの DB で 160 銘柄あまり）。"Bond" だけでは社名と投資信託
+# （"Our Bond, Inc."・"Municipal Bond Trust"）に当たるので、社債の種別を表す語に絞る
+_DEBT_PATTERN = re.compile(r"\b(?:Notes?|Debentures?|Mortgage\s+Bonds?)\b", re.IGNORECASE)
+# 社名に "Note" などが入る会社の普通株は、社債として外さない
+_COMMON_STOCK_PATTERN = re.compile(r"\b(?:Common|Ordinary|Capital)\s+(?:Stock|Shares?)\b", re.IGNORECASE)
 
 
 class Eligibility(StrEnum):
@@ -52,6 +58,7 @@ class ExclusionReason(StrEnum):
     RIGHT = "right"
     PREFERRED_NAME = "preferred_name"
     DEPOSITARY = "depositary"
+    DEBT = "debt"
 
 
 class PendingReason(StrEnum):
@@ -83,7 +90,7 @@ def _judge(
     より根本的な区分を先に見る:
     1. テスト銘柄（実在する証券ですらない）
     2. ETF（資産クラスが違う）
-    3. 銘柄名から分かる非普通株（ワラント・ユニット・ライツ・優先株・ADR）
+    3. 銘柄名から分かる非普通株（ワラント・ユニット・ライツ・優先株・ADR・社債）
     4. ACT Symbol の `$`（otherlisted 側の優先株。銘柄名に "Preferred" と
        書かれていない場合の保険。nasdaqlisted 側は act_symbol が常に
        None なのでここでは発火しない）
@@ -103,6 +110,8 @@ def _judge(
         return Eligibility.EXCLUDED, ExclusionReason.PREFERRED_NAME
     if _DEPOSITARY_PATTERN.search(symbol.name):
         return Eligibility.EXCLUDED, ExclusionReason.DEPOSITARY
+    if _DEBT_PATTERN.search(symbol.name) and not _COMMON_STOCK_PATTERN.search(symbol.name):
+        return Eligibility.EXCLUDED, ExclusionReason.DEBT
     if symbol.act_symbol and _PREFERRED_MARK in symbol.act_symbol:
         return Eligibility.EXCLUDED, ExclusionReason.PREFERRED
     if cik is None:

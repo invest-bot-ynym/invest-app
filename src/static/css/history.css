@@ -52,28 +52,11 @@
   font-size: 14px;
 }
 
-.history-row__line--wrap {
-  flex-wrap: wrap;
-  row-gap: 4px;
-}
-
-.history-row__answers {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  justify-content: flex-end;
-}
-
-.history-row__answer-badge {
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .history-row__change {
+  display: block;
+  margin-top: 4px;
   font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .history-row__toggle {
@@ -104,6 +87,12 @@
   margin: 0 0 8px;
   font-size: 14px;
   line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* AI の原文は改行を保つ */
+.history-row__raw {
+  white-space: pre-wrap;
 }
 
 .history-row__abstract-label {

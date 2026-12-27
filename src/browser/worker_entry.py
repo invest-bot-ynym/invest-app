@@ -324,8 +324,10 @@ def load_version(main_blob: bytes, chunks_json: str) -> str:
     `chunks_json` は `{パス: base64}`（置き場の `vault/archive/` の下のファイル全部）。目録のパスの集合と渡されたパスの集合が
     違う（足りない・余分）・sha256 が違う・目録のパスが `chunk_path` の形でない・開けない・戻した結果が壊れている、
     のどれかで `VaultError`（`VaultFormatError` は `VaultError` に包む。失敗のときは `personal.db` を書き換えない）。
-    戻り値は `{seq, saved_at, hash, chunk_plain_hashes, applied_ids}` の JSON（`hash` は main の暗号文の sha256 の 16 進、
-    `chunk_plain_hashes` はチャンクの平文の sha256 の 16 進）。書いた後は共有エンジンを捨てる（次の要求で開き直す）。
+    戻り値は `{seq, saved_at, hash, chunk_plain_hashes, applied_ids, expected_head}` の JSON（`hash` は main の暗号文の
+    sha256 の 16 進、`chunk_plain_hashes` はチャンクの平文の sha256 の 16 進、`expected_head` は読み込んだ DB の personal の
+    版がこの一式の期待と同じか。違っても読み込みは行い、開くかは Worker が決める）。書いた後は共有エンジンを捨てる
+    （次の要求で開き直す）。
     """
     key = vault_v2.subkey(_require_slot("current").root, "personal")
     try:
@@ -356,6 +358,7 @@ def load_version(main_blob: bytes, chunks_json: str) -> str:
             "hash": vault_v2.cipher_hash(main_blob).hex(),
             "chunk_plain_hashes": plain_hashes,
             "applied_ids": applied,
+            "expected_head": _is_expected_personal_head(db_bytes),
         }
     )
 
@@ -386,23 +389,28 @@ class PersonalVersionMismatch(Exception):
 _PERSONAL_VERSION_MESSAGE = "個人データの版が、このアプリの版と合いません"
 
 
-def _require_expected_personal_head(db_bytes: bytes) -> None:
-    """DB の `alembic_version_personal` の版の集合が、期待する版（環境変数）と等しいことを確かめる。
+def _is_expected_personal_head(db_bytes: bytes) -> bool:
+    """DB の `alembic_version_personal` の版の集合が、期待する版（環境変数）と等しいか。
 
-    違うとき・期待が空のとき・版の表を読めないときは `PersonalVersionMismatch`（確かめられないものは保存しない）。
+    違うとき・期待が空のとき・版の表を読めないときは False（確かめられないものは、合っていると見なさない）。
     """
     expected = expected_from_env()["personal"]
     if not expected:
-        raise PersonalVersionMismatch(_PERSONAL_VERSION_MESSAGE)
+        return False
     conn = sqlite3.connect(":memory:")
     try:
         conn.deserialize(db_bytes)
         actual = {str(row[0]) for row in conn.execute("SELECT version_num FROM alembic_version_personal")}
     except (sqlite3.Error, MemoryError):
-        raise PersonalVersionMismatch(_PERSONAL_VERSION_MESSAGE) from None
+        return False
     finally:
         conn.close()
-    if actual != expected:
+    return actual == expected
+
+
+def _require_expected_personal_head(db_bytes: bytes) -> None:
+    """`_is_expected_personal_head` が False なら `PersonalVersionMismatch`（確かめられないものは保存しない）。"""
+    if not _is_expected_personal_head(db_bytes):
         raise PersonalVersionMismatch(_PERSONAL_VERSION_MESSAGE)
 
 

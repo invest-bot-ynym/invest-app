@@ -1,17 +1,13 @@
 """基本状態の判定と、出すセクションの並び。HOME_SCREEN.md 2章。
 
-画面の状態は「基本状態」と「欠損フラグ」の2つで決まる。排他的な5種類ではない。
-「要確認0件」と「一部データ欠損」は同時に起こりうるため、1つの軸に押し込むと
-組み合わせが表現できない。
-
-2-5 の表と 2-6 の順序をここに閉じ込め、テンプレート側には基本状態による分岐を
+状態 × セクションの表示可否と順序をここに閉じ込め、テンプレート側には基本状態による分岐を
 一切書かない。条件式が散ると、状態の組み合わせが静かに壊れる。
 """
 
 from dataclasses import dataclass
 from enum import StrEnum
 
-from src.domain.types import Holding, PortfolioSnapshot
+from src.domain.types import PortfolioSnapshot
 
 
 class BaseState(StrEnum):
@@ -20,20 +16,12 @@ class BaseState(StrEnum):
     LOADING = "loading"
     EMPTY = "empty"
     ERROR = "error"
-    ZERO = "zero"
     NORMAL = "normal"
 
 
 @dataclass(frozen=True)
 class ScreenState:
-    """基本状態 ＋ 欠損フラグ。
-
-    has_missing_data は normal / zero のときだけ意味を持つ。
-    empty / error / loading ではそもそも数値を出さないため使わない。
-    """
-
     base: BaseState
-    has_missing_data: bool
 
 
 class Section(StrEnum):
@@ -43,9 +31,9 @@ class Section(StrEnum):
     EMPTY_CARD = "empty_card"
     ERROR_CARD = "error_card"
     LAST_VALUES_CARD = "last_values_card"
-    MISSING_CARD = "missing_card"
-    ALERTS_CARD = "alerts_card"
-    ZERO_CARD = "zero_card"
+    ACTIONS_CARD = "actions_card"
+    ASK_CARD = "ask_card"
+    UNDECIDED_CARD = "undecided_card"
     RULE_CHANGES = "rule_changes"
     HOLDINGS = "holdings"
     SOURCE_FOOTER = "source_footer"
@@ -55,80 +43,43 @@ class Section(StrEnum):
         return f"partials/{self.value}.html"
 
 
-@dataclass(frozen=True)
-class MissingItem:
-    """不足項目カードに出す1行。"""
-
-    ticker: str | None
-    description: str
-
-
 _TAIL: tuple[Section, ...] = (
     Section.HOLDINGS,
     Section.SOURCE_FOOTER,
 )
 
 
-def _holding_missing_items(holding: Holding) -> list[MissingItem]:
-    items: list[MissingItem] = []
-    ticker = holding.ticker
-
-    if holding.entry_date is None:
-        items.append(MissingItem(ticker, f"{ticker} 買った日を入れてください"))
-    if holding.price is None:
-        items.append(MissingItem(ticker, f"{ticker} 株価を取得できていません"))
-    if holding.dividend_per_share_annual is None:
-        items.append(MissingItem(ticker, f"{ticker} 1株当たり配当を取得できていません"))
-    if holding.alerts is None:
-        items.append(MissingItem(ticker, f"{ticker} 要確認の判定ができていません"))
-
-    items.extend(MissingItem(ticker, note) for note in holding.missing_notes)
-    return items
-
-
-def collect_missing_items(snapshot: PortfolioSnapshot) -> tuple[MissingItem, ...]:
-    """欠損している項目を集める。normal / zero のときだけ意味を持つ。"""
-    items: list[MissingItem] = []
-    for holding in snapshot.holdings:
-        items.extend(_holding_missing_items(holding))
-    return tuple(items)
-
-
 def resolve_screen_state(snapshot: PortfolioSnapshot) -> ScreenState:
     """基本状態を1つ決める。上から順に見て、最初に当てはまったものを採る。
 
-    仕様 2-1 の表は loading / empty / error / zero / normal の順に並ぶが、
+    仕様 2-1 の表は loading / empty / error / normal の順に並ぶが、
     empty の条件が「取得に成功したうえで保有0件」なので、実装では
     先に「取得に成功したか」を見る。結果は表と同じになる。
     """
     if snapshot.is_loading:
-        return ScreenState(BaseState.LOADING, False)
+        return ScreenState(BaseState.LOADING)
 
     if not snapshot.base_data_readable:
-        return ScreenState(BaseState.ERROR, False)
+        return ScreenState(BaseState.ERROR)
 
     if not snapshot.holdings:
-        return ScreenState(BaseState.EMPTY, False)
+        return ScreenState(BaseState.EMPTY)
 
-    has_missing = bool(collect_missing_items(snapshot))
-    all_judged = all(h.alerts is not None for h in snapshot.holdings)
-    alert_count = sum(len(h.alerts or ()) for h in snapshot.holdings)
-
-    if all_judged and alert_count == 0:
-        return ScreenState(BaseState.ZERO, has_missing)
-    return ScreenState(BaseState.NORMAL, has_missing)
+    return ScreenState(BaseState.NORMAL)
 
 
 def sections_for(
     state: ScreenState,
     *,
     has_previous_values: bool,
+    has_undecided: bool = False,
+    has_ask: bool = False,
 ) -> tuple[Section, ...]:
-    """出すセクションを順番どおりに返す。仕様 2-5 の表と 2-6 の順序が正。
+    """出すセクションを順番どおりに返す。
 
-    運用ルールの変更の記録は「注意点」の次、「根拠となる数値」の前に置く
-    （CLAUDE.md の表示順序 4）。
-    ⚠ 記録が0件でも節は出す（設計 10-1・2026-08-28 裁定）。節ごと消すと
+    normal は「行動 → AI に聞くとよい場面・まだ判定できていないもの（あるときだけ）→
+    前回からの変化 → 根拠となる数値」の順（CLAUDE.md の表示順序）。
+    ⚠ 変更の記録は0件でも節を出す（設計 10-1・2026-08-28 裁定）。節ごと消すと
     「まだ無い」のか「読めなかった」のかが画面から分からなくなるため、
     view 側が empty_text / error_text で言い分ける。
     """
@@ -144,12 +95,10 @@ def sections_for(
             return (Section.ERROR_CARD, *tail, Section.LAST_VALUES_CARD)
         return (Section.ERROR_CARD, *tail)
 
-    head: list[Section] = []
-    if state.has_missing_data:
-        # 欠損は、その下に並ぶ数値すべての信頼性に関わるので先に置く
-        head.append(Section.MISSING_CARD)
-    head.append(
-        Section.ZERO_CARD if state.base is BaseState.ZERO else Section.ALERTS_CARD
-    )
+    head: list[Section] = [Section.ACTIONS_CARD]
+    if has_ask:
+        head.append(Section.ASK_CARD)
+    if has_undecided:
+        head.append(Section.UNDECIDED_CARD)
     head.append(Section.RULE_CHANGES)
     return (*head, *_TAIL)

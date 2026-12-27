@@ -32,8 +32,8 @@ NAMING_CONVENTION = {
 }
 
 
-# 個人データ（personal.db）に入る 9 表。株価の 4 表（`src/storage/prices_schema.py` の PRICE_TABLES）は
-# prices.db、それ以外の表は市場データ（market.db）
+# 旧 1 ファイルから分けるときの personal の 9 表（`split_db` と移行の照合が使う。今の personal の表の一覧ではない）。
+# 株価の 4 表（`src/storage/prices_schema.py` の PRICE_TABLES）は prices.db、それ以外の表は市場データ（market.db）
 PERSONAL_TABLES: frozenset[str] = frozenset(
     {
         "app_settings",
@@ -50,20 +50,43 @@ PERSONAL_TABLES: frozenset[str] = frozenset(
 
 # 旧 1 ファイルの DB には無い、分けた後の移行（p0002 以降）で足した personal の表。
 # 分けるとき（tools/split_db.py）は空のまま残す。今後 personal に表を足したらここに入れる
-POST_SPLIT_PERSONAL_TABLES: frozenset[str] = frozenset({"applied_operations"})
+POST_SPLIT_PERSONAL_TABLES: frozenset[str] = frozenset(
+    {
+        "applied_operations",
+        "daily_evaluations",
+        "signal_events",
+        "closed_trades",
+        "segment_changes",
+        "candidate_passes",
+        "theses",
+        "filing_memos",
+    }
+)
 
 # 同じく、分けた後の移行（p0003 以降）で既存の personal の表に足した列（表 → 列）。
 # 分けるときは元に無いので写さず、列の既定値（NULL か、`backfilled` の false）のまま残す。
-# 今後 personal の表に列を足したらここに入れる
+# 分けた結果は p0003 の形なので、p0004 以降で足した列は入れない（`migration_check --transform` が見る）
 POST_SPLIT_PERSONAL_COLUMNS: dict[str, frozenset[str]] = {
     "app_settings": frozenset({"twelve_data_api_key"}),
     "rotation_snapshots": frozenset({"backfilled"}),
 }
 
-# 旧 1 ファイルの DB には無い、分けた後の移行（m0002）で足した market の表（毎日の決算の取り込みの記録）。
-# 今後 market に表を足したらここに入れる
+# 旧 1 ファイルの DB には無い、分けた後の移行（m0002〜m0007）で足した market の表
+# （毎日の決算の取り込みの記録・分析の材料・候補の一式・書類の本体の名前）。今後 market に表を足したらここに入れる
 POST_SPLIT_MARKET_TABLES: frozenset[str] = frozenset(
-    {"sec_daily_state", "sec_daily_filings", "sec_shares_state"}
+    {
+        "sec_daily_state",
+        "sec_daily_filings",
+        "sec_shares_state",
+        "analysis_facts",
+        "sec_company_info",
+        "sec_analysis_state",
+        "company_materials",
+        "sec_8k_filings",
+        "candidate_sets",
+        "candidate_rows",
+        "sec_report_documents",
+    }
 )
 
 
@@ -74,22 +97,32 @@ class Base(DeclarativeBase):
 class AppSettings(Base):
     """運用ルールの保存先。常に1行（id=1）だけを使う。
 
-    金額は最小単位（セント）の整数で保存する。SQLite は DECIMAL を持たず
-    float 汚染が起きるため（技術設計書 5章）。Decimal との変換は
-    settings_repo.py だけが行う。updated_at は naive UTC。
-
-    利益保護の閾値3つ（%）と決算接近の営業日数は Rotation R1・R5 の設定
-    （rotation 設計 9-4・9-6）。整数のまま持つ（% や営業日数は小数を要らない）。
+    列は `Settings`（src/domain/types.py）の項目と同じ名前・同じ単位の整数。
+    既定値と範囲は `Settings` が持つ。updated_at は naive UTC。
     """
 
     __tablename__ = "app_settings"
     __table_args__ = ({"schema": PERSONAL_SCHEMA},)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    protection_ready_pct: Mapped[int]
-    protection_active_pct: Mapped[int]
-    protection_trailing_pct: Mapped[int]
     earnings_risk_days: Mapped[int]
+    rotation_stop_pct: Mapped[int]
+    rotation_trail_pct: Mapped[int]
+    rotation_timeout_days: Mapped[int]
+    multibagger_drawdown_pct: Mapped[int]
+    multibagger_share_increase_pct: Mapped[int]
+    multibagger_vti_lag_years: Mapped[int]
+    rotation_surge_pct: Mapped[int]
+    multibagger_surge_pct: Mapped[int]
+    switch_signal_enabled: Mapped[bool]
+    switch_margin_pt: Mapped[int]
+    # 仮説の合図を出すか（p0006）。NULL は「出す」
+    thesis_signals_enabled: Mapped[bool | None]
+    candidate_count: Mapped[int]
+    trade_cost_milli_pct: Mapped[int]
+    gain_tax_milli_pct: Mapped[int]
+    dividend_tax_us_milli_pct: Mapped[int]
+    dividend_tax_jp_milli_pct: Mapped[int]
     updated_at: Mapped[datetime]
     # Twelve Data の API キー（P3 判断 13）。Settings の値には入れず、
     # settings_repo の price_api_key / set_price_api_key だけが読み書きする
@@ -103,23 +136,34 @@ class Instrument(Base):
     その出どころ（`EntryPriceSource`）。保有のみ値を持つ（候補は常に NULL）。
     買値と出どころは両方あるか両方 NULL（CHECK 制約で守る）。日時は naive UTC。
 
-    strategy はサテライトのときだけ値を持つ。コアは NULL。
-    この不変条件は CHECK 制約でも守る。ドメイン側の検証（types.py）は
-    アプリ経由の書き込みを守り、この制約は DB を直接触ったときと
-    マイグレーションのバグを守る（設計書 5-1）。
+    segment は枠（core・rotation・multibagger）。候補では「買うならどの枠か」の想定。
+    position_no はその ticker の何回目の売買か（一度も持っていない候補は 0）。
+    run_no は判定の回（持ち始め・枠の付け替え・買った日や買値の訂正・取り消しのたびに 1 進む。0 は判定なし）。
+    segment_entry_date / segment_entry_value_micros は、枠を付け替えた保有だけが持つ「枠に入った日と
+    基準の値」。NULL は「買った日と買値のまま」で、読むときは `instruments_repo.segment_basis` を通す。
+
+    CHECK 制約は、DB を直接触ったときとマイグレーションのバグを守る。
     """
 
     __tablename__ = "instruments"
     __table_args__ = (
         CheckConstraint(
-            "(classification = 'core' AND strategy IS NULL)"
-            " OR (classification = 'satellite' AND strategy IS NOT NULL)",
-            name="strategy_matches_classification",
+            "segment IN ('core', 'rotation', 'multibagger')", name="segment_is_known"
         ),
         CheckConstraint(
             "status != 'candidate' OR (entry_date IS NULL AND entry_price_micros IS NULL"
-            " AND entry_price_source IS NULL)",
+            " AND entry_price_source IS NULL AND segment_entry_date IS NULL"
+            " AND segment_entry_value_micros IS NULL)",
             name="candidate_has_no_entry",
+        ),
+        CheckConstraint(
+            "(segment_entry_date IS NULL) = (segment_entry_value_micros IS NULL)",
+            name="segment_entry_together",
+        ),
+        CheckConstraint(
+            "position_no >= 0 AND run_no >= 0"
+            " AND (status != 'holding' OR (position_no >= 1 AND run_no >= 1))",
+            name="numbers_match_status",
         ),
         CheckConstraint(
             "(entry_price_micros IS NULL) = (entry_price_source IS NULL)",
@@ -136,12 +180,15 @@ class Instrument(Base):
     ticker: Mapped[str] = mapped_column(unique=True)
     name: Mapped[str]
     kind: Mapped[str]
-    classification: Mapped[str]
-    strategy: Mapped[str | None]
+    segment: Mapped[str]
     status: Mapped[str]
+    position_no: Mapped[int]
+    run_no: Mapped[int]
     entry_date: Mapped[date | None]
     entry_price_micros: Mapped[int | None]
     entry_price_source: Mapped[str | None]
+    segment_entry_date: Mapped[date | None]
+    segment_entry_value_micros: Mapped[int | None]
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
     # 投資理由・継続条件・見直し条件・売却理由（自由文・任意。4a）。空文字は入れない
@@ -350,162 +397,6 @@ class SubmissionMeta(Base):
     items_source: Mapped[str | None]
 
 
-class ScreeningRun(Base):
-    """スクリーニングの1回ぶんの実行（設計 market 5-8章）。
-
-    ⚠ 日時は naive UTC。
-    ⚠ **公開 run は同時に1つだけ**。部分ユニークインデックスで DB に守らせる。
-    書きかけの run を画面へ見せないための仕組みなので、アプリ側の約束にしない。
-    """
-
-    __tablename__ = "screening_runs"
-    __table_args__ = (
-        CheckConstraint(
-            "status IN ('running', 'validated', 'published', 'failed')",
-            name="status_is_known",
-        ),
-        Index(
-            "uq_screening_runs_published",
-            "status",
-            unique=True,
-            sqlite_where=text("status = 'published'"),
-            postgresql_where=text("status = 'published'"),
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    as_of: Mapped[datetime]
-    status: Mapped[str] = mapped_column(index=True)
-    rule_version: Mapped[str]
-    started_at: Mapped[datetime]
-    finished_at: Mapped[datetime | None]
-    note: Mapped[str] = mapped_column(default="", server_default="")
-    # F8: バリュエーション軸が基準にした価格 run（3c-4 の V4）。外部キーは張らない
-    # 方針（本ファイル冒頭）に合わせ、id と評価日をそのまま持つだけにする。
-    # 価格 run が無い・未完了のときは両方 None（スコア run 自体は止めない）
-    price_run_id: Mapped[int | None]
-    price_as_of: Mapped[date | None]
-
-
-class ScreeningScore(Base):
-    """1 run・1銘柄・1スコア種別ぶんの結果（設計 scoring 7章）。
-
-    ⚠ `base_exact` は Base Score の**丸め前の値**（7-5章
-    「表示は整数、再現と検証は丸め前」）を `"分子/分母"`（分母は正・既約）の
-    文字列で持つ。`final` は表示用の整数。
-    ⚠ 2026-09-23 まで `base_num` / `base_den`（BigInteger）の2列だった。
-    3軸の重み付き和で分母が 64bit を超え、実データで保存が落ちたので文字列にした
-    （マイグレーション `7b3e5d91c2a4`）。分母が正・既約であることは
-    `screening_scores_repo` が書く前に検査する（SQL では多倍長の gcd を書けない）。
-    ⚠ 軸スコアは表示用の整数で持つ。軸の丸め前の値は保持しない
-    （再現は run の `rule_version` と `as_of` からの再計算で行う）。
-    ⚠ 欠損軸は**カンマ区切りの文字列**で持つ。軸は5つ固定で増えないため、
-    正規化した別表を作るより読み書きが単純になる。
-    """
-
-    __tablename__ = "screening_scores"
-    __table_args__ = (
-        UniqueConstraint(
-            "run_id", "security_id", "score_kind", name="uq_screening_scores_identity"
-        ),
-        # ⚠ CHECK の名前は接頭辞を付けずに渡す。`NAMING_CONVENTION` の
-        # `ck_%(table_name)s_%(constraint_name)s` がここへ展開するので、
-        # 完全形を渡すと `ck_screening_scores_ck_screening_scores_...` になる。
-        CheckConstraint(
-            "base_exact IS NULL OR base_exact LIKE '%/%'",
-            name="base_exact_format",
-        ),
-        CheckConstraint(
-            "final IS NULL OR (final >= 0 AND final <= 100)",
-            name="final_range",
-        ),
-        CheckConstraint(
-            "risk_total <= 0 AND risk_total >= -30",
-            name="risk_range",
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    run_id: Mapped[int] = mapped_column(index=True)
-    security_id: Mapped[int] = mapped_column(index=True)
-    cik: Mapped[int | None]
-    symbol: Mapped[str]
-    # ⚠ 銘柄名は run 時点のものをここへ持つ。`securities` と結合すると、
-    # 後から社名が変わったとき過去 run の表示が書き換わってしまう。
-    name: Mapped[str]
-    score_kind: Mapped[str]
-    status: Mapped[str]
-    final: Mapped[int | None]
-    base_exact: Mapped[str | None]
-    risk_total: Mapped[int] = mapped_column(default=0, server_default="0")
-    growth_score: Mapped[int | None]
-    profitability_score: Mapped[int | None]
-    soundness_score: Mapped[int | None]
-    valuation_score: Mapped[int | None]
-    technical_score: Mapped[int | None]
-    insufficient_axes: Mapped[str] = mapped_column(default="", server_default="")
-    not_acquired_axes: Mapped[str] = mapped_column(default="", server_default="")
-    out_of_scope_axes: Mapped[str] = mapped_column(default="", server_default="")
-    computed_at: Mapped[datetime]
-
-
-class ScoreAdoption(Base):
-    """Score run が採用した報告値の由来（設計 4-1-5-1章 b・計画 D6/D10）。
-
-    `ScreeningScore` には由来を置けない。一意制約が `(run_id, security_id,
-    score_kind)` で指標（`METRIC_SPECS` の9キー）を区別できないうえ、
-    1指標あたりの採用値は1件ではない（TTM は四半期4本、各四半期が
-    1〜4件の入力を採るため、期間指標1本で最大32件）。だから run・銘柄・
-    指標の組ごとに複数行を持てる別表にする。
-
-    列は `AdoptedFact`（`src/scoring/provenance.py`）をそのまま写す
-    （`metric` は `AdoptedFact` には無く、`METRIC_SPECS` のキーをここで足す
-    所属情報）。変換で情報を落とさないため、`start` も含める
-    （`AdoptedFact.start` は残高＝instant のとき None。`AdoptedFact.qtrs`
-    は省略可なので nullable にする）。`acceptance` は SEC 受理日時
-    （naive UTC）。
-
-    ⚠ **一意制約は張らない。** 自然な一意キーは `(run_id, security_id,
-    metric, tag, unit, accn, end, qtrs)` だが、`qtrs` は NULL を取り得て
-    SQL の UNIQUE は NULL 同士を重複と見なさない。`qtrs` が NULL の行は
-    制約をすり抜けるので「効いているように見えて効かない」制約になる
-    （`financial_facts` の一意制約が成立するのは `qtrs` を NOT NULL へ
-    上げた後だからで、ここは事情が違う）。重複は `adopted_facts()` が
-    生成側で畳み、書き込みは run 単位の delete → insert にする
-    （`replace_scores` と同じ形）。
-
-    外部キーは張らない（`models.py` の既存方針）。索引は読み出しの形に
-    合わせて `(run_id, security_id)` の複合索引だけを持つ。
-    """
-
-    __tablename__ = "score_adoptions"
-    __table_args__ = (
-        # ⚠ CHECK の名前は接頭辞を付けずに渡す（ScreeningScore と同じ理由。
-        # `NAMING_CONVENTION` の `ck_%(table_name)s_%(constraint_name)s` が
-        # ここへ展開するので、完全形を渡すと二重になる）。
-        # `financial_facts` の qtrs CHECK は NOT NULL 前提なので `BETWEEN`
-        # だけで足りるが、こちらは NULL（時点残高の由来）を許すので条件が違う。
-        CheckConstraint(
-            "qtrs IS NULL OR qtrs BETWEEN 0 AND 4", name="qtrs_range"
-        ),
-        Index(
-            "ix_score_adoptions_run_id_security_id", "run_id", "security_id"
-        ),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    run_id: Mapped[int]
-    security_id: Mapped[int]
-    metric: Mapped[str]
-    tag: Mapped[str]
-    unit: Mapped[str]
-    accn: Mapped[str]
-    start: Mapped[date | None]
-    end: Mapped[date]
-    qtrs: Mapped[int | None]
-    acceptance: Mapped[datetime]
-
-
 class PriceFetchRun(Base):
     """株価取得の1回ぶんの実行（Phase 3c-1 設計
     `docs/plans/2026-09-23-3c1-price-fetch.md` D5）。
@@ -545,7 +436,7 @@ class PriceFetchRun(Base):
 class PriceSelection(Base):
     """1 run で取得対象に選ばれた銘柄（同設計 D3・D4・D6）。
 
-    保有を先に確保し、残り枠を候補へ radar_score 降順で配る。溢れた候補は
+    保有を先に確保し、残り枠を候補へ配る（`radar_score` の列は使わず NULL を入れる）。溢れた候補は
     `excluded_by_cap`、日次クレジット上限で見送った分は `not_updated`、
     取得自体に失敗した分は `fetch_failed`（理由は `reason`）。
     """
@@ -587,7 +478,7 @@ class PriceSelection(Base):
 class PriceBar(Base):
     """1 run・1銘柄・1調整方式・1日ぶんの株価バー（同設計 D4・D7）。
 
-    `splits`（分割調整のみ）と `all`（配当込み）の2系列を別行で持つ。
+    `splits`（分割調整のみ）・`all`（配当込み。PC と Actions）・`none`（調整なし。端末）を別行で持つ。
     `completed` の run は新しい3つだけ残し、それより古い run の行は削除する
     （`prune_price_bars`。1 run ≒ 30万行のため放置しない）。
     """
@@ -595,7 +486,7 @@ class PriceBar(Base):
     __tablename__ = "price_bars"
     __table_args__ = (
         CheckConstraint(
-            "adjustment_mode IN ('splits', 'all')",
+            "adjustment_mode IN ('splits', 'all', 'none')",
             name="adjustment_mode_is_known",
         ),
         UniqueConstraint(
@@ -760,6 +651,210 @@ class SecSharesState(Base):
     tried_at: Mapped[datetime]
 
 
+class AnalysisFact(Base):
+    """分析の材料の事実（作り直し② 判断 4）。`financial_facts` と同じ列に、提出日と様式を足したもの。
+
+    `financial_facts` の形をそのまま写す（val は scale 倍した整数・訂正提出は accn 違いの別行）。
+    窓より前の提出は `submission_meta` に無いので、提出の時点は `filed` から決める。
+    """
+
+    __tablename__ = "analysis_facts"
+    __table_args__ = (
+        CheckConstraint("scale >= 1", name="scale_positive"),
+        CheckConstraint("qtrs BETWEEN 0 AND 4", name="qtrs_range"),
+        UniqueConstraint(
+            "cik",
+            "taxonomy",
+            "tag",
+            "unit",
+            "end",
+            "qtrs",
+            "accn",
+            name="uq_analysis_facts_identity",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cik: Mapped[int] = mapped_column(index=True)
+    taxonomy: Mapped[str]
+    tag: Mapped[str]
+    unit: Mapped[str]
+    start: Mapped[date | None]
+    end: Mapped[date]
+    qtrs: Mapped[int] = mapped_column(nullable=False)
+    val: Mapped[int] = mapped_column(BigInteger)
+    scale: Mapped[int] = mapped_column(default=1, server_default="1")
+    accn: Mapped[str]
+    fetched_at: Mapped[datetime]
+    # 提出日（companyfacts の `filed`。米国東部の日付）と様式（10-K・10-Q など。`/A` を含む）
+    filed: Mapped[date]
+    form: Mapped[str]
+
+
+class SecCompanyInfo(Base):
+    """会社ごとの SIC（業種コード。作り直し② 判断 7）。
+
+    `sic` は submissions の最上位の `sic` を整数に直したもの。空・数でない・範囲の外は NULL。
+    1 つの CIK に銘柄が複数あるので、`securities` ではなくここに持つ。
+    """
+
+    __tablename__ = "sec_company_info"
+    __table_args__ = (
+        CheckConstraint("sic IS NULL OR sic BETWEEN 100 AND 9999", name="sic_range"),
+    )
+
+    cik: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    sic: Mapped[int | None]
+    updated_at: Mapped[datetime]
+
+
+class SecAnalysisState(Base):
+    """分析の材料を会社ごとに埋めた記録（作り直し② 判断 5）。
+
+    status: done（行と SIC を入れた）・not_found（companyfacts が 404）・
+    failed（取得か解析の失敗。次の回で取り直す）・gave_up（続けて 3 回失敗した）。
+    failures は続けて失敗した回数（成功したら 0 に戻る）。rows は入れた `analysis_facts` の行数。
+    filings_8k_from は 8-K（`sec_8k_filings`）がそろっている最初の日（埋めが済むまで NULL。作り直し② B 部）。
+    """
+
+    __tablename__ = "sec_analysis_state"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('done', 'not_found', 'failed', 'gave_up')",
+            name="status_is_known",
+        ),
+        CheckConstraint("failures >= 0", name="failures_non_negative"),
+        CheckConstraint("rows >= 0", name="rows_non_negative"),
+    )
+
+    cik: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    status: Mapped[str]
+    failures: Mapped[int] = mapped_column(default=0, server_default="0")
+    tried_at: Mapped[datetime]
+    rows: Mapped[int] = mapped_column(default=0, server_default="0")
+    filings_8k_from: Mapped[date | None]
+
+
+class CompanyMaterials(Base):
+    """会社ごとの財務と配当の材料（1 社 1 行。作り直し② B 部 判断 1・2）。
+
+    Actions の `materials` が作り、公開データ（core）に載せる。比率は小数第 6 位の文字列。
+    `input_signature`（入力の印）と `computed_at` は作り直しの判定に使う列で、公開しない。
+    core には無いので、ブラウザでもモデルのまま読めるように後読み（deferred）にする。
+    """
+
+    __tablename__ = "company_materials"
+    __table_args__ = (
+        CheckConstraint(
+            "dividend_cut IN ('met', 'unmet', 'unknown')",
+            name="dividend_cut_is_known",
+        ),
+        CheckConstraint(
+            "next_report_source IS NULL OR next_report_source IN ('8-K', '10-Q')",
+            name="next_report_source_is_known",
+        ),
+    )
+
+    cik: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    definition_version: Mapped[str]
+    basis_accn: Mapped[str | None]
+    basis_form: Mapped[str | None]
+    basis_period_end: Mapped[date | None]
+    basis_accepted: Mapped[datetime | None]
+    revenue_growth: Mapped[str | None]
+    gross_profit_growth: Mapped[str | None]
+    gross_profit_to_assets: Mapped[str | None]
+    gross_margin: Mapped[str | None]
+    share_change: Mapped[str | None]
+    asset_profit_gap: Mapped[str | None]
+    payout_ratio: Mapped[str | None]
+    fcf_coverage: Mapped[str | None]
+    dps_ttm: Mapped[str | None]
+    dps_latest: Mapped[str | None]
+    dividend_change: Mapped[str | None]
+    dividend_streak_years: Mapped[int | None]
+    is_loss: Mapped[bool | None]
+    operating_cf_falling: Mapped[bool | None]
+    debt_rising: Mapped[bool | None]
+    dividend_cut: Mapped[str]
+    dividend_cut_reason: Mapped[str | None]
+    filings_8k_from: Mapped[date | None]
+    input_signature: Mapped[str] = mapped_column(deferred=True)
+    computed_at: Mapped[datetime] = mapped_column(deferred=True)
+    # 次の決算の発表日の推定。source は使った提出の種類（10-Q は 10-K を含む）
+    next_report_estimate: Mapped[date | None]
+    next_report_source: Mapped[str | None]
+    last_report_filed: Mapped[date | None]
+    # 1 つ前の四半期の売上の伸び（作り直し③ B 部。仮説の合図に使う）
+    revenue_growth_prior: Mapped[str | None]
+
+
+class SecReportDocument(Base):
+    """10-K・10-Q の本体のファイル名（会社ごと・様式ごとに最新の 1 行。作り直し③ B 部）。"""
+
+    __tablename__ = "sec_report_documents"
+    __table_args__ = (CheckConstraint("form IN ('10-K', '10-Q')", name="form_is_report"),)
+
+    cik: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
+    form: Mapped[str] = mapped_column(primary_key=True)
+    accn: Mapped[str]
+    filed: Mapped[date]
+    period_end: Mapped[date | None]
+    document: Mapped[str]
+
+
+class CandidateSet(Base):
+    """候補の一式（作り直し② C 部）。端末が当てる先で、公開データでは空。fetched_at は naive UTC。"""
+
+    __tablename__ = "candidate_sets"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    trade_date: Mapped[date]
+    fetched_at: Mapped[datetime]
+    rules_version: Mapped[str]
+    materials_version: Mapped[str]
+    base_data_id: Mapped[str]
+
+
+class CandidateRow(Base):
+    """候補の一式の 1 行（1 銘柄 × 1 つの枠）。checks は JSON。"""
+
+    __tablename__ = "candidate_rows"
+    __table_args__ = (
+        CheckConstraint("segment IN ('rotation', 'multibagger')", name="segment_is_known"),
+        CheckConstraint("state IN ('qualified', 'overextended', 'unknown')", name="state_is_known"),
+        UniqueConstraint("set_id", "segment", "symbol", name="uq_candidate_rows_set_id_segment_symbol"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    set_id: Mapped[int] = mapped_column(
+        ForeignKey("candidate_sets.id", name="fk_candidate_rows_candidate_sets_set_id")
+    )
+    symbol: Mapped[str]
+    cik: Mapped[int]
+    segment: Mapped[str]
+    state: Mapped[str]
+    rank_value: Mapped[int | None]
+    checks: Mapped[str] = mapped_column(Text)
+
+
+class Sec8kFiling(Base):
+    """8-K の提出の一覧（作り直し② B 部 判断 3）。財務の計算の入力（`submission_meta`）には混ぜない。"""
+
+    __tablename__ = "sec_8k_filings"
+    __table_args__ = (
+        CheckConstraint("form IN ('8-K', '8-K/A')", name="form_is_8k"),
+        UniqueConstraint("cik", "accn", name="uq_sec_8k_filings_cik_accn"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    cik: Mapped[int] = mapped_column(index=True)
+    accn: Mapped[str]
+    filed: Mapped[date]
+    form: Mapped[str]
+    items: Mapped[str | None]
+
+
 class EarningsDate(Base):
     """次回決算日の手入力（rotation 設計 9-6）。
 
@@ -835,12 +930,214 @@ class RotationSnapshot(Base):
     backfilled: Mapped[bool] = mapped_column(default=False, server_default=false())
 
 
-class AnalysisPrompt(Base):
-    """AI へ渡すプロンプトの保存（4b 設計 B1・B2）。
+class DailyEvaluation(Base):
+    """保有の、取引日ごとの合図の判定（作り直し② B 部）。1 行 = 1 銘柄 × 1 つの回（run_no）× 1 取引日。
 
-    画面を開いたとき（GET）に本文を組み立てて保存する。同じ本文（sha256 一致）の
-    行が既にあれば増やさず使い回す（開き直しても行は増えない）。回答はこの行の
-    id に結び付ける。日時は naive UTC。
+    値はマイクロ単位の整数。close_micros は調整なしの終値、entry_value_micros・high_micros は、
+    買値と高値をその日の株数の基準に直した値。signals は JSON（種別 → 状態・足りない入力・根拠）。
+    settings_source は、その日の設定値で判定したか（as_of）、今の設定値で判定したか（current）。
+    materials_accepted は、判定に使った決算の材料の受付の日時（使っていなければ NULL）。日時は naive UTC。
+    """
+
+    __tablename__ = "daily_evaluations"
+    __table_args__ = (
+        UniqueConstraint(
+            "instrument_id", "run_no", "trade_date",
+            name="uq_daily_evaluations_instrument_id_run_no_trade_date",
+        ),
+        CheckConstraint(
+            "segment IN ('core', 'rotation', 'multibagger')", name="segment_is_known"
+        ),
+        CheckConstraint("settings_source IN ('as_of', 'current')", name="settings_source_is_known"),
+        CheckConstraint("(high_micros IS NULL) = (high_date IS NULL)", name="high_and_date_together"),
+        {"schema": PERSONAL_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "personal.instruments.id",
+            name="fk_daily_evaluations_instruments_instrument_id",
+            ondelete="CASCADE",
+        )
+    )
+    position_no: Mapped[int]
+    run_no: Mapped[int]
+    trade_date: Mapped[date]
+    segment: Mapped[str]
+    close_micros: Mapped[int]
+    entry_value_micros: Mapped[int | None]
+    high_micros: Mapped[int | None]
+    high_date: Mapped[date | None]
+    signals: Mapped[str] = mapped_column(Text)
+    rules_version: Mapped[str]
+    settings_source: Mapped[str]
+    materials_accepted: Mapped[datetime | None]
+    backfilled: Mapped[bool]
+    created_at: Mapped[datetime]
+
+
+class SignalEvent(Base):
+    """合図の記録（出た・終わった・ynym の判断）。画面の行動はこの表から出す（作り直し② B 部）。
+
+    kind は `src/analysis/signals.py` の `SignalKind`。occurred_on は起きた日、found_on は見つけた日。
+    stage は、同じ日に出し直したときだけ 2 以上。settings・evidence は JSON（evidence は画面に出す値だけで、
+    判定には使わない）。basis_key・basis_accepted は財務の合図の決算期末と受付（株価の合図は空文字と NULL）。
+    dividend_change は減配のときの変化率（小数第 6 位の文字列）。decision_level は、急落の判断のときの
+    「終値 ÷ 高値 − 1」（同じ形の文字列）。日時は naive UTC。
+    """
+
+    __tablename__ = "signal_events"
+    __table_args__ = (
+        UniqueConstraint(
+            "instrument_id", "run_no", "kind", "occurred_on", "stage",
+            name="uq_signal_events_instrument_id_run_no_kind_occurred_on_stage",
+        ),
+        CheckConstraint("stage >= 1", name="stage_is_positive"),
+        CheckConstraint("decision IS NULL OR decision IN ('keep', 'sell')", name="decision_is_known"),
+        CheckConstraint("(decision IS NULL) = (decided_at IS NULL)", name="decision_and_time_together"),
+        {"schema": PERSONAL_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "personal.instruments.id",
+            name="fk_signal_events_instruments_instrument_id",
+            ondelete="CASCADE",
+        )
+    )
+    position_no: Mapped[int]
+    run_no: Mapped[int]
+    kind: Mapped[str]
+    occurred_on: Mapped[date]
+    found_on: Mapped[date]
+    # この合図を記録した判定の行の取引日。最新の日を判定し直すとき、その日の分だけを消すのに使う
+    # （found_on で絞ると、同じときに埋めた古い日の合図まで消える）
+    evaluated_on: Mapped[date]
+    stage: Mapped[int]
+    rules_version: Mapped[str]
+    settings: Mapped[str] = mapped_column(Text)
+    basis_key: Mapped[str]
+    basis_accepted: Mapped[datetime | None]
+    dividend_change: Mapped[str | None]
+    evidence: Mapped[str] = mapped_column(Text)
+    resolved_on: Mapped[date | None]
+    decision: Mapped[str | None]
+    decided_at: Mapped[datetime | None]
+    decision_level: Mapped[str | None]
+    created_at: Mapped[datetime]
+
+
+class ClosedTrade(Base):
+    """売り終えた売買の記録（作り直し② B 部）。銘柄を消しても残すので、instruments は参照しない。
+
+    `…_at_exit_micros` は、起点の値を売った日の株数の基準に直した値（売った後は株価を取らないため）。
+    買った日・買値が分からないまま売った保有は NULL。日時は naive UTC。
+    """
+
+    __tablename__ = "closed_trades"
+    __table_args__ = (
+        UniqueConstraint("ticker", "position_no", name="uq_closed_trades_ticker_position_no"),
+        CheckConstraint(
+            "segment IN ('core', 'rotation', 'multibagger')", name="segment_is_known"
+        ),
+        CheckConstraint(
+            "(exit_price_micros IS NULL) = (exit_price_source IS NULL)",
+            name="exit_price_and_source_together",
+        ),
+        {"schema": PERSONAL_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticker: Mapped[str]
+    name: Mapped[str]
+    kind: Mapped[str]
+    segment: Mapped[str]
+    position_no: Mapped[int]
+    entry_date: Mapped[date | None]
+    entry_price_micros: Mapped[int | None]
+    entry_price_source: Mapped[str | None]
+    entry_value_at_exit_micros: Mapped[int | None]
+    exit_date: Mapped[date]
+    exit_price_micros: Mapped[int | None]
+    exit_price_source: Mapped[str | None]
+    exit_signal_kind: Mapped[str | None]
+    segment_entry_date: Mapped[date | None]
+    segment_entry_value_micros: Mapped[int | None]
+    segment_entry_value_at_exit_micros: Mapped[int | None]
+    closed_at: Mapped[datetime]
+
+
+class SegmentChange(Base):
+    """枠の付け替えの記録（作り直し② B 部）。instruments は参照しない（銘柄を消しても売った分は残す）。
+
+    from_entry_date・from_entry_value_micros は前の枠の起点（`segment_basis`）。
+    from_entry_value_at_change_micros は、それを付け替えた日の株数の基準に直した値。日時は naive UTC。
+    """
+
+    __tablename__ = "segment_changes"
+    __table_args__ = (
+        CheckConstraint(
+            "from_segment IN ('core', 'rotation', 'multibagger')"
+            " AND to_segment IN ('core', 'rotation', 'multibagger') AND from_segment != to_segment",
+            name="segments_are_known",
+        ),
+        {"schema": PERSONAL_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticker: Mapped[str] = mapped_column(index=True)
+    position_no: Mapped[int]
+    changed_on: Mapped[date]
+    from_segment: Mapped[str]
+    to_segment: Mapped[str]
+    reason: Mapped[str] = mapped_column(Text)
+    close_micros: Mapped[int]
+    from_entry_date: Mapped[date | None]
+    from_entry_value_micros: Mapped[int | None]
+    from_entry_value_at_change_micros: Mapped[int | None]
+    created_at: Mapped[datetime]
+
+
+class CandidatePass(Base):
+    """ynym が「見送った」を選んだ候補（C 部で使う。移行を 2 回起こさないため B 部で表だけ作る）。
+
+    passed_on は見送った日、conditions はそのときの条件の状態の JSON、candidates_as_of は
+    候補の一式の基準の取引日。日時は naive UTC。
+    """
+
+    __tablename__ = "candidate_passes"
+    __table_args__ = (
+        UniqueConstraint(
+            "ticker", "segment", "passed_on", name="uq_candidate_passes_ticker_segment_passed_on"
+        ),
+        CheckConstraint(
+            "segment IN ('core', 'rotation', 'multibagger')", name="segment_is_known"
+        ),
+        {"schema": PERSONAL_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticker: Mapped[str]
+    segment: Mapped[str]
+    passed_on: Mapped[date]
+    conditions: Mapped[str] = mapped_column(Text)
+    candidates_as_of: Mapped[date]
+    rules_version: Mapped[str]
+    created_at: Mapped[datetime]
+
+
+class AnalysisPrompt(Base):
+    """AI へ渡すプロンプトの保存。
+
+    画面を開いたとき（GET）に本文を組み立てて保存する。同じ鍵の行が既にあれば増やさず使い回す
+    （開き直しても行は増えない）。回答はこの行の id に結び付ける。日時は naive UTC。
+    prompt_sha256 は、本文・保有の番号・仮説の id から作る鍵（前の形の行では、本文だけの sha256）。
+
+    policy_version 以下は p0006 で足した列で、前の形の行は NULL。
+    thesis_id に外部キーは張らない（SQLite は今ある表に外部キーつきの列を後から足せない。仮説は
+    銘柄と一緒に消える）。
     """
 
     __tablename__ = "analysis_prompts"
@@ -870,15 +1167,28 @@ class AnalysisPrompt(Base):
     prompt_sha256: Mapped[str]
     facts_json: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime]
+    policy_version: Mapped[int | None]
+    points_version: Mapped[int | None]
+    points_json: Mapped[str | None] = mapped_column(Text)
+    match_code: Mapped[str | None]
+    # 持っていない銘柄は 0
+    position_no: Mapped[int | None]
+    segment: Mapped[str | None]
+    thesis_id: Mapped[int | None]
+    basis_period_end: Mapped[date | None]
+    # 比べ（compare）の相手
+    counter_symbol: Mapped[str | None]
 
 
 class AnalysisAnswer(Base):
-    """3社の回答の貼り戻し（4b 設計 B2・B3）。
+    """3社の回答の貼り戻し。
 
-    見立て・30秒要約・根拠2種・判断を変える条件は、保存時に1回だけ切り出して
-    列に持つ（表示のたびに解析しない）。evaluation の NULL は「見立てを
-    読み取れなかった」で、'unknown'（AI が「不明」と答えた）とは別物。
+    切り出しと照合は、保存時に1回だけ行って列に持つ（表示のたびに解析しない）。
     貼り直しは (prompt_id, ai_service) を上書きする。日時は naive UTC。
+
+    format_version 以下は p0006 で足した列で、前の形の行は NULL。evaluation から conditions までは
+    前の形（見立ての 1 語）だけが使う。その evaluation の NULL は「見立てを読み取れなかった」で、
+    'unknown'（AI が「不明」と答えた）とは別物。
     """
 
     __tablename__ = "analysis_answers"
@@ -917,6 +1227,99 @@ class AnalysisAnswer(Base):
     cons: Mapped[str | None] = mapped_column(Text)
     conditions: Mapped[str | None] = mapped_column(Text)
     pasted_at: Mapped[datetime]
+    # p0006 で足した列。前の形の行は NULL。新しい形の行は上の evaluation〜conditions が NULL
+    format_version: Mapped[int | None]
+    gist: Mapped[str | None] = mapped_column(Text)
+    points_json: Mapped[str | None] = mapped_column(Text)
+    counter_view: Mapped[str | None] = mapped_column(Text)
+    unknowns: Mapped[str | None] = mapped_column(Text)
+    next_facts: Mapped[str | None] = mapped_column(Text)
+    check_json: Mapped[str | None] = mapped_column(Text)
+
+
+class Thesis(Base):
+    """multibagger の仮説（作り直し③）。閉じていない行（closed_at が NULL）が今の仮説で、
+    (instrument_id, position_no) ごとに 1 行。持っていない銘柄の position_no は 0。日時は naive UTC。
+
+    source_prompt_id に外部キーは張らない（analysis_prompts.thesis_id と同じ扱い。採用した時の内容は
+    この行に写して持つので、本文を参照できなくても読める）。
+    """
+
+    __tablename__ = "theses"
+    __table_args__ = (
+        CheckConstraint("source IN ('claude', 'chatgpt', 'gemini')", name="source_is_known"),
+        CheckConstraint("position_no >= 0", name="position_no_is_not_negative"),
+        CheckConstraint("length(what_grows) BETWEEN 1 AND 600", name="what_grows_length"),
+        CheckConstraint(
+            "closed_reason IS NULL OR closed_reason IN ('replaced', 'sold', 'carried')",
+            name="closed_reason_is_known",
+        ),
+        CheckConstraint(
+            "(closed_at IS NULL) = (closed_reason IS NULL)",
+            name="closed_at_and_reason_together",
+        ),
+        Index(
+            "uq_theses_current",
+            "instrument_id",
+            "position_no",
+            unique=True,
+            sqlite_where=text("closed_at IS NULL"),
+        ),
+        {"schema": PERSONAL_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "personal.instruments.id",
+            name="fk_theses_instruments_instrument_id",
+            ondelete="CASCADE",
+        ),
+        index=True,
+    )
+    symbol: Mapped[str]
+    position_no: Mapped[int]
+    what_grows: Mapped[str] = mapped_column(Text)
+    source: Mapped[str]
+    source_prompt_id: Mapped[int | None]
+    draft_json: Mapped[str] = mapped_column(Text)
+    baseline_json: Mapped[str] = mapped_column(Text)
+    basis_period_end: Mapped[date]
+    baseline_as_of: Mapped[datetime]
+    type_version: Mapped[int]
+    type_values_json: Mapped[str] = mapped_column(Text)
+    adopted_at: Mapped[datetime]
+    closed_at: Mapped[datetime | None]
+    closed_reason: Mapped[str | None]
+
+
+class FilingMemo(Base):
+    """公開の書類を読んだメモ（作り直し③）。銘柄に付き、保有には付かない。日時は naive UTC。"""
+
+    __tablename__ = "filing_memos"
+    __table_args__ = (
+        CheckConstraint("length(memo_text) BETWEEN 1 AND 1000", name="memo_text_length"),
+        {"schema": PERSONAL_SCHEMA},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    instrument_id: Mapped[int] = mapped_column(
+        ForeignKey(
+            "personal.instruments.id",
+            name="fk_filing_memos_instruments_instrument_id",
+            ondelete="CASCADE",
+        ),
+        index=True,
+    )
+    symbol: Mapped[str]
+    form: Mapped[str]
+    filed: Mapped[date]
+    accn: Mapped[str | None]
+    question_key: Mapped[str]
+    memo_text: Mapped[str] = mapped_column(Text)
+    place: Mapped[str | None] = mapped_column(Text)
+    use_in_prompt: Mapped[bool]
+    created_at: Mapped[datetime]
 
 
 class AiServiceLink(Base):

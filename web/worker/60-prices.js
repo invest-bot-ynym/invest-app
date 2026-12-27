@@ -3,13 +3,14 @@
 // 計画 docs/plans/2026-12-12-browser-runtime-p3.md の判断 11〜14・26、不変条件 M4・M6。
 // Python の入口は src/browser/price_entry.py（10-boot.js の `_shell_price_*`。戻りは {ok, value, error}）。
 //
-// - `refreshPrices`（契機のたびに、50-market.js の refreshAll の最後。解錠したときだけ）:
+// - `refreshPrices`（契機のたびに、50-market.js の refreshAll の最後。判定が変わりうる書き込みの後はこれだけ。解錠したときだけ）:
 //   ① price_plan ② 系列を 1 つずつ Twelve Data へ送り、状態コードと本文だけを ingest_series へ ③ 429 は 60 秒待って 3 回まで
-//   ④ 系列の間は 8 秒 ⑤ finish_price_run → 完了したら prices.db を封じて端末に置く ⑥ saveBackfill（取得が要らなくても呼ぶ）
+//   ④ 送るのは直近 60 秒に 7 回まで（超える分は待つ） ⑤ finish_price_run → 完了したら prices.db を封じて端末に置く
+//   ⑥ saveBackfill（取得が要らなくても呼ぶ）
 // - `saveBackfill`: 開かなかった日の判定を保存し、置き場②へ送る（P2 の `sendVersion` と同じ結果の分け方。W1〜W6）
 // - `setPriceKey`: 殻からの {type: "set-price-key", id, key}。API キーを個人データへ入れて送る
 //
-// ⚠ 通信の待ち（429 の 60 秒・系列の間の 8 秒・Twelve Data への要求）は待ち行列の外で行う。Python に触る所だけを
+// ⚠ 通信の待ち（429 の 60 秒・1 分の枠の空き待ち・Twelve Data への要求）は待ち行列の外で行う。Python に触る所だけを
 //   1 つの手順として待ち行列に入れ（priceStep）、手順の最初に、取り始めたときの前提（解錠している・core の版）が
 //   今も同じかを確かめて、違えば捨てる。run の確かめ（保有・基準の取引日）は ingest_series の中で毎回効く
 // ⚠ API キーを含む URL・応答の本文を console・例外・画面に出さない（M6）。ログに出すのは決まった文言と、例外の名前だけ。
@@ -17,18 +18,21 @@
 
 const TWELVE_API = "__TWELVE_API__";
 const PRICE_FETCH_TIMEOUT_MS = 20_000;
-const PRICE_GAP_MS = 8_000; // 系列の間（Twelve Data の 1 分 8 回の枠に収める）
+const PRICE_WINDOW_MS = 60_000; // 直近のこの時間に送るのは
+const PRICE_WINDOW_CALLS = 7; // この回数まで（Twelve Data の 1 分 8 回の枠に収める）
+const PRICE_WINDOW_POLL_MS = 500; // 枠の空き待ちで、時刻と前提を見直す間隔
 const PRICE_RETRY_WAIT_MS = 60_000; // 429 のあと
 const PRICE_RETRY_MAX = 3;
 const PRICE_WAIT_BUDGET_MS = 180_000; // 429 の待ちの合計がこれを超えるなら切り上げる
 const PRICE_MAX_RESTARTS = 2; // 1 回の契機で、保有や取引日が替わって①からやり直す回数
-const PRICE_DAILY_CAP = 30; // 1 端末・1 日（UTC）に送ってよい回数
+const PRICE_DAILY_CAP = 40; // 1 端末・1 日（UTC）に送ってよい回数
 const PRICES_KEY = "db";
 const MAX_BACKFILL_BATCHES = 200; // 1 回で 1 銘柄 30 取引日まで。5000 本ぶんの不在でも届く回数
 // この Worker の起動ごとの乱数。API キーのハッシュに混ぜる（Worker のメモリだけに持つ。判断 13）
 const PRICE_KEY_SALT = crypto.getRandomValues(new Uint8Array(16));
 
 let lastPriceStatus = null; // 殻に最後に知らせた株価の状態（試験の入口 price-last が読む）
+const priceSentAt = []; // 直近 60 秒に送った時刻（古い順。Worker のメモリだけに持つ）
 
 // Python の入口を呼ぶ。戻りは {ok, value?, error?}（value は文字列。JSON のものは呼ぶ側が読む）
 function pricePy(name, ...args) {
@@ -89,7 +93,7 @@ async function readPriceCalls() {
   return isValidCallCount(calls.count) ? calls.count : PRICE_DAILY_CAP;
 }
 
-// 送る前に 1 回ぶんを記録する（記録してから送る）。今日の 30 回目を超えるなら、回数が壊れているときも、記録せず false
+// 送る前に 1 回ぶんを記録する（記録してから送る）。今日の上限を超えるなら、回数が壊れているときも、記録せず false
 async function reservePriceCall() {
   let allowed = true;
   await ownerTx((record) => {
@@ -139,19 +143,34 @@ async function fetchSeries(symbol, mode, outputsize, key) {
   }
 }
 
+// 1 分の枠が空くまで待つ（待ち行列の外）。前提が変わったら待ちをやめる（呼ぶ側が確かめて止める）。
+// 試験の起動では、指定が無ければ待たない（price-timing の production で本番の枠にする）
+async function waitPriceWindow(ctx) {
+  if (testMode && !testFlags.productionTiming) return;
+  while (pricesReady(ctx)) {
+    const now = Date.now();
+    // 60 秒より古い送信と、端末の時計が戻って未来になった送信は数えない
+    while (priceSentAt.length && !(now - priceSentAt[0] >= 0 && now - priceSentAt[0] < PRICE_WINDOW_MS)) priceSentAt.shift();
+    if (priceSentAt.length < PRICE_WINDOW_CALLS) return;
+    await sleepMs(Math.min(priceSentAt[0] + PRICE_WINDOW_MS - now, PRICE_WINDOW_POLL_MS));
+  }
+}
+
 // 1 系列を、送る前に回数を記録してから送り、取り込む。429 は待って 3 回まで（待ちの合計が 3 分を超えたら切り上げる）。
 // 戻り: ok・failed（その系列だけ取れなかった。次へ進む）・stale（①からやり直す）・stop（前提が変わった）・cap（今日の上限）・
 // auth（キーが違う）・network（通信できない）・giveup（429 が続く）
-async function fetchOneSeries(ctx, plan, series, key) {
+// 応答は `ingest(response)`（待ち行列の中で呼ぶ。Python の入口の戻り）に渡す
+async function fetchOneSeries(ctx, outputsize, series, key, ingest) {
   const retryWait = testFlags.priceRetryMs ?? PRICE_RETRY_WAIT_MS;
   for (let retries = 0; ; ) {
-    // 429 の待ち・系列の間の待ちのあとは、前提（解錠している・core の版）が今も同じかを、回数を予約する前に確かめる
+    // 429 の待ち・1 分の枠の空き待ちのあとは、前提（解錠している・core の版）が今も同じかを、回数を予約する前に確かめる
+    await waitPriceWindow(ctx);
     if (!pricesReady(ctx)) return "stop";
     if (!(await reservePriceCall())) return "cap";
-    const response = await fetchSeries(series.symbol, series.mode, plan.outputsize, key);
-    const ingested = await priceStep(ctx, () =>
-      pricePy("ingestSeries", plan.run_id, series.symbol, series.mode, response.status, response.body, nowIso()),
-    );
+    priceSentAt.push(Date.now());
+    if (priceSentAt.length > PRICE_WINDOW_CALLS) priceSentAt.shift();
+    const response = await fetchSeries(series.symbol, series.mode, outputsize, key);
+    const ingested = await priceStep(ctx, () => ingest(response));
     if (ingested === STALE) return "stop";
     const result = ingested.ok ? ingested.value : "failed";
     if (result === "retry") {
@@ -194,14 +213,14 @@ function finishStep(plan) {
   return { kind: "completed", sealed };
 }
 
-// run の系列を 1 つずつ取る（系列の間は待ち行列の外で待つ）。戻り: completed・failed・stale・stop・cap
+// run の系列を 1 つずつ取る（待ちは待ち行列の外）。戻り: completed・failed・stale・stop・cap
 async function fetchRun(ctx, plan, key) {
-  // 試験の起動では、指定が無ければ系列の間を待たない（解錠と同時に取り始める端末では、試験の price-timing が
-  // 間に合わず 8 秒を眠っていた。e2e の組み直しの設計 5-6）。本番の値は price-timing の production で通す
-  const gap = testFlags.priceGapMs ?? (testMode && !testFlags.productionTiming ? 0 : PRICE_GAP_MS);
+  const gap = testFlags.priceGapMs ?? 0; // 系列の間の待ちは、試験が取得の途中を作るときだけ
   for (const [index, series] of plan.series.entries()) {
     if (index > 0) await sleepMs(gap);
-    const outcome = await fetchOneSeries(ctx, plan, series, key);
+    const outcome = await fetchOneSeries(ctx, plan.outputsize, series, key, (response) =>
+      pricePy("ingestSeries", plan.run_id, series.symbol, series.mode, response.status, response.body, nowIso()),
+    );
     if (outcome === "ok" || outcome === "failed") continue;
     return outcome === "stale" || outcome === "stop" || outcome === "cap" || outcome === "auth" ? outcome : "failed";
   }
@@ -258,6 +277,82 @@ async function refreshPrices() {
     console.error("株価の取得に失敗", error && error.name);
     postPriceStatus("failed", ctx.last);
   }
+}
+
+// ---- 見送った候補の振り返り（作り直し② C 部）----
+// 殻の「その後の値動きを取る」を押したときだけ取る。値動きは Python のメモリの中だけに持ち、DB にも端末の控えにも書かない。
+// 保有の取得と同じ仕組み（1 分の枠・1 日の上限の記録・429 の待ち）を使い、保有の取得の途中なら終わってから始める
+
+const PASS_NOT_SENT = -1; // passReviewIngest に「今日の上限で送らなかった」を伝える状態コード（price_entry と同じ値）
+let passReviewRunning = null; // 走っている振り返りの取得（押し直しは同じものを待つ）
+
+// 計画（待ち行列の中）。取るときは、API キーも Python から受け取る
+function passPlanStep(calls) {
+  const planned = pricePy("passReviewPlan", nowIso(), calls);
+  if (!planned.ok) return { ok: false };
+  const plan = JSON.parse(planned.value);
+  let key = "";
+  if (plan.series.length) {
+    const got = pricePy("priceApiKey");
+    key = got.ok ? got.value : "";
+    if (!key) return { ok: false };
+  }
+  return { ok: true, plan, key };
+}
+
+// 計画 → 1 系列ずつ取得 → 取り込み。1 つ失敗しても残りを続ける（キーが違う・今日の上限では止める）。
+// 戻り: 最後まで進めたら true（解錠していない・前提が変わった・計画を作れないときは false）
+async function fetchPassReview() {
+  if (state !== "unlocked" || !appOpen || !publicData.dataId) return false;
+  const ctx = { dataId: publicData.dataId, waitedMs: 0 };
+  const calls = await readPriceCalls();
+  const planned = await priceStep(ctx, () => passPlanStep(calls));
+  if (planned === STALE || !planned.ok) return false;
+  const { plan, key } = planned;
+  for (const [index, series] of plan.series.entries()) {
+    if (index > 0) await sleepMs(testFlags.priceGapMs ?? 0);
+    const ingest = (status, body) => pricePy("passReviewIngest", series.symbol, status, body, nowIso());
+    const outcome = await fetchOneSeries(ctx, plan.outputsize, series, key, (response) =>
+      ingest(response.status, response.body),
+    );
+    if (outcome === "stop") return false;
+    if (outcome === "cap") await priceStep(ctx, () => ingest(PASS_NOT_SENT, ""));
+    if (outcome === "cap" || outcome === "auth") break;
+  }
+  return true;
+}
+
+// 株価の取得の契機（triggerRefresh）と同じ列に入れて、同時に走らせない。走っている間に届いた契機は、終わってから回す
+async function runPassReview() {
+  while (refreshRunning) await refreshDone;
+  let done = false;
+  refreshRunning = true;
+  refreshDone = (async () => {
+    try {
+      done = await fetchPassReview();
+    } catch (error) {
+      if (error instanceof TakenOver) {
+        if (state !== "closed") becomeClosed();
+      } else {
+        console.error("見送った候補の値動きの取得に失敗", error && error.name);
+      }
+    } finally {
+      refreshRunning = false;
+      const next = refreshAgain;
+      refreshAgain = null;
+      if (next) triggerRefresh(next);
+    }
+  })();
+  await refreshDone;
+  return done;
+}
+
+// 殻からの {type: "pass-review", id}。終わったら op-result を返す（殻が画面を取り直す）
+async function passReview(message) {
+  passReviewRunning ??= runPassReview().finally(() => {
+    passReviewRunning = null;
+  });
+  post({ type: "op-result", id: message.id, ok: await passReviewRunning });
 }
 
 // ---- アプリが起こす書き込み（置き場②へ送る。P2 の結果の分け方と同じ。判断 14）----
@@ -362,6 +457,8 @@ async function saveBackfill(ctx) {
     const outcome = await priceStep(ctx, () => writeInternal({ kind: "rotation-backfill", apply: applyBackfill }));
     if (outcome === STALE) return "stop";
     if (outcome.kind === "stale") return "stale";
+    // 置き場がこの一式と違う版に進んでいた。画面を取り直すと、再読み込みを促す知らせが消えるので、取り直さない
+    if (outcome.kind === "version-mismatch") return "stop";
     // 判定を保存した（または、最新を読み直して別の端末の変更が入った）。殻は今の画面を取り直す
     if (outcome.kind === "ok" || outcome.reloaded) post({ type: "data-updated" });
     if (outcome.kind !== "ok" || !outcome.more) return "done";
@@ -375,7 +472,7 @@ async function saveBackfill(ctx) {
 // 拒まれて最新を読み直したら、最新のキーのハッシュが反映の前と同じときだけ当て直し、違えば conflict（別の端末で変更されていました）
 async function setPriceKeyCore(key) {
   if (state !== "unlocked") {
-    const text = { offline: TEXT.offline, unsure: TEXT.unsure, token: TEXT.token }[state] ?? TEXT.halted;
+    const text = { offline: TEXT.offline, unsure: TEXT.unsure, token: TEXT.token, blocked: blockText }[state] ?? TEXT.halted;
     return { kind: "unavailable", text };
   }
   const hashOf = () => {
@@ -413,9 +510,9 @@ async function setPriceKey(message) {
 }
 
 // キーの登録の後: 最新を読み直した（メモリの DB が別の端末の変更を含む版に替わった）なら、殻は今の画面を取り直す。
-// 登録できたら、新しいキーで、すぐ取りに行く
+// 登録できたら、新しいキーで、すぐ取りに行く。版が違ったときは取り直さない（再読み込みを促す知らせが消えるため）
 function afterSetPriceKey(outcome) {
-  if (outcome.reloaded) post({ type: "data-updated" });
+  if (outcome.reloaded && outcome.kind !== "version-mismatch") post({ type: "data-updated" });
   if (outcome.kind === "ok" || outcome.kind === "unchanged") triggerRefresh();
 }
 
@@ -423,7 +520,7 @@ function afterSetPriceKey(outcome) {
 
 async function runPricesTest(message, done) {
   if (message.op === "price-timing") {
-    // 系列の間・429 の待ちを短くする（null で元に戻す）。production: true なら、指定の無い待ちに本番の値を使う
+    // 系列の間の待ちを足す・429 の待ちを短くする（null で元に戻す）。production: true なら、1 分の枠を本番どおりにする
     testFlags.priceGapMs = message.gapMs ?? null;
     testFlags.priceRetryMs = message.retryMs ?? null;
     testFlags.productionTiming = Boolean(message.production);

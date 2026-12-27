@@ -10,14 +10,10 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
+from src.analysis.segments import Segment
 from src.domain.clock import today_jst
-from src.domain.labels import ENTRY_PRICE_SOURCE_LABEL, STRATEGY_LABEL
-from src.domain.types import (
-    Classification,
-    EntryPriceSource,
-    SatelliteStrategy,
-    SecurityKind,
-)
+from src.domain.labels import ENTRY_PRICE_SOURCE_LABEL, SEGMENT_LABEL
+from src.domain.types import EntryPriceSource, SecurityKind
 from src.storage.instruments_repo import StoredInstrument
 from src.view.nav import build_nav
 from src.view.sections import NavItem
@@ -25,8 +21,7 @@ from src.view.sections import NavItem
 TICKER_FIELD = "ticker"
 NAME_FIELD = "name"
 KIND_FIELD = "kind"
-CLASSIFICATION_FIELD = "classification"
-STRATEGY_FIELD = "strategy"
+SEGMENT_FIELD = "segment"
 ENTRY_DATE_FIELD = "entry_date"
 ENTRY_PRICE_FIELD = "entry_price"
 REASON_FIELD = "reason"
@@ -51,14 +46,13 @@ _ENTRY_DATE_MIN = date(1990, 1, 1)
 # 全角の数字や別の書き方を黙って読んでしまい、入力の揺れが保存まで届くため。
 _ENTRY_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
 _ENTRY_PRICE_RE = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)", re.ASCII)
+_GROUPED_RE = re.compile(r"[+-]?\d{1,3}(?:,\d{3})+(?:\.\d*)?", re.ASCII)
 
 _DATE_REQUIRED = "買った日を入れてください"
-_DATE_FORMAT = "買った日を YYYY-MM-DD の形で入力してください"
-_DATE_FUTURE = "買った日は今日以前にしてください"
-_DATE_OLD = f"買った日は {_ENTRY_DATE_MIN.isoformat()} 以降にしてください"
-_PRICE_REQUIRED = "1株の買値を入れてください"
+_SEGMENT_LOCKED = "持っている銘柄の枠は、この画面では変えられません"
 _PRICE_NOT_NUMBER = "数値で入力してください"
 _PRICE_NOT_HALFWIDTH = "半角の数字で入力してください"
+_PRICE_COMMA = "カンマの位置を確かめてください（小数点は . です）"
 _PRICE_ZERO = "0 より大きい金額を入力してください"
 _PRICE_MAX = "1,000,000 未満で入力してください"
 _PRICE_SCALE = "小数は4桁までです"
@@ -71,13 +65,12 @@ class InstrumentInput:
     ticker: str
     name: str
     kind: SecurityKind
-    classification: Classification
-    strategy: SatelliteStrategy | None = None
+    segment: Segment
     # 買った日・1 株の買値（マイクロ単位の整数）・買値の出どころ。候補フォームでは 3 つとも None
     entry_date: date | None = None
     entry_price_micros: int | None = None
     entry_price_source: EntryPriceSource | None = None
-    # 区分・戦略を変えた理由。任意入力なので空を許す（設計書 2章）
+    # 区分を変えた理由。任意入力なので空を許す（設計書 2章）
     reason: str | None = None
     # 投資理由・継続条件・見直し条件・売却理由（自由文・任意。4a）
     thesis: str | None = None
@@ -123,32 +116,26 @@ def _parse_kind(raw_value: str, errors: dict[str, str]) -> SecurityKind | None:
         return None
 
 
-def _parse_classification(
-    raw_value: str, errors: dict[str, str]
-) -> Classification | None:
+def _parse_segment(
+    raw_value: str | None, locked: Segment | None, errors: dict[str, str]
+) -> Segment | None:
+    """枠。`locked`（保有の今の枠）があれば、送られないか同じ値のときだけ通す。
+
+    違う値は黙って捨てずに誤りにする（保有の枠は専用の操作で付け替える）。
+    """
+    if locked is not None:
+        if raw_value is not None and raw_value != locked.value:
+            errors[SEGMENT_FIELD] = _SEGMENT_LOCKED
+            return None
+        return locked
     try:
-        return Classification(raw_value)
+        return Segment(raw_value or "")
     except ValueError:
-        errors[CLASSIFICATION_FIELD] = "分類を選んでください"
+        errors[SEGMENT_FIELD] = "枠を選んでください"
         return None
 
 
-def _parse_strategy(
-    raw_value: str,
-    classification: Classification | None,
-    errors: dict[str, str],
-) -> SatelliteStrategy | None:
-    """コアなら送られた値にかかわらず None（サーバ側はフォームの見た目に依存しない。設計書 6-5）。"""
-    if classification is not Classification.SATELLITE:
-        return None
-    try:
-        return SatelliteStrategy(raw_value)
-    except ValueError:
-        errors[STRATEGY_FIELD] = "戦略を選んでください"
-        return None
-
-
-def _parse_reason(raw_value: str, errors: dict[str, str]) -> str | None:
+def parse_reason(raw_value: str, errors: dict[str, str]) -> str | None:
     """任意入力。空白だけなら「書かなかった」と同じに扱う。
 
     長さだけは見る。青天井にすると一覧が読めなくなるため。
@@ -172,9 +159,9 @@ def _parse_reason(raw_value: str, errors: dict[str, str]) -> str | None:
 def _parse_note(raw_value: str, field: str, errors: dict[str, str]) -> str | None:
     """投資理由・継続条件・見直し条件・売却理由の4欄共通の解析（4a）。
 
-    `_parse_reason` と同じ数え方（改行を LF へ揃えたあと `strip()` して
+    `parse_reason` と同じ数え方（改行を LF へ揃えたあと `strip()` して
     Unicode コードポイント数で数える）。上限だけが違う（`_NOTE_MAX`）。
-    `maxlength` を付けない理由も `_parse_reason` と同じ。
+    `maxlength` を付けない理由も `parse_reason` と同じ。
     """
     text = raw_value.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
@@ -185,62 +172,73 @@ def _parse_note(raw_value: str, field: str, errors: dict[str, str]) -> str | Non
     return text
 
 
-def _parse_entry_date(
-    raw_value: str, today: date, errors: dict[str, str]
+def parse_date(
+    raw_value: str, today: date, errors: dict[str, str], *, field: str, label: str
 ) -> date | None:
-    """買った日。空欄は None（正常。必須かどうかは呼び出し側が戦略で決める）。
+    """日付の欄。空欄は None（正常。必須かどうかは呼び出し側が決める）。
 
     `<input type="date">` が送る `YYYY-MM-DD` だけを読む。`1990-01-01` 以降・今日以前。
+    `label` は誤りの文の主語（「買った日」「売った日」）。
     """
     text = raw_value.strip()
     if not text:
         return None
+    format_error = f"{label}を YYYY-MM-DD の形で入力してください"
     if _ENTRY_DATE_RE.fullmatch(text) is None:
-        errors[ENTRY_DATE_FIELD] = _DATE_FORMAT
+        errors[field] = format_error
         return None
     try:
         value = date(int(text[0:4]), int(text[5:7]), int(text[8:10]))
     except ValueError:  # 2026-02-30・2026-13-01・0000-01-01 など
-        errors[ENTRY_DATE_FIELD] = _DATE_FORMAT
+        errors[field] = format_error
         return None
     if value < _ENTRY_DATE_MIN:
-        errors[ENTRY_DATE_FIELD] = _DATE_OLD
+        errors[field] = f"{label}は {_ENTRY_DATE_MIN.isoformat()} 以降にしてください"
         return None
     if value > today:
-        errors[ENTRY_DATE_FIELD] = _DATE_FUTURE
+        errors[field] = f"{label}は今日以前にしてください"
         return None
     return value
 
 
-def _parse_entry_price(
-    raw_value: str, unchanged_micros: int | None, errors: dict[str, str]
+def parse_price(
+    raw_value: str,
+    unchanged_micros: int | None,
+    errors: dict[str, str],
+    *,
+    field: str = ENTRY_PRICE_FIELD,
 ) -> int | None:
-    """1 株の買値（ドル）をマイクロの整数にする。空欄は None（正常）。
+    """1 株の値（ドル）をマイクロの整数にする。空欄は None（正常）。
 
-    `0` より大きく `1,000,000` 未満・小数 4 桁まで。桁区切りのカンマは外して読む。
+    `0` より大きく `1,000,000` 未満・小数 4 桁まで。3 桁ごとの桁区切りのカンマは外して読む。
+    ほかの位置のカンマは拒む（小数点の打ち間違いの `171,50` を 17,150 ドルにしない）。
     `unchanged_micros` は編集で今保存されている買値。同じ値のまま送られたときは、
     4 桁より細かい値（参考値）でも拒まずに通す（触らない欄が保存を止めないように）。
     """
-    text = raw_value.strip().replace(",", "")
-    if not text:
+    entered = raw_value.strip()
+    if not entered:
         return None
+    if "," in entered and _GROUPED_RE.fullmatch(entered) is None:
+        errors[field] = _PRICE_COMMA if entered.isascii() else _PRICE_NOT_HALFWIDTH
+        return None
+    text = entered.replace(",", "")
     if _ENTRY_PRICE_RE.fullmatch(text) is None:
-        errors[ENTRY_PRICE_FIELD] = (
+        errors[field] = (
             _PRICE_NOT_NUMBER if text.isascii() else _PRICE_NOT_HALFWIDTH
         )
         return None
     value = Decimal(text)
     if value <= 0:
-        errors[ENTRY_PRICE_FIELD] = _PRICE_ZERO
+        errors[field] = _PRICE_ZERO
         return None
     if value >= _ENTRY_PRICE_MAX:
-        errors[ENTRY_PRICE_FIELD] = _PRICE_MAX
+        errors[field] = _PRICE_MAX
         return None
     if unchanged_micros is not None and value * _MICROS_DECIMAL == unchanged_micros:
         return unchanged_micros
     # 正規表現を通した有限の値なので exponent は必ず int（型チェッカーは追えないので明示する）
     if -int(value.as_tuple().exponent) > _ENTRY_PRICE_MAX_SCALE:
-        errors[ENTRY_PRICE_FIELD] = _PRICE_SCALE
+        errors[field] = _PRICE_SCALE
         return None
     return int(value * _MICROS_DECIMAL)
 
@@ -257,9 +255,7 @@ class _CommonFields:
     ticker: str
     name: str
     kind: SecurityKind
-    classification: Classification
-    # strategy は None が正常（コアは戦略を持たない）
-    strategy: SatelliteStrategy | None
+    segment: Segment
     reason: str | None
     thesis: str | None
     hold_conditions: str | None
@@ -268,27 +264,26 @@ class _CommonFields:
 
 
 def _parse_common(
-    raw: Mapping[str, str], errors: dict[str, str]
+    raw: Mapping[str, str], errors: dict[str, str], *, locked: Segment | None = None
 ) -> _CommonFields | None:
     """共通欄を解析する。1つでも欠ければ None を返す（errors に理由が入る）。"""
     ticker = _parse_ticker(raw.get(TICKER_FIELD, ""), errors)
     name = _parse_name(raw.get(NAME_FIELD, ""), errors)
     kind = _parse_kind(raw.get(KIND_FIELD, ""), errors)
-    classification = _parse_classification(raw.get(CLASSIFICATION_FIELD, ""), errors)
-    strategy = _parse_strategy(raw.get(STRATEGY_FIELD, ""), classification, errors)
-    reason = _parse_reason(raw.get(REASON_FIELD, ""), errors)
+    segment = _parse_segment(raw.get(SEGMENT_FIELD), locked, errors)
+    # 枠を変えられない保有の編集には理由の欄が無い（開いたままの古い画面から届いても読まない）
+    reason = None if locked is not None else parse_reason(raw.get(REASON_FIELD, ""), errors)
     thesis = _parse_note(raw.get(THESIS_FIELD, ""), THESIS_FIELD, errors)
     hold_conditions = _parse_note(raw.get(HOLD_FIELD, ""), HOLD_FIELD, errors)
     review_conditions = _parse_note(raw.get(REVIEW_FIELD, ""), REVIEW_FIELD, errors)
     exit_reasons = _parse_note(raw.get(EXIT_FIELD, ""), EXIT_FIELD, errors)
-    if ticker is None or name is None or kind is None or classification is None:
+    if ticker is None or name is None or kind is None or segment is None:
         return None
     return _CommonFields(
         ticker=ticker,
         name=name,
         kind=kind,
-        classification=classification,
-        strategy=strategy,
+        segment=segment,
         reason=reason,
         thesis=thesis,
         hold_conditions=hold_conditions,
@@ -298,35 +293,20 @@ def _parse_common(
 
 
 def _check_entry_required(
-    strategy: SatelliteStrategy | None,
+    segment: Segment | None,
     entry_date: date | None,
-    entry_price_micros: int | None,
     existing: StoredInstrument | None,
     errors: dict[str, str],
 ) -> None:
-    """戦略ごとの必須（判断 4・5）。値が入っていて誤りだった欄には重ねて言わない。
+    """枠ごとの必須。値が入っていて誤りだった欄には重ねて言わない。
 
-    新規: 乗換戦略は買った日と買値、育成戦略は買った日、長期保有はどちらも任意。
-    編集: 買った日は空のまま保存できる（移行した銘柄のため）。乗換戦略の買値は、今買値のある銘柄では
-    空にできず、ほかの枠から付け替えるときは要る。今空の乗換戦略の銘柄は、空のまま保存できる。
+    新規の rotation・multibagger は買った日が要る。core と、編集（移行した銘柄は空のことがある）は任意。
+    買値はどの枠でも任意（空なら、後で買った日の終値を参考値として入れる）。
     """
-    if strategy is None:
+    if segment in (None, Segment.CORE) or existing is not None:
         return
-    if existing is None and entry_date is None and ENTRY_DATE_FIELD not in errors:
+    if entry_date is None and ENTRY_DATE_FIELD not in errors:
         errors[ENTRY_DATE_FIELD] = _DATE_REQUIRED
-    if (
-        strategy is not SatelliteStrategy.ROTATION
-        or entry_price_micros is not None
-        or ENTRY_PRICE_FIELD in errors
-    ):
-        return
-    price_may_stay_empty = (
-        existing is not None
-        and existing.strategy is SatelliteStrategy.ROTATION
-        and existing.entry_price_micros is None
-    )
-    if not price_may_stay_empty:
-        errors[ENTRY_PRICE_FIELD] = _PRICE_REQUIRED
 
 
 def _entry_price_source(
@@ -350,27 +330,29 @@ def parse_holding_form(
     existing: StoredInstrument | None = None,
     today: date | None = None,
 ) -> tuple[InstrumentInput | None, dict[str, str]]:
-    """保有フォーム。買った日と 1 株の買値は戦略ごとに必須かどうかが違う（判断 4〜6）。
+    """保有フォーム。買った日は枠ごとに必須かどうかが違う。
 
     `existing` は編集のときの今の保存値（新規は None）。移行した銘柄は買った日が空のこと
-    があるので、編集では必須の当て方が変わる。`today` は試験で時計を固定するための引数。
+    があるので、編集では必須にしない。枠は変えられない。`today` は試験で時計を固定するための引数。
     """
     errors: dict[str, str] = {}
-    common = _parse_common(raw, errors)
-    entry_date = _parse_entry_date(
-        raw.get(ENTRY_DATE_FIELD, ""), today or today_jst(), errors
+    common = _parse_common(
+        raw, errors, locked=existing.segment if existing is not None else None
     )
-    entry_price_micros = _parse_entry_price(
+    entry_date = parse_date(
+        raw.get(ENTRY_DATE_FIELD, ""),
+        today or today_jst(),
+        errors,
+        field=ENTRY_DATE_FIELD,
+        label="買った日",
+    )
+    entry_price_micros = parse_price(
         raw.get(ENTRY_PRICE_FIELD, ""),
         existing.entry_price_micros if existing is not None else None,
         errors,
     )
     _check_entry_required(
-        common.strategy if common is not None else None,
-        entry_date,
-        entry_price_micros,
-        existing,
-        errors,
+        common.segment if common is not None else None, entry_date, existing, errors
     )
     if errors or common is None:
         return None, errors
@@ -379,8 +361,7 @@ def parse_holding_form(
             ticker=common.ticker,
             name=common.name,
             kind=common.kind,
-            classification=common.classification,
-            strategy=common.strategy,
+            segment=common.segment,
             entry_date=entry_date,
             entry_price_micros=entry_price_micros,
             entry_price_source=_entry_price_source(entry_price_micros, existing),
@@ -407,8 +388,7 @@ def parse_candidate_form(
             ticker=common.ticker,
             name=common.name,
             kind=common.kind,
-            classification=common.classification,
-            strategy=common.strategy,
+            segment=common.segment,
             reason=common.reason,
             thesis=common.thesis,
             hold_conditions=common.hold_conditions,
@@ -420,31 +400,22 @@ def parse_candidate_form(
 
 
 @dataclass(frozen=True)
-class StrategyOption:
-    """戦略 <select> の選択肢1件。ラベルは STRATEGY_LABEL から作る（直書き禁止）。"""
+class SegmentOption:
+    """枠の radio の選択肢1件。"""
 
     value: str
     label: str
 
 
-# 空欄（未選択）+ 戦略2種。順序は STRATEGY_LABEL の定義順。
-STRATEGY_OPTIONS: tuple[StrategyOption, ...] = (
-    StrategyOption(value="", label="選択してください"),
-    *(
-        StrategyOption(value=strategy.value, label=label)
-        for strategy, label in STRATEGY_LABEL.items()
-    ),
+SEGMENT_OPTIONS: tuple[SegmentOption, ...] = tuple(
+    SegmentOption(value=segment.value, label=label) for segment, label in SEGMENT_LABEL.items()
 )
 
 
-# 買った日・買値の補足（登録は必須の決まり、編集は移行した銘柄が空のまま保存できる決まり）
+# 買った日・買値の補足（買った日は登録だけ必須。買値はどちらも任意）
 ENTRY_DATE_NOTE_NEW = "乗換戦略と育成戦略では必須。長期保有は空でも保存できます"
 ENTRY_DATE_NOTE_EDIT = "空のままでも保存できます（乗換戦略と育成戦略は、分かれば入れてください）"
-ENTRY_PRICE_NOTE_NEW = "乗換戦略では必須。小数は4桁まで。SBI 証券の約定の値を入れます"
-ENTRY_PRICE_NOTE_EDIT = (
-    "乗換戦略で買値が入っている銘柄は空にできません（空だった銘柄は空のまま保存できます）。"
-    "小数は4桁まで。SBI 証券の約定の値を入れます"
-)
+ENTRY_PRICE_NOTE = "空でも保存できます。小数は4桁まで。SBI 証券の約定の値を入れます"
 
 
 @dataclass(frozen=True)
@@ -455,13 +426,14 @@ class InstrumentFormView:
     title: str
     action: str
     show_entry: bool
-    classification_label: str
+    segment_legend: str
     ticker_value: str = ""
     name_value: str = ""
     kind_value: str = ""
-    classification_value: str = ""
-    strategy_value: str = ""
-    strategy_options: tuple[StrategyOption, ...] = STRATEGY_OPTIONS
+    segment_value: str = ""
+    segment_options: tuple[SegmentOption, ...] = SEGMENT_OPTIONS
+    # 保有の編集では枠を選ばせず、今の枠を文字で出す。それ以外は None
+    locked_segment_text: str | None = None
     entry_date_value: str = ""
     entry_price_value: str = ""
     # 買値の出どころの表示名。約定でない（参考の）ときだけ入れる。約定・買値なしは None
@@ -477,9 +449,17 @@ class InstrumentFormView:
     show_reason: bool = False
     errors: Mapping[str, str] = field(default_factory=dict)
     delete_path: str | None = None
-    # 買った日・買値の補足。登録と編集で必須の当て方が違うので文も分ける
+    # 持っている銘柄の操作への行き先（編集の画面だけ）。保有は sold・segment、候補は hold
+    sold_path: str | None = None
+    segment_path: str | None = None
+    hold_path: str | None = None
+    # 取り消せる売却があるときの（送り先, 売買の番号）
+    undo_sold: tuple[str, int] | None = None
+    # 乗換戦略の保有が既にあるときの知らせ（拒まない）
+    rotation_notice: str | None = None
+    # 買った日の補足。登録と編集で必須の当て方が違うので文も分ける
     entry_date_note: str = ENTRY_DATE_NOTE_NEW
-    entry_price_note: str = ENTRY_PRICE_NOTE_NEW
+    entry_price_note: str = ENTRY_PRICE_NOTE
 
 
 def build_instrument_form(
@@ -487,13 +467,19 @@ def build_instrument_form(
     title: str,
     action: str,
     show_entry: bool,
-    classification_label: str,
+    segment_legend: str,
     values: Mapping[str, str],
+    locked_segment: Segment | None = None,
     errors: Mapping[str, str] | None = None,
     delete_path: str | None = None,
     current_path: str = "/settings",
     show_reason: bool = False,
     entry_price_source: EntryPriceSource | None = None,
+    sold_path: str | None = None,
+    segment_path: str | None = None,
+    hold_path: str | None = None,
+    undo_sold: tuple[str, int] | None = None,
+    rotation_notice: str | None = None,
 ) -> InstrumentFormView:
     """GET（values=現在値 or 空）と POST 再表示（values=生入力）の両方を担う。
 
@@ -504,12 +490,14 @@ def build_instrument_form(
         title=title,
         action=action,
         show_entry=show_entry,
-        classification_label=classification_label,
+        segment_legend=segment_legend,
         ticker_value=values.get(TICKER_FIELD, ""),
         name_value=values.get(NAME_FIELD, ""),
         kind_value=values.get(KIND_FIELD, ""),
-        classification_value=values.get(CLASSIFICATION_FIELD, ""),
-        strategy_value=values.get(STRATEGY_FIELD, ""),
+        segment_value=values.get(SEGMENT_FIELD, ""),
+        locked_segment_text=(
+            SEGMENT_LABEL[locked_segment] if locked_segment is not None else None
+        ),
         entry_date_value=values.get(ENTRY_DATE_FIELD, ""),
         entry_price_value=values.get(ENTRY_PRICE_FIELD, ""),
         entry_source_label=(
@@ -522,17 +510,22 @@ def build_instrument_form(
         hold_value=values.get(HOLD_FIELD, ""),
         review_value=values.get(REVIEW_FIELD, ""),
         exit_value=values.get(EXIT_FIELD, ""),
-        show_reason=show_reason,
+        # 理由は枠の変更にだけ付く。枠を変えられない保有の編集では、書いても残らないので欄を出さない
+        show_reason=show_reason and locked_segment is None,
         errors=dict(errors) if errors else {},
         delete_path=delete_path,
-        # 理由欄を出すのは編集のときだけ（上の show_reason のコメント）
+        sold_path=sold_path,
+        segment_path=segment_path,
+        hold_path=hold_path,
+        undo_sold=undo_sold,
+        rotation_notice=rotation_notice,
+        # show_reason は編集のときだけ真（上の show_reason のコメント）
         entry_date_note=ENTRY_DATE_NOTE_EDIT if show_reason else ENTRY_DATE_NOTE_NEW,
-        entry_price_note=ENTRY_PRICE_NOTE_EDIT if show_reason else ENTRY_PRICE_NOTE_NEW,
     )
 
 
 def _format_entry_price(micros: int) -> str:
-    """買値のプリフィル。普通は小数 2 桁（100.50）、細かい値は丸めずにそのまま（123.4567）。
+    """1 株の値の欄のプリフィル。普通は小数 2 桁（100.50）、細かい値は丸めずにそのまま（123.4567）。
 
     ⚠ 丸めると、保存のたびに買値が黙って変わる。
     """
@@ -543,14 +536,16 @@ def _format_entry_price(micros: int) -> str:
     return format(value.normalize(), "f")
 
 
+format_price = _format_entry_price  # 操作の画面（売値の初期値）でも使う
+
+
 def values_from_stored(stored: StoredInstrument) -> dict[str, str]:
     """編集 GET のプリフィル。$ や , は付けない（フォームは素の数値）。"""
     return {
         TICKER_FIELD: stored.ticker,
         NAME_FIELD: stored.name,
         KIND_FIELD: stored.kind.value,
-        CLASSIFICATION_FIELD: stored.classification.value,
-        STRATEGY_FIELD: stored.strategy.value if stored.strategy is not None else "",
+        SEGMENT_FIELD: stored.segment.value,
         ENTRY_DATE_FIELD: (
             stored.entry_date.isoformat() if stored.entry_date is not None else ""
         ),

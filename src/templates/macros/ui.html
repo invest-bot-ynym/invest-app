@@ -109,7 +109,7 @@
   2つのテンプレートへ同じマークアップを書くと、片方だけ直す事故が起きる。
 
   引数の意味（位置は3行の見た目に対応する）:
-    row            … ticker / name / href / classification_token / category_label を持つもの
+    row            … ticker / name / href / segment_token / category_label を持つもの
     right1         … 1行目の右（保有＝買った日 / 候補＝現在値）
     right2         … 2行目の右（保有＝1 株の買値 / 候補＝想定買値との差）
     badge          … 3行目の左（保有＝総合状態 / 候補＝分析の有無）
@@ -118,7 +118,7 @@
 #}
 {% macro list_row(row, right1, right2, badge, trailing_label, trailing) %}
 <a
-  class="card list-row list-row--{{ row.classification_token }}"
+  class="card list-row list-row--{{ row.segment_token }}"
   href="{{ row.href }}"
 >
   <span class="list-row__spine" aria-hidden="true"></span>
@@ -183,7 +183,7 @@
 
 {#
   区分チップ。区分色の塗りの上に on-segment の文字を置く。
-  文字（「長期保有」「戦略運用」）は色以外の手掛かりなので、必ず入れること。
+  文字（「長期保有」「乗換戦略」「育成戦略」）は色以外の手掛かりなので、必ず入れること。
 #}
 {% macro segment_chip(token, label) %}
 <span class="segment-chip bgc-{{ token }}">{{ label }}</span>

@@ -1,122 +1,155 @@
-"""AIの回答本文の切り出し（純粋関数。DBにもテンプレートにも触れない）。
+"""貼り戻した回答の切り出し（作り直し③ 設計 7-1。純粋関数。DB にもテンプレートにも触れない）。
 
-設計 `docs/specs/2026-09-25-4b-answers-design.md` B3。
-AIの答えの中身を評価・要約しない（見立ての1語を5語と照合するだけ。Global Constraints）。
+中身の良し悪しは判断しない。5 つの見出しと論点の行を取り出すだけ。取れなかった項目は None
+（原文は別に保存する）。見出しが 1 つも無ければ、全部が取れなかった扱いになる。
 """
 
+import re
 import unicodedata
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from src.domain.history import AnalysisEvaluation
+from src.ai.points import Point
+from src.ai.readings import (
+    ASPECT_WORDS,
+    DIRECTION_LABEL,
+    UNREAD,
+    Direction,
+    PointReading,
+)
 
 ANSWER_MAX = 50_000
 
-# 見出し行の判定に使う5つの見出し名（`src/ai/prompt.py` の OUTPUT_HEADINGS と対応。
-# こちらは "## " を含まない名前だけで持つ。後ろに「（良好／…）」が付いていても startswith で拾う）
-_HEADING_FIELDS: dict[str, str] = {
-    "見立て": "evaluation",
-    "30秒要約": "summary",
-    "継続する側の根拠": "pros",
-    "慎重になる側の根拠": "cons",
-    "判断を変える条件": "conditions",
-}
+_GIST = "要点"
+_POINTS = "論点ごとの読み"
+_COUNTER = "逆の見方"
+_UNKNOWNS = "資料から言えないこと"
+_NEXT = "次に確かめる事実"
+_HEADINGS = (_GIST, _POINTS, _COUNTER, _UNKNOWNS, _NEXT)
 
-# 見出し行の先頭から取り除く文字（# は1〜6個・* ・空白。順序は問わない）
+# 見出しの行の先頭から取り除く文字
 _HEADING_STRIP_CHARS = "#* \t"
-
-# 見出し名の直後に来てよい文字。これ以外（「見立てが変わる…」の「が」等）が続く行は
-# 地の文なので見出しにしない
+# 見出しの名前の直後に来てよい文字。ほかの文字（「要点は…」の「は」など）が続く行は地の文
 _HEADING_TAIL_CHARS = "（(:：* \t　"
 
-# 見立ての1語の前後から取り除く文字（空白・`*`・句読点）
-_WORD_STRIP_CHARS = " \t*。、."
+_CODE_NAME = "照合の印"
+_CODE_LINES = 5
+_CODE_RE = re.compile(r"(?<![0-9A-Za-z])[0-9A-Za-z]{6}(?![0-9A-Za-z])")
 
-_WORD_TO_EVALUATION: dict[str, AnalysisEvaluation] = {
-    "良好": AnalysisEvaluation.GOOD,
-    "維持": AnalysisEvaluation.STEADY,
-    "注意": AnalysisEvaluation.CAUTION,
-    "悪化": AnalysisEvaluation.WORSENED,
-    "不明": AnalysisEvaluation.UNKNOWN,
-}
+_ROW_STRIP_CHARS = "-*| \t　｜・`"
+_ROW_RE = re.compile(r"[Pp]\s*(\d{1,2})(?!\d)")
+_BAR_RE = re.compile(r"[|｜]")
+_CELL_STRIP_CHARS = " \t　*`「」。、."
+# 前に英字があるもの（「FCF 690 億」「ETF 30%」）は番号ではない
+_REF_RE = re.compile(r"(?<![A-Za-z])([FM])\s*(\d{1,3})(?!\d)")
+_SPACES_RE = re.compile(r"\s+")
 
 
 @dataclass(frozen=True)
 class ParsedAnswer:
-    """回答本文から切り出した5項目。切り出せなかった項目は None（原文は別に保存する）。"""
+    """`rows` は論点の番号（P1…）→ 読み。本文に無い番号の行もそのまま入る。"""
 
-    evaluation: AnalysisEvaluation | None
-    summary: str | None
-    pros: str | None
-    cons: str | None
-    conditions: str | None
+    match_code: str | None
+    gist: str | None
+    rows: Mapping[str, PointReading]
+    counter_view: str | None
+    unknowns: str | None
+    next_facts: str | None
 
 
 def normalize_answer_text(raw: str) -> str:
-    """CRLF/CR を LF へ揃えて前後の空白を落とす。上限判定はこの後の `len()`（`_parse_reason` と同じ数え方）。"""
+    """改行を LF にそろえて前後の空白を落とす。長さの上限は、この後の文字数で見る。"""
     return raw.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
-def _heading_field(line: str) -> str | None:
-    """見出し行なら5項目名のどれかを返す。見出し行でなければ None。"""
-    remainder = line.lstrip(_HEADING_STRIP_CHARS)
-    for name, field in _HEADING_FIELDS.items():
-        if not remainder.startswith(name):
-            continue
-        rest = remainder[len(name):]
-        if not rest or rest[0] in _HEADING_TAIL_CHARS:
-            return field
+def _heading(line: str, names: Sequence[str]) -> str | None:
+    text = line.lstrip(_HEADING_STRIP_CHARS)
+    for name in names:
+        if text.startswith(name):
+            tail = text[len(name) :]
+            if not tail or tail[0] in _HEADING_TAIL_CHARS:
+                return name
     return None
 
 
-def _strip_blank_lines(lines: list[str]) -> str:
-    """前後の空行を落として1本の文字列にする。"""
-    start = 0
-    end = len(lines)
-    while start < end and not lines[start].strip():
-        start += 1
-    while end > start and not lines[end - 1].strip():
-        end -= 1
-    return "\n".join(lines[start:end])
-
-
-def _parse_evaluation_word(body: str | None) -> AnalysisEvaluation | None:
-    """本文の最初の空でない行を5語と照合する。完全一致だけを評価にする（B3）。"""
-    if not body:
-        return None
-    first_line = body.splitlines()[0]
-    normalized = unicodedata.normalize("NFKC", first_line).strip(_WORD_STRIP_CHARS)
-    return _WORD_TO_EVALUATION.get(normalized)
-
-
-def parse_answer(raw_text: str) -> ParsedAnswer:
-    """回答本文を5つの見出しで切り出す（設計 B3）。
-
-    見出し行が1つも無ければ5項目とも None（原文だけ残す）。
-    同じ見出しが2回出たら最初のものを採る（後続の出現は境界としてだけ使う）。
-    """
-    text = normalize_answer_text(raw_text)
-    lines = text.split("\n")
-
-    headings: list[tuple[int, str]] = []
-    for index, line in enumerate(lines):
-        field = _heading_field(line)
-        if field is not None:
-            headings.append((index, field))
-
-    if not headings:
-        return ParsedAnswer(evaluation=None, summary=None, pros=None, cons=None, conditions=None)
-
-    bodies: dict[str, str] = {}
-    for position, (line_index, field) in enumerate(headings):
-        if field in bodies:
+def sections_of(lines: Sequence[str], names: Sequence[str]) -> dict[str, list[str]]:
+    """`names` の見出しの名前 → その下の行。同じ見出しが 2 度出たら最初のものを採る。"""
+    found: dict[str, list[str]] = {}
+    current: list[str] | None = None
+    for line in lines:
+        name = _heading(line, names)
+        if name is None:
+            if current is not None:
+                current.append(line)
             continue
-        end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
-        bodies[field] = _strip_blank_lines(lines[line_index + 1 : end])
+        current = []
+        found.setdefault(name, current)
+    return found
 
+
+def section_body(sections: Mapping[str, list[str]], name: str) -> str | None:
+    return "\n".join(sections.get(name, ())).strip() or None
+
+
+def match_code_of(lines: Sequence[str]) -> str | None:
+    """最初の数行に書かれた照合の印。"""
+    for line in [line for line in lines if line.strip()][:_CODE_LINES]:
+        text = unicodedata.normalize("NFKC", line).lstrip(_HEADING_STRIP_CHARS)
+        if text.startswith(_CODE_NAME):
+            found = _CODE_RE.search(text[len(_CODE_NAME) :])
+            return None if found is None else found.group().upper()
+    return None
+
+
+def ref_numbers(text: str) -> tuple[str, ...]:
+    """`F1`・`Ｆ０１` を `F01` の形にそろえて、出てきた順に重なりなく返す。"""
+    found = _REF_RE.findall(unicodedata.normalize("NFKC", text))
+    return tuple(dict.fromkeys(f"{letter}{int(number):02d}" for letter, number in found))
+
+
+def _joined(text: str) -> str:
+    """語の間の空白を外す（「A が強い」と「Aが強い」を同じ語として照らす）。"""
+    return _SPACES_RE.sub("", text)
+
+
+def _direction(cell: str, words: Sequence[Direction]) -> Direction | None:
+    text = _joined(unicodedata.normalize("NFKC", cell).strip(_CELL_STRIP_CHARS))
+    return next((word for word in words if _joined(DIRECTION_LABEL[word]) == text), None)
+
+
+def _rows(lines: Sequence[str], words: Sequence[Direction]) -> dict[str, PointReading]:
+    rows: dict[str, PointReading] = {}
+    for line in lines:
+        text = line.strip(_ROW_STRIP_CHARS)
+        cells = _BAR_RE.split(text, maxsplit=3)
+        number = _ROW_RE.match(unicodedata.normalize("NFKC", cells[0]))
+        if number is None:
+            continue
+        key = f"P{int(number.group(1))}"
+        if rows.get(key, UNREAD) is not UNREAD:  # 読めた行が 2 つあれば最初。型の行の写しは読めない行になる
+            continue
+        direction = _direction(cells[1], words) if len(cells) == 4 else None
+        if direction is None:
+            rows[key] = UNREAD
+            continue
+        rows[key] = PointReading(direction, ref_numbers(cells[2]), cells[3].strip(" \t　*"))
+    return rows
+
+
+def parse_answer(raw_text: str, words: Sequence[Direction] = ASPECT_WORDS) -> ParsedAnswer:
+    """`words` は、その種類の本文で答えてよい向きの語。ほかの語の行は読み取れなかった扱い。"""
+    lines = normalize_answer_text(raw_text).split("\n")
+    sections = sections_of(lines, _HEADINGS)
     return ParsedAnswer(
-        evaluation=_parse_evaluation_word(bodies.get("evaluation")),
-        summary=bodies.get("summary") or None,
-        pros=bodies.get("pros") or None,
-        cons=bodies.get("cons") or None,
-        conditions=bodies.get("conditions") or None,
+        match_code=match_code_of(lines),
+        gist=section_body(sections, _GIST),
+        rows=_rows(sections.get(_POINTS, ()), words),
+        counter_view=section_body(sections, _COUNTER),
+        unknowns=section_body(sections, _UNKNOWNS),
+        next_facts=section_body(sections, _NEXT),
     )
+
+
+def readings_of(parsed: ParsedAnswer, points: Sequence[Point]) -> dict[str, PointReading]:
+    """立てた論点の全部について、鍵 → 読み。行が無い論点は読み取れなかった扱い。"""
+    return {point.key: parsed.rows.get(point.no, UNREAD) for point in points}

@@ -15,6 +15,11 @@
   line-height: 1.1;
 }
 
+/* 空白の無い長い銘柄名でも、画面の幅で折り返す */
+.screen-head .sub {
+  overflow-wrap: anywhere;
+}
+
 .screen-head__updated {
   margin: 4px 0 0;
   color: var(--text-secondary);
@@ -790,9 +795,9 @@
 }
 
 .holding-group__label {
-  /* 区分色（core / satellite）は暗い塗り専用で、カード地の上では 1.5:1 しか
-     出ず文字に使うと読めない。「コア」「サテライト」という文字そのものが
-     どちらの組かを示す手掛かりなので、色は他の見出し文字と同じ text-primary
+  /* 区分色（core / rotation / multibagger）は暗い塗り専用で、カード地の上では 1.5:1 しか
+     出ず文字に使うと読めない。組の名前の文字そのものが
+     どの組かを示す手掛かりなので、色は他の見出し文字と同じ text-primary
      にする（2026-08-11、Task 4b）。 */
   color: var(--text-primary);
   font-size: 13px;

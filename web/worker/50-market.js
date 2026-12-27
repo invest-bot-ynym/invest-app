@@ -7,8 +7,8 @@
 //   端末（IndexedDB の market）に manifest と core を 1 つのトランザクションで残す。端末の控えは、検査を通った版でしか書き換えない。
 //   取れない・検査を通らないときは端末の前の版（core_state: fallback）。それも無ければ殻に data-missing を知らせて止まる
 // - `ensureFacts`: 銘柄の詳細・プロンプトの GET の前に、その銘柄の facts の分割 1 つを読み込む（取り始めたときの data_id を渡す）
-// - `refreshOverlay`: 置き場③の `commits/main` → その commit の manifest → 今の core と合う版 → その commit の上書き。
-//   当てた上書きは端末の鍵で封じて残す。取れないときは端末の上書きを同じ検査で当てる
+// - `refreshOverlay`: 置き場③の `commits/main` → その commit の manifest → その commit の上書き（候補の一式。置き場③に置く版は
+//   1 つだけ）。当てた上書きは端末の鍵で封じて残す。取れない・形式が違うときは端末の上書きを同じ検査で当てる
 // - 契機（判断 26）は `triggerRefresh`: 解錠の後と、殻からの {type: "refresh"}。公開データ → 上書き → 株価（60-prices.js）の順に、
 //   1 つの作業（refreshJob）として行う。**通信は待ち行列の外で行い**（待っている間に利用者の要求を止めない）、Python に触る所
 //   （check_core・place_core・pick_overlay・apply_overlay・clear_overlay・set_fetch_state・ingest_series など）だけを、
@@ -28,6 +28,10 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const OVERLAY_FILE_RE = /^overlay-[0-9a-f]{16}\.json\.gz$/;
 const FACTS_KEY_RE = /^facts-\d{2}$/;
 const REFRESH_STATES = ["unlocked", "offline", "unsure", "token"]; // 公開データ・上書きを取り直してよい状態（アプリが開いている）
+// check_core の失敗のうち、版の違い（market_entry の PublicDataVersionError の文言。tests/test_market_entry.py がそろいを確かめる）
+const CORE_VERSION_ERROR = "manifest の schema_head が、一式の schema_heads.json と合わない";
+// pick_overlay の失敗のうち、置き場③の形式の違い（market_entry の _FORMAT_MESSAGE。同じ試験がそろいを確かめる）
+const OVERLAY_FORMAT_ERROR = "上書きの形式が、この一式の読める形式と違う";
 
 // 今使っている core: {dataId, shas}（`shas` は manifest の files の名前 → sha256）。Python の market_entry と同じ版を指す
 let publicData = { dataId: "", shas: {} };
@@ -203,6 +207,8 @@ function adoptCore(summary) {
 
 // 通信の間に前提が変わったので、取った物を捨てた（手順の戻り）
 const STALE = Symbol("stale");
+// 取った core の版がこの一式と違うので置かなかった（手順の戻り）
+const OTHER_VERSION = Symbol("other-version");
 
 // 通信の後の、Python に触る所を 1 つの手順にして行う。起動の間（boot）は要求がまだ無いのでそのまま行う。
 // 取り直しの契機では待ち行列に入れ、最初に、取り始めたときの前提（取り直してよい状態・使っている core の版 `startId`）が
@@ -212,11 +218,13 @@ function applyStep(boot, startId, task) {
   return enqueueStep(() => (canRefresh() && publicData.dataId === startId ? task() : STALE));
 }
 
-// 取った core を検査（check_core）して置く。通らなければ置かず、端末の控えも書き換えない。置けたか
+// 取った core を検査（check_core）して置く。通らなければ置かず、端末の控えも書き換えない。
+// 置けたか（版の違いで置かなかったときは OTHER_VERSION）
 function placeFetchedCore(summary, manifestBytes, core) {
-  if (!market("checkCore", core.bytes, manifestBytes).ok) {
+  const checked = market("checkCore", core.bytes, manifestBytes);
+  if (!checked.ok) {
     console.error("公開データの検査を通りません");
-    return false;
+    return checked.error === CORE_VERSION_ERROR ? OTHER_VERSION : false;
   }
   if (!market("placeCore", core.bytes, manifestBytes).ok) return false;
   adoptCore(summary);
@@ -229,10 +237,15 @@ function placeFetchedCore(summary, manifestBytes, core) {
 async function loadPublicData({ boot = false } = {}) {
   const device = await readDevicePublic();
   const startId = publicData.dataId; // 取り始めたときの版（Python の手順の前提）
+  let otherVersion = false; // 取れたが、版の違いで置けなかった（data-missing の文を替える）
   // 合わないとき（404・sha256 の不一致）は、1 回だけ manifest から取り直す（取っている間に版が替わったことがある）
   for (let round = 0; round < 2; round += 1) {
     const fetched = await fetchPublic(MANIFEST_PATH, MANIFEST_TIMEOUT_MS);
-    if (!fetched.ok) break;
+    if (!fetched.ok) {
+      // 市場の版が変わる配布の直後は、版の違う公開データを置き場に残さない（deploy/pages_write.sh）。毎日の処理が作り直すまで 404
+      otherVersion = fetched.status === 404;
+      break;
+    }
     const summary = summarizeManifest(fetched.bytes);
     if (summary === null) break;
     if (!boot && startId === summary.dataId) {
@@ -245,16 +258,17 @@ async function loadPublicData({ boot = false } = {}) {
     // 検査（check_core）を通ってから置く。通らなければ端末の控えは書き換えない
     const placed = await applyStep(boot, startId, () => placeFetchedCore(summary, fetched.bytes, core));
     if (placed === STALE) return false;
-    if (!placed) break;
+    otherVersion = placed === OTHER_VERSION;
+    if (placed !== true) break;
     await persistPublic(summary, fetched.bytes, core);
     return true;
   }
-  const used = await applyStep(boot, startId, () => useDevicePublic(device, boot));
+  const used = await applyStep(boot, startId, () => useDevicePublic(device, boot, otherVersion));
   return used === STALE ? false : used;
 }
 
 // 取れなかった・検査を通らなかった。もう使っている版があればそのまま、起動のときは端末の前の版を置く
-async function useDevicePublic(device, boot) {
+async function useDevicePublic(device, boot, otherVersion) {
   if (publicData.dataId) {
     setFetchState("core", "fallback");
     return false;
@@ -267,7 +281,7 @@ async function useDevicePublic(device, boot) {
     }
   }
   if (!boot) return false;
-  post({ type: "data-missing" });
+  post(otherVersion ? { type: "data-missing", reason: "version" } : { type: "data-missing" });
   throw new Handled("data");
 }
 
@@ -367,30 +381,40 @@ function overlayProblem(error) {
   return "unreachable";
 }
 
-// manifest（置き場③）から、今の core（`dataId`）と同じ `base_data_id` の最初の版のファイル名を選ぶ。無い・形が違えば null。
-// 取りに行く本体を決めるだけ（通信の前に Python に触らないため）。manifest の検査と版の決定は、Python の `pick_overlay` が改めて行う
-function overlayFileFor(manifestBytes, dataId) {
+// manifest（置き場③）の `file`（本体の名前）。形が違えば null。取りに行く本体を決めるだけ（通信の前に Python に触らないため）。
+// manifest の検査は、Python の `pick_overlay` が改めて行う
+function overlayFileFor(manifestBytes) {
   try {
-    const versions = JSON.parse(decoder.decode(manifestBytes))?.versions;
-    const found = (Array.isArray(versions) ? versions : []).find((item) => item && item.base_data_id === dataId);
-    return found && typeof found.file === "string" && OVERLAY_FILE_RE.test(found.file) ? found.file : null;
+    const file = JSON.parse(decoder.decode(manifestBytes))?.file;
+    return typeof file === "string" && OVERLAY_FILE_RE.test(file) ? file : null;
   } catch (error) {
     return null;
   }
 }
 
-// 置き場③の最新の commit を決め、その commit の manifest と、今の core（`dataId`）と合う版の本体を取る（通信だけ。Python に触らない）。
-// 戻り: {manifest, file, body}。合う版が無ければ file・body は null。途中の 404（付け替えで commit が消えた）は commit から 1 回だけ取り直す
-async function fetchOverlay(third, dataId) {
+// 合図の説明の数字（同じ commit の guides.json）。取れなければ null（候補の一式の流れは止めない）
+async function fetchGuides(third, commit) {
+  try {
+    return (await gh("GET", `/contents/guides.json?ref=${commit}`, { raw: true, target: third })).bytes;
+  } catch (error) {
+    if (error instanceof TakenOver) throw error;
+    return null;
+  }
+}
+
+// 置き場③の最新の commit を決め、その commit の manifest と本体を取る（通信だけ。Python に触らない）。
+// 戻り: {manifest, file, body, guides}。manifest に本体の名前が無ければ file・body・guides は null。途中の 404（付け替えで
+// commit が消えた）は commit から 1 回だけ取り直す
+async function fetchOverlay(third) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const commit = (await gh("GET", "/commits/main", { target: third })).json?.sha;
     if (!isSha(commit)) throw new GhError("rejected", 0);
     try {
       const manifest = (await gh("GET", `/contents/manifest.json?ref=${commit}`, { raw: true, target: third })).bytes;
-      const file = overlayFileFor(manifest, dataId);
-      if (file === null) return { manifest, file: null, body: null };
+      const file = overlayFileFor(manifest);
+      if (file === null) return { manifest, file: null, body: null, guides: null };
       const body = (await gh("GET", `/contents/${file}?ref=${commit}`, { raw: true, target: third })).bytes;
-      return { manifest, file, body };
+      return { manifest, file, body, guides: await fetchGuides(third, commit) };
     } catch (error) {
       // 消えた commit は、本物の GitHub では 404（記録した contract では 422 もありうる）で返る
       const gone = error instanceof GhError && (error.kind === "missing" || error.status === 422);
@@ -401,7 +425,8 @@ async function fetchOverlay(third, dataId) {
   throw new GhError("rejected", 0);
 }
 
-// 端末に封じて置いた上書きを当てる。当てられなければ株価なしの行に戻す。戻りは当てた印（無ければ "none"）
+// 端末に封じて置いた上書きを当てる。当てられなければ（前の版のアプリが封じた形も）当ててある一式を外す。
+// 戻りは当てた印（無ければ "none"）
 async function applyDeviceOverlay() {
   try {
     const stored = (await readMarket(["overlay"])).get("overlay");
@@ -433,15 +458,15 @@ async function storeOverlay(sealed) {
 async function applyFetchedOverlay(fetched, problem) {
   let mark = null;
   let sealed = null;
+  if (fetched?.guides && !market("setGuides", fetched.guides).ok) console.error("合図の説明の数字を読めません");
   if (fetched) {
     const picked = market("pickOverlay", fetched.manifest);
     if (!picked.ok) {
-      problem = "unreachable"; // 壊れた manifest
+      // 置き場③が別の形式（毎日の処理がまだ新しい形で動いていない）か、壊れた manifest
+      problem = picked.error === OVERLAY_FORMAT_ERROR ? "format" : "unreachable";
     } else {
       const version = JSON.parse(picked.value);
-      if (Object.keys(version).length === 0) {
-        problem = "waiting"; // 合う版が無い
-      } else if (fetched.body === null || version.file !== fetched.file) {
+      if (fetched.body === null || version.file !== fetched.file) {
         problem = "unreachable";
       } else if (market("applyOverlay", fetched.body, picked.value, "fresh").ok) {
         mark = `fresh:${version.sha256}`;
@@ -451,7 +476,7 @@ async function applyFetchedOverlay(fetched, problem) {
           console.error("上書きを封じられません", error && error.name);
         }
       } else {
-        problem = "waiting"; // 版の名前は合うが、検査を通らない（本体・株価なしの行が版の情報と合わない）。合う版が出るのを待つ
+        problem = "waiting"; // 版の名前は合うが、本体が検査を通らない。直った版が出るのを待つ
       }
     }
   }
@@ -471,7 +496,7 @@ async function refreshOverlay() {
   let problem = "";
   if (third) {
     try {
-      fetched = await fetchOverlay(third, startId);
+      fetched = await fetchOverlay(third);
     } catch (error) {
       if (error instanceof TakenOver) throw error;
       problem = overlayProblem(error);
@@ -495,22 +520,26 @@ async function refreshAll() {
 }
 
 let refreshRunning = false;
-let refreshAgain = false;
+let refreshAgain = null; // 走っている間に届いた契機の範囲（無ければ null）
 let refreshDone = Promise.resolve();
 
-// 解錠の後と、殻からの {type: "refresh"}。作業が走っている間の契機は 1 つにまとめる（終わったらもう 1 回だけ回す）
-function triggerRefresh() {
+// 解錠の後と、殻からの {type: "refresh"}（scope "all"）。判定が変わりうる書き込みの後は "prices"（公開データと上書きは
+// 取り直さず、株価と判定だけ）。作業が走っている間の契機は 1 つにまとめる（終わったらもう 1 回だけ回す。
+// どれか 1 つでも "all" なら全部を行う）
+function triggerRefresh(scope = "all") {
   if (refreshRunning) {
-    refreshAgain = true;
+    if (refreshAgain !== "all") refreshAgain = scope;
     return;
   }
   refreshRunning = true;
   refreshDone = (async () => {
     try {
+      let next = scope;
       do {
-        refreshAgain = false;
-        await refreshAll();
-      } while (refreshAgain);
+        refreshAgain = null;
+        await (next === "all" ? refreshAll() : refreshPrices());
+        next = refreshAgain;
+      } while (next);
     } catch (error) {
       // 待ち行列の手順の中の TakenOver は、待ち行列が既に閉じている（二重に知らせない）
       if (error instanceof TakenOver) {

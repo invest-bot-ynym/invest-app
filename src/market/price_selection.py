@@ -1,21 +1,32 @@
+"""株価を取る銘柄の選び方（作り直し② C 部。設計 10-2・計画の判断 3）。
+
+乗換戦略と育成戦略の、株価の要らない条件がそろった会社だけを取る。数の上限は枠ごとの定数で、
+時間かクレジットが足りなければここを下げる。
+"""
+
+from __future__ import annotations
+
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 
 BENCHMARK_SYMBOL = "SPY"
 
+ROTATION_CAP = 500
+MULTIBAGGER_CAP = 50
+# 乗換の材料は「分割だけ調整」だけで出る。育成は時価総額に、調整なしの終値と分割の比率も要る（判断 4）
+ROTATION_MODES = ("splits",)
+MULTIBAGGER_MODES = ("splits", "none")
+BENCHMARK_MODES = ("splits",)
+
 
 @dataclass(frozen=True)
-class HoldingTarget:
-    symbol: str
-    security_id: int | None
-    out_of_scope: bool
+class PriceCandidate:
+    """株価の要らない条件がそろった 1 銘柄。`order_value` は取る順に使う値。"""
 
-
-@dataclass(frozen=True)
-class CandidateTarget:
     symbol: str
     security_id: int
-    radar_score: int
+    order_value: Fraction
 
 
 @dataclass(frozen=True)
@@ -24,112 +35,65 @@ class SelectionItem:
     security_id: int | None
     basis: str
     rank: int
-    radar_score: int | None
     status: str
     reason: str
-    modes: tuple[str, ...]
+    modes: tuple[str, ...]  # 取る調整方式。取得と予算の両方がこれを使う
 
 
 def select_price_targets(
-    holdings: Sequence[HoldingTarget],
-    candidates: Sequence[CandidateTarget],
+    rotation: Sequence[PriceCandidate],
+    multibagger: Sequence[PriceCandidate],
     *,
     benchmark_security_id: int,
-    cap: int = 300,
-    min_radar: int = 50,
+    rotation_cap: int = ROTATION_CAP,
+    multibagger_cap: int = MULTIBAGGER_CAP,
 ) -> tuple[SelectionItem, ...]:
-    """Select price targets from holdings, benchmark, and candidates with cap constraints."""
-    items: list[SelectionItem] = []
-    rank = 1
+    """SPY → 育成（株式数の増加の少ない順）→ 乗換（売上の伸びの高い順）→ 上限に入らなかった銘柄。
 
-    # Process holdings: filter out out_of_scope, sort by symbol
-    holding_items: list[SelectionItem] = []
-    for holding in holdings:
-        if holding.out_of_scope:
-            # Drop out_of_scope holdings, don't create a row
-            continue
+    同じ値は ticker の順。両方の枠に入る銘柄は 1 行にまとめ、取る種類は両方を合わせたもの。
+    育成を先に置くのは、途中でクレジットが尽きても 2 種類がそろうようにするため。
+    """
+    growth = sorted(rotation, key=lambda c: (-c.order_value, c.symbol, c.security_id))
+    dilution = sorted(multibagger, key=lambda c: (c.order_value, c.symbol, c.security_id))
+    chosen = [
+        *((c, MULTIBAGGER_MODES) for c in dilution[:multibagger_cap]),
+        *((c, ROTATION_MODES) for c in growth[:rotation_cap]),
+    ]
+    modes: dict[str, tuple[str, ...]] = {}
+    ordered: dict[str, PriceCandidate] = {}
+    for candidate, wanted in chosen:
+        ordered.setdefault(candidate.symbol, candidate)
+        have = modes.get(candidate.symbol, ())
+        modes[candidate.symbol] = have + tuple(m for m in wanted if m not in have)
+    left_out: dict[str, PriceCandidate] = {}
+    for candidate in (*dilution[multibagger_cap:], *growth[rotation_cap:]):
+        if candidate.symbol not in ordered:
+            left_out.setdefault(candidate.symbol, candidate)
 
-        status = "selected"
-        reason = ""
-        if holding.security_id is None:
-            status = "fetch_failed"
-            reason = "securities に無い"
-
-        holding_items.append(
-            SelectionItem(
-                symbol=holding.symbol,
-                security_id=holding.security_id,
-                basis="holding",
-                rank=rank,
-                radar_score=None,
-                status=status,
-                reason=reason,
-                modes=("splits", "all"),
-            )
-        )
-        rank += 1
-
-    # Sort holdings by symbol
-    holding_items.sort(key=lambda x: x.symbol)
-    items.extend(holding_items)
-
-    # Add benchmark (SPY)
-    items.append(
+    items = [
         SelectionItem(
             symbol=BENCHMARK_SYMBOL,
             security_id=benchmark_security_id,
             basis="benchmark",
-            rank=rank,
-            radar_score=None,
+            rank=1,
             status="selected",
             reason="",
-            modes=("all",),
+            modes=BENCHMARK_MODES,
         )
-    )
-    rank += 1
-
-    # Count holdings for cap calculation (including fetch_failed)
-    holdings_count = len(holding_items)
-
-    # Get symbols that are already in holdings
-    holding_symbols = {item.symbol for item in holding_items}
-
-    # Process candidates: filter by min_radar and dedup with holdings
-    filtered_candidates: list[CandidateTarget] = []
-    for candidate in candidates:
-        if candidate.radar_score >= min_radar and candidate.symbol not in holding_symbols:
-            filtered_candidates.append(candidate)
-
-    # Sort candidates: radar_score desc, then symbol asc, then security_id asc
-    filtered_candidates.sort(
-        key=lambda x: (-x.radar_score, x.symbol, x.security_id)
-    )
-
-    # Apply cap: cap counts holdings + selected candidates (not SPY)
-    cap_remaining = cap - holdings_count
-    selected_count = 0
-
-    for candidate in filtered_candidates:
-        if selected_count < cap_remaining:
-            status = "selected"
-            selected_count += 1
-        else:
-            status = "excluded_by_cap"
-
-        reason = ""
-
-        items.append(
-            SelectionItem(
-                symbol=candidate.symbol,
-                security_id=candidate.security_id,
-                basis="candidate",
-                rank=rank,
-                radar_score=candidate.radar_score,
-                status=status,
-                reason=reason,
-                modes=("splits", "all"),
+    ]
+    for status, group in (("selected", ordered), ("excluded_by_cap", left_out)):
+        for symbol, candidate in group.items():
+            if symbol == BENCHMARK_SYMBOL:
+                continue
+            items.append(
+                SelectionItem(
+                    symbol=symbol,
+                    security_id=candidate.security_id,
+                    basis="candidate",
+                    rank=len(items) + 1,
+                    status=status,
+                    reason="",
+                    modes=modes.get(symbol, ()),
+                )
             )
-        )
-        rank += 1
-
     return tuple(items)

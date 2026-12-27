@@ -44,12 +44,7 @@
   stroke-dasharray: 1.5 3;
 }
 
-.chart__line--score {
-  stroke: var(--chart-score);
-  stroke-width: 1.5;
-}
-
-.chart__ref--stop {
+.chart__ref--line {
   stroke: var(--chart-stop);
   stroke-width: 1;
   stroke-dasharray: 6 4;
@@ -81,10 +76,6 @@
 .chart__zero {
   stroke: var(--chart-marker);
   stroke-width: 1;
-}
-
-.chart__dot--score {
-  fill: var(--chart-score);
 }
 
 /* グラフの下の数値表（details 要素の中）。列が多い表は枠の中だけで横に送り、

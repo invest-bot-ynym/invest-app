@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Literal, TypedDict, assert_never
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.responses import (
     HTMLResponse,
     PlainTextResponse,
@@ -21,18 +22,26 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.browser.runtime import is_browser
 from src.request_origin import CROSS_SITE_TEXT, is_cross_site_request
 from src.routes import (
+    candidates,
     common,
+    compare,
+    filings,
     history,
     holdings,
     home,
     instruments,
+    performance,
+    positions,
     prompts,
     screening,
     settings,
+    signals,
+    thesis,
 )
 from src.routes.common import _check_both_systems, current_engine, templates
 from src.storage import schema_heads
@@ -185,7 +194,10 @@ def _guidance_for(status: MigrationStatus) -> Literal["steps", "check", "none"]:
       ⚠ **勧めること自体は正しい。「実行すれば表示できる」と断定するのが誤り。**
     - `FOREIGN` も **"check"**。未知の版に対しては upgrade の実行自体が失敗する
     - `LEGACY_SPLIT_NEEDED` も **"check"**。upgrade は止まる（split_db で分けるのが先）
+    - ブラウザでは、版が合わない・確かめられないときは全部 **"check"**。実行する手順が無い（通知は再読み込みを案内する）
     """
+    if is_browser() and status is not MigrationStatus.OK:
+        return "check"
     match status:
         case MigrationStatus.OK:
             return "none"
@@ -263,11 +275,41 @@ def _db_not_ready_response(request: Request, state: MigrationState) -> HTMLRespo
     )
 
 
+class NotFoundView(TypedDict):
+    """画面の対象が無いときに渡すもの。ナビは base.html が view.nav で読む。"""
+
+    nav: tuple[NavItem, ...]
+    message: str
+
+
+@app.exception_handler(StarletteHTTPException)
+async def not_found(request: Request, exc: StarletteHTTPException) -> Response:
+    """GET の 404 を、行き先のある画面で返す（ブラウザの殻は HTML でない応答を出せない）。
+
+    ほかの状態コードと書き込みの 404 は既定のまま（書き込みの 404 は Worker が「別の端末で変更されていました」にする）。
+    """
+    if exc.status_code != 404 or request.method != "GET" or request.url.path.startswith("/static/"):
+        return await http_exception_handler(request, exc)
+    # ルートが文を付けていないとき（知らない URL など）の既定は "Not Found"
+    message = "この画面はありません" if exc.detail == "Not Found" else exc.detail
+    view: NotFoundView = {"nav": build_nav(request.url.path), "message": message}
+    return templates.TemplateResponse(
+        request=request, name="not_found.html", context={"view": view}, status_code=404
+    )
+
+
 # 画面のルート。登録の順は今までの定義の順（P1 Task 2 で routes/ に分けた）
 app.include_router(home.router)
 app.include_router(holdings.router)
 app.include_router(prompts.router)
+app.include_router(compare.router)
+app.include_router(filings.router)
+app.include_router(thesis.router)
 app.include_router(settings.router)
 app.include_router(instruments.router)
+app.include_router(positions.router)
 app.include_router(screening.router)
+app.include_router(candidates.router)
 app.include_router(history.router)
+app.include_router(performance.router)
+app.include_router(signals.router)

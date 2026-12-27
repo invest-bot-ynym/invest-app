@@ -67,20 +67,6 @@ def replace_securities(
     )
 
 
-@dataclass(frozen=True)
-class EligibleSecurity:
-    """スコア計算の対象になる1銘柄。
-
-    ⚠ `security_id` は `securities.id`。並び順の最終キーに使うので、
-    画面まで持ち回る。
-    """
-
-    security_id: int
-    symbol: str
-    name: str
-    cik: int
-
-
 def cik_for_symbol(session: Session, symbol: str) -> int | None:
     """`securities.symbol` が一致する行の cik（行が無い・cik が NULL なら None）。
 
@@ -106,32 +92,3 @@ def list_eligible_ciks(session: Session) -> tuple[int, ...]:
     # WHERE で cik IS NOT NULL を掛けているが、型の上では None が残る
     # （SQLAlchemy は WHERE の効果を戻り値の型へ反映しない）。ここで落とす
     return tuple(cik for cik in session.scalars(query).all() if cik is not None)
-
-
-def list_eligible_securities(session: Session) -> tuple[EligibleSecurity, ...]:
-    """適格かつ cik を持つ銘柄を symbol 昇順で返す。
-
-    ⚠ `list_eligible_ciks` は cik だけを返すので画面に使えない。
-    こちらは表示に要る項目まで含める（3b-5 で追加）。
-
-    ⚠ ETF は eligibility の判定時点で excluded になる
-    （src/market/eligibility.py）ので、is_etf の条件は重ねない。
-    """
-    rows = session.execute(
-        select(Security.id, Security.symbol, Security.name, Security.cik)
-        .where(Security.eligibility == Eligibility.ELIGIBLE.value)
-        .where(Security.cik.is_not(None))
-        .order_by(Security.symbol)
-    ).all()
-    # WHERE で cik IS NOT NULL を掛けているが、型の上では None が残る
-    # （SQLAlchemy は WHERE の効果を戻り値の型へ反映しない）。ここで落とす
-    return tuple(
-        EligibleSecurity(
-            security_id=row.id,
-            symbol=row.symbol,
-            name=row.name,
-            cik=row.cik,
-        )
-        for row in rows
-        if row.cik is not None
-    )

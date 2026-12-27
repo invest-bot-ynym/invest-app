@@ -4,7 +4,7 @@
 暗号化と保存は `vault_v2.py` と置き場の側が行い、ここは SQLite のバイト列と JSON だけを扱う
 （標準ライブラリの `sqlite3` だけ。Pyodide でも動く）。
 
-- 分ける表は `ARCHIVE_TABLES`（増えるのは主に AI の回答）。今の月より前の行だけをチャンクにし、
+- 分ける表は `ARCHIVE_TABLES`（増えるのは主に AI の回答と、日ごとの判定の行）。今の月より前の行だけをチャンクにし、
   今月の行と、分けない表はすべて main に残す。
 - チャンクの平文は、表の行を主キーの順に並べた正規の JSON
   （`ensure_ascii=False`・`sort_keys=True`・区切り `(",", ":")`）の UTF-8。
@@ -30,7 +30,10 @@ ARCHIVE_TABLES: Mapping[str, str] = {
     "analysis_prompts": "created_at",
     "analysis_answers": "pasted_at",
     "rotation_snapshots": "evaluation_date",
+    "daily_evaluations": "trade_date",
 }
+# 版の途中で増えた表。前の版の DB（移行の前の置き場・戻す控え）には無いので、無ければ分けずに進む
+_ADDED_LATER = frozenset({"daily_evaluations"})
 
 _MONTH_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])")
 _PATH_RE = re.compile(r"^vault/archive/([a-z_]+)/(\d{4}-(?:0[1-9]|1[0-2]))\.enc$")
@@ -113,6 +116,8 @@ def split_personal(db_bytes: bytes, *, today: date) -> SplitResult:
         old_tables: list[tuple[str, str]] = []
         for table, column in ARCHIVE_TABLES.items():
             columns = _columns(conn, table)
+            if not columns and table in _ADDED_LATER:
+                continue
             if column not in columns:
                 raise ValueError(f"表 {table} が個人データの DB にありません")
             order = ",".join(f'"{name}"' for name in _primary_key(conn, table))

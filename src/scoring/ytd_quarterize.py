@@ -84,9 +84,8 @@ def _adopted(fact: CandidateFact) -> AdoptedFact:
         # ⚠ 採用した行の `qtrs` をそのまま引き継ぐ（`balances.py` と同じ理由）。
         # ⚠ **渡さないと既定値の `None` になる。**B-2 で `CandidateFact.qtrs` を
         # 必須へ上げたので期間は常に分かっており、落とす理由が無くなった。
-        # ⚠ **B-2 で由来を `score_adoptions` へ保存するようになったため、
-        # ここで落とすと「累計の差分に使った材料が何期ぶんだったか」が
-        # DB に NULL として残り、後から復元できない**（設計 4-1-5-1章 b）。
+        # ⚠ ここで落とすと、由来（`AdoptedFact`）から「累計の差分に使った材料が
+        # 何期ぶんだったか」が分からなくなる（設計 4-1-5-1章 b）。
         qtrs=fact.qtrs,
     )
 

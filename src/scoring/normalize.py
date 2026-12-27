@@ -342,6 +342,29 @@ def _build_ttm(
     )
 
 
+def recent_quarter_chain(
+    quarters: Sequence[QuarterValue], *, fye_month: int,
+) -> list[QuarterValue]:
+    """最新の四半期を起点に、後ろへ最大 8 本の連続チェーンを組む（新しい順）。
+
+    end 昇順に整列し、境界ごとに `is_consecutive_on_grid` を検査しながら遡る。
+    間が欠けたらそこで止める（欠けより新しい側だけを返す）。`assemble_ttms` と
+    `newest_quarter_chain` が同じ規則を使う。
+    """
+    ordered = sorted(quarters, key=lambda q: q.end)
+    if not ordered:
+        return []
+    chain = [ordered[-1]]
+    for q in reversed(ordered[:-1]):
+        if len(chain) == 8:
+            break
+        # q が前・chain[-1] が次（降順にたどっているので q のほうが古い）
+        if not is_consecutive_on_grid(q.end, chain[-1].end, fye_month=fye_month):
+            break
+        chain.append(q)
+    return chain
+
+
 def assemble_ttms(
     quarters: Sequence[QuarterValue], adopted_tag: str, *, fye_month: int,
 ) -> tuple[Available[TtmValue] | Missing, Available[TtmValue] | Missing, bool | None]:
@@ -359,20 +382,12 @@ def assemble_ttms(
     `fye_month` は会社ごとの決算期末グリッドの月（計画 D5）。⚠ 判定はこの
     グリッドで行い、四半期が持つ `fye_month` との一致は `_build_ttm` が見る。
     """
-    ordered = sorted(quarters, key=lambda q: q.end)
-    if not ordered:
+    if not quarters:
         missing = Missing(MissingKind.DATA_INSUFFICIENT, "no_quarters")
         return missing, missing, None
 
-    # 最新（末尾）を起点に、境界の連続性を検査しながら遡る。8本集まれば打ち切る
-    chain = [ordered[-1]]
-    for q in reversed(ordered[:-1]):
-        if len(chain) == 8:
-            break
-        # q が前・chain[-1] が次（降順にたどっているので q のほうが古い）
-        if not is_consecutive_on_grid(q.end, chain[-1].end, fye_month=fye_month):
-            break
-        chain.append(q)
+    # 最新を起点に、境界の連続性を検査しながら遡る。8本集まれば打ち切る
+    chain = recent_quarter_chain(quarters, fye_month=fye_month)
 
     if len(chain) < 4:
         missing = Missing(MissingKind.DATA_INSUFFICIENT, "current_ttm_gap")
@@ -538,6 +553,29 @@ def normalize_period_metric(
         current_ttm=unavailable, prior_ttm=unavailable,
         window_comparable=None, rejected=tuple(all_rejected),
     )
+
+
+def newest_quarter_chain(
+    name: str, provider: FactsProvider, *, as_of: datetime, fye_month: int,
+) -> tuple[QuarterValue, ...]:
+    """最新の四半期から続く四半期の並び（最大 8 つ・古い順。作り直し② A 部 判断 10）。TTM が組めたかには関わらない。
+
+    `spec` のタグのうち、いちばん新しい四半期を持つタグの並びを使う（同じ新しさなら長いほう、
+    それも同じなら優先順）。会社がタグを替えると、優先順で上のタグに古い四半期だけが残る。
+    優先順だけで選ぶと、実際にある最新の四半期を落とすため。1 つも無い・取得に失敗したら `()`。
+    """
+    spec = SPECS[name]
+    best: tuple[QuarterValue, ...] = ()
+    for tag in spec.tag_priority:
+        quarters, _, not_acquired = _quarters_for_tag(
+            spec, tag, provider, as_of=as_of, fye_month=fye_month
+        )
+        if not_acquired is not None:
+            return ()
+        chain = tuple(reversed(recent_quarter_chain(quarters, fye_month=fye_month)))
+        if chain and (not best or (chain[-1].end, len(chain)) > (best[-1].end, len(best))):
+            best = chain
+    return best
 
 
 def _fy_value(fact: CandidateFact, *, fye_month: int) -> FyValue:

@@ -131,6 +131,20 @@ async function submitPriceKey(button) {
   else setNotice(message);
 }
 
+// 見送った候補の値動き（成績の画面）。取得は Worker が行い、値は Python のメモリの中だけに持つ。
+// 終わったら、まだ成績の画面にいれば、同じ位置のまま取り直して結果を出す
+async function submitPassReview(button) {
+  button.disabled = true;
+  button.textContent = "値動きを取っています";
+  const result = await requestOp("pass-review");
+  if (currentTarget !== "/performance") return;
+  const top = window.scrollY;
+  await navigate(currentTarget, {
+    note: result && result.ok ? null : "値動きを取れませんでした。通信できるときにもう一度試してください",
+  });
+  window.scrollTo(0, top);
+}
+
 // 置き場③のリポジトリとトークンの登録。トークンは欄から取ったらすぐ欄を空にし、送ったらすぐ変数も空にする（返事を待たない）
 async function submitThird(button) {
   const repoInput = document.querySelector("#repo3-set");
@@ -198,6 +212,9 @@ async function onShellAction(action, button) {
       return;
     case "set-price-key":
       await submitPriceKey(button);
+      return;
+    case "pass-review":
+      await submitPassReview(button);
       return;
     case "set-third":
       await submitThird(button);
@@ -478,11 +495,13 @@ document.addEventListener("visibilitychange", () => {
 
 // ---- 起動 ----
 
-async function copyPromptScript() {
+function loadScreenScripts() {
   // 画面に差し込む script は取り除くので、画面の JS（文書全体への委譲）は殻が 1 度だけ読む
-  const script = document.createElement("script");
-  script.src = `${BASE}static/js/copy_prompt.js`;
-  document.head.append(script);
+  for (const name of ["copy_prompt.js", "paste_answer.js"]) {
+    const script = document.createElement("script");
+    script.src = `${BASE}static/js/${name}`;
+    document.head.append(script);
+  }
 }
 
 // 個人データを開けるタブは 1 つだけ（判断 6）。取れなければ解錠させずに「別のタブで開いています」を出す
@@ -543,7 +562,7 @@ document.addEventListener("click", (event) => {
 });
 
 startPersonal();
-copyPromptScript();
+loadScreenScripts();
 renderMeasure();
 startWorker();
 setupOffline();

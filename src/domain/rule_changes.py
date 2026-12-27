@@ -7,17 +7,19 @@
 リポジトリはこの関数が返した行を保存するだけになる（設計書 5章）。
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import StrEnum
 
-from src.domain.types import Classification, SatelliteStrategy, Settings
+from src.analysis.segments import Segment
+from src.domain.types import Settings
 
 
 class RuleField(StrEnum):
     """記録する項目。内部名は英語（表示は view が日本語にする）。
 
-    ROTATION_LIMIT・MULTIBAGGER_LIMIT・MAX_HOLDINGS は新しく書かない。
-    過去の行を読めるように名前だけ残す（設計 4-1）。
+    CLASSIFICATION・STRATEGY・ROTATION_LIMIT・MULTIBAGGER_LIMIT・MAX_HOLDINGS・PROTECTION_* は
+    新しく書かない。過去の行を読めるように名前だけ残す。
+    `Settings` の項目の値は、項目の名前と同じにする（差分を項目の名前から引くため）。
     """
 
     CLASSIFICATION = "classification"
@@ -28,15 +30,31 @@ class RuleField(StrEnum):
     PROTECTION_READY_PCT = "protection_ready_pct"
     PROTECTION_ACTIVE_PCT = "protection_active_pct"
     PROTECTION_TRAILING_PCT = "protection_trailing_pct"
+    SEGMENT = "segment"
+    ROTATION_STOP_PCT = "rotation_stop_pct"
+    ROTATION_TRAIL_PCT = "rotation_trail_pct"
+    ROTATION_TIMEOUT_DAYS = "rotation_timeout_days"
+    MULTIBAGGER_DRAWDOWN_PCT = "multibagger_drawdown_pct"
+    MULTIBAGGER_SHARE_INCREASE_PCT = "multibagger_share_increase_pct"
+    MULTIBAGGER_VTI_LAG_YEARS = "multibagger_vti_lag_years"
+    THESIS_SIGNALS_ENABLED = "thesis_signals_enabled"
     EARNINGS_RISK_DAYS = "earnings_risk_days"
+    ROTATION_SURGE_PCT = "rotation_surge_pct"
+    MULTIBAGGER_SURGE_PCT = "multibagger_surge_pct"
+    SWITCH_SIGNAL_ENABLED = "switch_signal_enabled"
+    SWITCH_MARGIN_PT = "switch_margin_pt"
+    CANDIDATE_COUNT = "candidate_count"
+    TRADE_COST_MILLI_PCT = "trade_cost_milli_pct"
+    GAIN_TAX_MILLI_PCT = "gain_tax_milli_pct"
+    DIVIDEND_TAX_US_MILLI_PCT = "dividend_tax_us_milli_pct"
+    DIVIDEND_TAX_JP_MILLI_PCT = "dividend_tax_jp_milli_pct"
 
 
 @dataclass(frozen=True)
 class InstrumentRuleState:
-    """1銘柄のうち、上限に関わる属性だけを取り出したもの。"""
+    """1銘柄のうち、記録の対象になる属性だけを取り出したもの。"""
 
-    classification: Classification
-    strategy: SatelliteStrategy | None
+    segment: Segment
 
 
 @dataclass(frozen=True)
@@ -59,76 +77,39 @@ def instrument_rule_changes(
     symbol: str,
     reason: str | None = None,
 ) -> tuple[RuleChange, ...]:
-    """区分・戦略の差分を返す。変わっていない項目は返さない。
+    """枠の差分を返す。変わっていなければ空（理由だけが残ることはない）。"""
+    if before.segment is after.segment:
+        return ()
+    return (
+        RuleChange(
+            field=RuleField.SEGMENT,
+            old_value=before.segment.value,
+            new_value=after.segment.value,
+            instrument_id=instrument_id,
+            symbol=symbol,
+            reason=reason,
+        ),
+    )
 
-    理由は返る全件に同じものを付ける（1回の編集は1つの判断だから）。
-    差分が無ければ空を返すので、理由だけが残ることはない。
-    """
-    changes: list[RuleChange] = []
-    if before.classification is not after.classification:
-        changes.append(
-            RuleChange(
-                field=RuleField.CLASSIFICATION,
-                old_value=before.classification.value,
-                new_value=after.classification.value,
-                instrument_id=instrument_id,
-                symbol=symbol,
-                reason=reason,
-            )
-        )
-    if before.strategy is not after.strategy:
-        changes.append(
-            RuleChange(
-                field=RuleField.STRATEGY,
-                old_value=None if before.strategy is None else before.strategy.value,
-                new_value=None if after.strategy is None else after.strategy.value,
-                instrument_id=instrument_id,
-                symbol=symbol,
-                reason=reason,
-            )
-        )
-    return tuple(changes)
+
+def _value_string(value: int | bool) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
 
 
 def settings_rule_changes(before: Settings, after: Settings) -> tuple[RuleChange, ...]:
-    """利益保護の閾値と決算接近の営業日数の差分を返す。
+    """`Settings` の全部の項目の差分を返す。
 
     設定フォームに理由欄は無いので reason は付かない。銘柄にも紐づかない
     （全銘柄に一斉に効く変更なので、特定の銘柄の記録ではない）。
-    上限の金額と保有の数の上限は外したので、その行は新しく書かない
-    （過去に書いた行は `RuleField` の名前を残して読めるようにしてある）。
     """
-    changes: list[RuleChange] = []
-    if before.protection_ready_pct != after.protection_ready_pct:
-        changes.append(
-            RuleChange(
-                field=RuleField.PROTECTION_READY_PCT,
-                old_value=str(before.protection_ready_pct),
-                new_value=str(after.protection_ready_pct),
-            )
+    return tuple(
+        RuleChange(
+            field=RuleField(item.name),
+            old_value=_value_string(getattr(before, item.name)),
+            new_value=_value_string(getattr(after, item.name)),
         )
-    if before.protection_active_pct != after.protection_active_pct:
-        changes.append(
-            RuleChange(
-                field=RuleField.PROTECTION_ACTIVE_PCT,
-                old_value=str(before.protection_active_pct),
-                new_value=str(after.protection_active_pct),
-            )
-        )
-    if before.protection_trailing_pct != after.protection_trailing_pct:
-        changes.append(
-            RuleChange(
-                field=RuleField.PROTECTION_TRAILING_PCT,
-                old_value=str(before.protection_trailing_pct),
-                new_value=str(after.protection_trailing_pct),
-            )
-        )
-    if before.earnings_risk_days != after.earnings_risk_days:
-        changes.append(
-            RuleChange(
-                field=RuleField.EARNINGS_RISK_DAYS,
-                old_value=str(before.earnings_risk_days),
-                new_value=str(after.earnings_risk_days),
-            )
-        )
-    return tuple(changes)
+        for item in fields(Settings)
+        if getattr(before, item.name) != getattr(after, item.name)
+    )

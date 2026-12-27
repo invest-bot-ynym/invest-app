@@ -1,0 +1,24 @@
+{% import "macros/ui.html" as ui %}
+{#
+  まだ判定できていないもの（作り直し② B 部）。行動の節のすぐ下に出る。
+  出す行と文は Python が決めている。
+#}
+<section class="section missing" data-section="undecided_card">
+  <div class="card missing__card">
+    <div class="missing__head">
+      <h2 class="missing__title">まだ判定できていないもの</h2>
+      {{ ui.count_badge(view.undecided.count_badge) }}
+    </div>
+    <ul class="missing__list">
+      {% for row in view.undecided.rows %}
+      <li class="missing__item sub">
+        {{ row.text }}
+        {% if row.note %}<p class="sub">{{ row.note }}</p>{% endif %}
+        {% if row.edit_path %}
+        <a class="rule-edit-link" href="{{ row.edit_path }}">入力する</a>
+        {% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>

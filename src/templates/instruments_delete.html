@@ -7,6 +7,7 @@
 
 <div class="card">
   <p class="delete-confirm">{{ view.ticker }} {{ view.name }} を削除します。よろしいですか？</p>
+  <p class="form-field__note sub" data-section="delete_note">合図への判断の記録・仮説・資料メモ・AI の回答も消えます。売った記録は残ります</p>
 </div>
 <form class="rules-form__actions" method="post" action="{{ view.action }}">
   <button class="btn btn--primary" type="submit">削除する</button>

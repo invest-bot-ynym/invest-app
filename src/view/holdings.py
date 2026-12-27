@@ -8,9 +8,10 @@ from dataclasses import dataclass
 from decimal import Decimal
 from urllib.parse import urlencode
 
+from src.analysis.segments import Segment
 from src.domain.candidate import buy_price_gap
 from src.domain.entry import holding_pct_from_entry
-from src.domain.labels import chip_label
+from src.domain.labels import SEGMENT_LABEL, second_rotation_notice
 from src.domain.list_state import (
     ListState,
     SectionFill,
@@ -31,18 +32,14 @@ from src.domain.sorting import (
 )
 from src.domain.types import (
     Candidate,
-    Classification,
     Holding,
     PortfolioSnapshot,
 )
 from src.view import format as fmt
 from src.view.badge import Status, StatusBadge, missing_amount_view
 from src.view.common import ListCommon
-from src.view.entry_values import (
-    entry_date_value,
-    entry_price_value,
-    pct_from_entry_value,
-)
+from src.view.entry_values import pct_from_entry_value
+from src.view.industry import industry_lines
 from src.view.nav import build_nav
 from src.view.sections import (
     CandidateRowView,
@@ -59,11 +56,6 @@ from src.view.sections import (
 )
 
 PATH = "/holdings"
-
-_CLASSIFICATION_TOKEN: dict[Classification, str] = {
-    Classification.CORE: "core",
-    Classification.SATELLITE: "satellite",
-}
 
 # 登録も候補追加も Phase 1 では作らない。それでも遷移先は用意する
 # （押しても何も起きないボタンにしないため）
@@ -176,15 +168,37 @@ def _candidate_chips(
 # --- 行 ------------------------------------------------------------------------
 
 
+def _high_gap(holding: Holding) -> RowValueView:
+    """買ってからの高値に対する最新の終値の %。高値が無ければ「?」。"""
+    signals = holding.signals
+    if signals is None or signals.close is None or signals.high is None or signals.high <= 0:
+        return _plain_value("高値から ?", "高値から、データ不足", emphasized=False)
+    pct = (signals.close / signals.high - 1) * 100
+    return _plain_value(
+        f"高値から {fmt.percent(pct)}",
+        f"高値から{fmt.percent_reading(pct)}",
+        emphasized=False,
+    )
+
+
+def _basis(holding: Holding) -> RowValueView:
+    signals = holding.signals
+    if signals is None or signals.trade_date is None:
+        text = "まだ判定していません"
+    else:
+        text = f"{fmt.slash_day(signals.trade_date)} の引け"
+    return _plain_value(text, text, emphasized=False)
+
+
 def _holding_row(holding: Holding, key: HoldingSort) -> HoldingRowView:
     return HoldingRowView(
         ticker=holding.ticker,
         name=holding.name,
         href=f"{PATH}/{holding.ticker}",
-        classification_token=_CLASSIFICATION_TOKEN[holding.classification],
-        category_label=chip_label(holding.classification, holding.strategy),
-        entry_date=entry_date_value(holding, short_missing=True),
-        entry_price=entry_price_value(holding),
+        segment_token=holding.segment.value,
+        category_label=SEGMENT_LABEL[holding.segment],
+        high_gap=_high_gap(holding),
+        basis=_basis(holding),
         overall=overall_status(holding),
         pct_label="買値から",
         pct=pct_from_entry_value(
@@ -238,7 +252,7 @@ def _candidate_row(candidate: Candidate, key: CandidateSort) -> CandidateRowView
         ticker=candidate.ticker,
         name=candidate.name,
         href=f"{PATH}/{candidate.ticker}",
-        classification_token=_CLASSIFICATION_TOKEN[candidate.planned_classification],
+        segment_token=candidate.planned_segment.value,
         # まだ買っていない。確定した区分と見分ける
         category_label=f"{candidate.category_label}（想定）",
         price=_money_value(candidate.price, emphasized=False),
@@ -274,10 +288,13 @@ def _holdings_section(
     rows = tuple(
         _holding_row(holding, key) for holding in sort_holdings(snapshot.holdings, key)
     )
+    rotation = sum(1 for h in snapshot.holdings if h.segment is Segment.ROTATION)
     return HoldingsSectionView(
         count_text=f"{len(rows)}銘柄",
         chips=_holding_chips(params, key),
         rows=rows,
+        notice=second_rotation_notice(rotation) if rotation >= 2 else None,
+        industry_lines=industry_lines(snapshot.same_industry),
     )
 
 

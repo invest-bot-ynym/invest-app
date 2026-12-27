@@ -4,8 +4,7 @@
 ⚠ 対象・評価日・終値は 3c-3 の結果を共有する（V3）。
 """
 
-from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from fractions import Fraction
@@ -13,7 +12,7 @@ from typing import TypeAlias
 
 from sqlalchemy.orm import Session
 
-from src.market.scoring_run import collect_financial_inputs
+from src.market.financial_inputs import collect_financial_inputs
 from src.market.shares_outstanding import (
     SharesAvailable,
     SharesResult,
@@ -38,7 +37,6 @@ from src.storage.models import Security
 # 財務の評価時点＝評価日の 20:00 UTC（米国の引けより前。計画 V4）
 FINANCIAL_AS_OF_TIME = time(20, 0)
 REASON_NO_CIK = "CIK が無い"
-METRIC_NAMES = ("market_cap", "earnings_yield_pct", "per", "fcf_yield_pct", "pbr")
 
 
 @dataclass(frozen=True)
@@ -179,41 +177,4 @@ def valuation_inputs_for_latest_run(
         price_run_id=technical_run.price_run_id,
         evaluation_date=evaluation_date,
         results=tuple(results),
-    )
-
-
-@dataclass(frozen=True)
-class ValuationSummary:
-    """件数だけの集計（実データの値は含めない）。"""
-
-    price_run_id: int
-    evaluation_date: date
-    targets: int
-    computed: int  # 原値を組み立てた銘柄
-    unavailable: Mapping[str, int]  # 算出しない理由 → 件数
-    # 指標 → {"available" | "data_insufficient" | "not_applicable" | "not_acquired" | ...: 件数}
-    by_metric: Mapping[str, Mapping[str, int]]
-
-
-def _state(datum: Datum[Fraction]) -> str:
-    if isinstance(datum, Available):
-        return "available"
-    if isinstance(datum, NotAcquired):
-        return "not_acquired"
-    return datum.kind.value
-
-
-def summarize_valuations(run: ValuationRun) -> ValuationSummary:
-    inputs = [r for r in run.results if isinstance(r, ValuationInputs)]
-    unavailable = Counter(r.reason for r in run.results if isinstance(r, ValuationUnavailable))
-    by_metric = {
-        name: dict(Counter(_state(getattr(r, name)) for r in inputs)) for name in METRIC_NAMES
-    }
-    return ValuationSummary(
-        price_run_id=run.price_run_id,
-        evaluation_date=run.evaluation_date,
-        targets=len(run.results),
-        computed=len(inputs),
-        unavailable=dict(unavailable),
-        by_metric=by_metric,
     )

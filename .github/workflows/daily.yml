@@ -1,10 +1,11 @@
 # 毎日の処理（P3 Task 12）の原本。配置用リポジトリ（invest-bot-ynym/invest-app）の
 # .github/workflows/daily.yml に写して動く（写すのは tools/publish_site）。計画の判断 5・6・21・24。
 #
-# sec     前日までの提出を取り込み、株価なしで採点し、公開データを作る。market.db をキャッシュに保存する。
-#         追いついていない回（種を入れた直後・止まっていた後）は、キャッシュの保存までで終える
-# prices  （追いついた回だけ）キャッシュを読み、米国の引け（21:32 UTC）の後に候補の株価を取り、上書きを作って
-#         置き場③へ付け替える。このジョブはリポジトリへ読み取りの権限だけで、キャッシュも成果物も保存しない（M2）
+# sec     前日までの提出を取り込み、分析の材料を埋め、材料の表と公開データを作る。
+#         market.db をキャッシュに保存する。
+#         追いついていない回（種を入れた直後・止まっていた後）は、分析の材料の埋めとキャッシュの保存までで終える
+# prices  （追いついた回だけ）キャッシュを読み、米国の引け（21:32 UTC）の後に候補の株価を取り、次に買う候補の
+#         一式を作って置き場③へ付け替える。このジョブはリポジトリへ読み取りの権限だけで、キャッシュも成果物も保存しない（M2）
 # publish （prices が成功した回だけ）公開データを置き場①（gh-pages）の data/ へ書く
 # record  どの結果でも、activity ブランチの activity.log に 1 行足す（予定との遅れ・動かなかった枠を後で数えるため）
 #
@@ -32,7 +33,7 @@ on:
         type: string
         default: ""
       max_days:
-        description: "1 回に処理する平日の上限（1〜30）"
+        description: "1 回に処理する営業日の上限（1〜30。土日と EDGAR の休みの日は数えない）"
         type: string
         default: "10"
       run_universe:
@@ -145,7 +146,7 @@ jobs:
           import sys
           from pathlib import Path
 
-          from tools.build_data.allowlist import MARKET_TABLES, assert_unpriced, check_db_allowlist
+          from tools.build_data.allowlist import check_seed_db
 
           db = Path(sys.argv[1])
           conn = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
@@ -154,8 +155,8 @@ jobs:
                   raise SystemExit("控えの integrity_check が ok でない")
           finally:
               conn.close()
-          check_db_allowlist(db, MARKET_TABLES)
-          assert_unpriced(db)
+          # 移行の前の控え。次の手順の移行で消える表も許す（保存の前に、今の版の形を改めて検査する）
+          check_seed_db(db)
           print("控えの検査を通った")
           PY
           mv -f "$seed/market.db" "$MARKET_DB"
@@ -190,10 +191,26 @@ jobs:
             *) echo "::error::sec-daily の最後の行が caught_up=true|false でない"; exit 1 ;;
           esac
 
+      # 予算（30 分）で止まったら、続きは次の回が埋める。埋まらない会社の配当の材料は「取り直し中」と出るだけで、
+      # 候補と株価の画面には響かないので、予算の停止（3）と失敗（1）は警告にして続ける
+      - name: 分析の材料と 8-K の一覧を会社ごとに埋める（追いついていない回でも動かす）
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          set -euo pipefail
+          code=0
+          python -m src.market.cli analysis-fill --budget-seconds 1800 || code=$?
+          case "$code" in
+            0) ;;
+            3) echo "::warning::analysis-fill が予算で止まりました。続きは次の回が埋めます" ;;
+            1) echo "::warning::analysis-fill が失敗しました。埋まっていない会社は次の回で取り直します" ;;
+            *) echo "::error::analysis-fill が終了コード ${code} で止まりました"; exit "$code" ;;
+          esac
+
       # ---- 追いついた回だけ（追いついていない回は、検査と保存だけで終える。判断 5）----
-      - name: 株価なしで採点する
+      - name: 会社ごとの財務と配当の材料を作る（変わった会社だけ）
         if: steps.ingest.outputs.caught_up == 'true'
-        run: python -m src.market.cli scores --without-prices
+        run: python -m src.market.cli materials
 
       - name: 公開データを切り出す
         if: steps.ingest.outputs.caught_up == 'true'
@@ -222,18 +239,18 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      # ---- どの回も: 保存の前に、表と列・株価つきの採点が無いことを確かめる ----
+      # ---- どの回も: 保存の前に、表と列・候補の行が無いことを確かめる ----
       - name: market.db を検査する（キャッシュに保存する前）
         run: |
           python - <<'PY'
           import os
           from pathlib import Path
 
-          from tools.build_data.allowlist import MARKET_TABLES, assert_unpriced, check_db_allowlist
+          from tools.build_data.allowlist import MARKET_TABLES, assert_no_candidates, check_db_allowlist
 
           db = Path(os.environ["MARKET_DB"])
           check_db_allowlist(db, MARKET_TABLES)
-          assert_unpriced(db)
+          assert_no_candidates(db)
           print("market.db の検査を通った")
           PY
 
@@ -263,7 +280,7 @@ jobs:
           import sys
           from pathlib import Path
 
-          from tools.build_data.allowlist import MARKET_TABLES, assert_unpriced, check_db_allowlist
+          from tools.build_data.allowlist import MARKET_TABLES, assert_no_candidates, check_db_allowlist
 
           gz, work = Path(sys.argv[1]), Path(sys.argv[2])
           db = work / "market.db"
@@ -276,7 +293,7 @@ jobs:
           finally:
               conn.close()
           check_db_allowlist(db, MARKET_TABLES)
-          assert_unpriced(db)
+          assert_no_candidates(db)
           print("控えの検査を通った")
           PY
           verify() { PYTHONPATH="$GITHUB_WORKSPACE" python "$RUNNER_TEMP/verify_backup.py" "$1" "$2"; }
@@ -363,7 +380,7 @@ jobs:
           TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
         run: python -m src.market.cli prices --credit-limit 720 --per-minute 7 --usage-from-api
 
-      - name: 今の置き場③と、置き場①でいま配っている manifest を取る
+      - name: 今の置き場③を取る（guides.json を引き継ぐ）
         env:
           PRICES_WRITE_TOKEN: ${{ secrets.PRICES_WRITE_TOKEN }}
         run: |
@@ -381,59 +398,39 @@ jobs:
               git -C "$RUNNER_TEMP/derived-previous" checkout -q --detach FETCH_HEAD
               echo "PREVIOUS_DIR=$RUNNER_TEMP/derived-previous" >> "$GITHUB_ENV"
               ;;
-            2) echo "置き場③の main がまだ無い（前の上書きは引き継がない）" ;;
+            2) echo "置き場③の main がまだ無い（guides.json は引き継がない）" ;;
             *) echo "::error::置き場③を読めなかった（終了コード ${rc}）"; exit 1 ;;
           esac
-          # 置き場①は公開なので、認証なしで読む
-          pages="https://github.com/${GITHUB_REPOSITORY}.git"
-          rc=0
-          git ls-remote --exit-code --heads "$pages" gh-pages > /dev/null || rc=$?
-          case "$rc" in
-            0)
-              mkdir "$RUNNER_TEMP/pages-published"
-              git -C "$RUNNER_TEMP/pages-published" init -q
-              git -C "$RUNNER_TEMP/pages-published" fetch -q --depth 1 "$pages" gh-pages
-              if git -C "$RUNNER_TEMP/pages-published" cat-file -e FETCH_HEAD:data/manifest.json 2> /dev/null; then
-                git -C "$RUNNER_TEMP/pages-published" show FETCH_HEAD:data/manifest.json > "$RUNNER_TEMP/published-manifest.json"
-                echo "PUBLISHED_MANIFEST=$RUNNER_TEMP/published-manifest.json" >> "$GITHUB_ENV"
-              else
-                echo "置き場①にまだ公開データが無い（published-manifest は渡さない）"
-              fi
-              ;;
-            2) echo "置き場①の gh-pages がまだ無い（published-manifest は渡さない）" ;;
-            *) echo "::error::置き場①を読めなかった（終了コード ${rc}）"; exit 1 ;;
-          esac
 
-      - name: 上書きを作る
+      - name: 次に買う候補の一式を作る
         run: |
           set -euo pipefail
-          args=(score-overlay --out "$RUNNER_TEMP/overlay-out" --base-manifest "$RUNNER_TEMP/public-data/data/manifest.json")
+          args=(candidates --out "$RUNNER_TEMP/overlay-out" --base-manifest "$RUNNER_TEMP/public-data/data/manifest.json")
           if [ -n "${PREVIOUS_DIR:-}" ]; then args+=(--previous "$PREVIOUS_DIR"); fi
-          if [ -n "${PUBLISHED_MANIFEST:-}" ]; then args+=(--published-manifest "$PUBLISHED_MANIFEST"); fi
           python -m src.market.cli "${args[@]}"
 
-      - name: 上書きの出力を検査する（manifest と上書きのファイル 2 つまで）
+      - name: 候補の一式の出力を検査する（manifest と本体 1 つ。あれば guides.json）
         run: |
           python - "$RUNNER_TEMP/overlay-out" <<'PY'
           import hashlib
           import sys
           from pathlib import Path
 
-          from src.market.score_overlay import parse_overlay, parse_overlay_manifest
+          from src.market.candidate_overlay import GUIDES_NAME, MANIFEST_NAME, parse_manifest, parse_overlay
+          from src.market.guide_numbers import parse_guides
 
           out = Path(sys.argv[1])
-          versions = parse_overlay_manifest((out / "manifest.json").read_bytes())
-          expected = {"manifest.json", *(version.file for version in versions)}
+          manifest = parse_manifest((out / MANIFEST_NAME).read_bytes())
           names = {entry.name for entry in out.iterdir()}
-          if names != expected or len(names) > 3:
-              raise SystemExit("上書きの出力が、manifest.json と一覧の上書きのファイル（2 つまで）だけになっていない")
-          for version in versions:
-              path = out / version.file
-              body = path.read_bytes()
-              overlay = parse_overlay(body)
-              if hashlib.sha256(body).hexdigest() != version.sha256 or len(overlay.rows) != version.rows:
-                  raise SystemExit(f"{version.file} が一覧と合わない")
-          print(f"上書きの検査を通った（{len(versions)} 版）")
+          if names - {GUIDES_NAME} != {MANIFEST_NAME, manifest.file}:
+              raise SystemExit("出力が、manifest.json と本体と guides.json だけになっていない")
+          body = (out / manifest.file).read_bytes()
+          overlay = parse_overlay(body)
+          if hashlib.sha256(body).hexdigest() != manifest.sha256 or len(overlay.rows) != manifest.rows:
+              raise SystemExit(f"{manifest.file} が一覧と合わない")
+          if GUIDES_NAME in names:
+              parse_guides((out / GUIDES_NAME).read_bytes())
+          print("候補の一式の検査を通った")
           PY
 
       - name: 置き場③の main へ、履歴の無い 1 コミットを付け替える

@@ -10,9 +10,7 @@ from src.scoring.values import Available, Datum, Missing, MissingKind
 
 RSI_OVERHEAT = Fraction(70)
 
-# 株価由来の8指標名（計画 F2 の表の順）。METRIC_SPECS・ANCHORS と綴りをそろえる。
-# ⚠ ここ（src/scoring）に置く。src/market/price_metric_inputs に置くと
-# price_metric_inputs → valuation_inputs → scoring_run → price_metric_inputs の循環 import になる
+# 株価由来の8指標名（計画 F2 の表の順）。
 PRICE_METRICS = (
     "trend",
     "relative_strength",

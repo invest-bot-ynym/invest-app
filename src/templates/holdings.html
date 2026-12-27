@@ -32,6 +32,7 @@
 {% set section = view.holdings %}
 <section class="section" data-section="holdings_section">
   {{ ui.section_head("保有銘柄", section.count_text, "num", "EXHIBIT") }}
+  {% with industry_lines = section.industry_lines %}{% include "partials/industry_notes.html" %}{% endwith %}
   {% if section.chips %}
     {% with chips = section.chips %}{% include "partials/sort_chips.html" %}{% endwith %}
   {% endif %}

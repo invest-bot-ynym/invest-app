@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{#
+  合図の説明 `/signals/{kind}`（作り直し② C 部 Task 12。src/view/signal_guide.py）。
+  出す文は Python が決めていて、ここは並べるだけ。
+#}
+{% block title %}{{ view.title }}{% endblock %}
+{% block content %}
+<header class="screen-head">
+  <h1 class="screen-head__title">{{ view.title }}</h1>
+</header>
+
+<section class="section" data-section="signal_guide">
+  <p>決まり：{{ view.rule }}</p>
+  <p class="sub">理由</p>
+  <p>{{ view.reason }}</p>
+  <p class="sub">外れ</p>
+  <p>{{ view.miss }}</p>
+  <details class="card">
+    <summary class="sub">試した結果</summary>
+    {% for line in view.result_lines %}
+    <p>{{ line }}</p>
+    {% endfor %}
+  </details>
+</section>
+{% endblock %}

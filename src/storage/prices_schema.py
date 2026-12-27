@@ -13,7 +13,7 @@ from src.storage.config import PRICES_SCHEMA
 from src.storage.models import Base
 
 # 表の形（models.py の 4 表・prices_meta）を変えたら上げる。上げると、PC は株価を取り直す
-PRICES_SCHEMA_VERSION = 1
+PRICES_SCHEMA_VERSION = 2
 
 # prices.db に入る 4 表
 PRICE_TABLES: frozenset[str] = frozenset(

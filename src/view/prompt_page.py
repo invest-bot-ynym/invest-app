@@ -1,32 +1,61 @@
-"""プロンプト画面 `/holdings/{ticker}/prompt` の組み立て（4a Task 6・4b Task 4）。
+"""プロンプトの画面の組み立て（作り直し③ 設計 9 章）。
 
-`PromptFacts` を、テンプレートがそのまま埋め込める形に組み立てるだけの純粋関数。
-本文の組み立ては `src.ai.prompt.build_regular_prompt` に任せる（GET の呼び出し側が
-組み立てるか保存済みの本文を使うかを選ぶので、ここでは本文を文字列で受け取るだけ）。
-回答の貼り戻し欄（B4）・見立ての見比べ（B6）もここで組み立てる。DB もテンプレートも
-触らない（呼び出し側が `StoredAnswer` を渡す）。
+持っている銘柄と候補の本文（`/holdings/{ticker}/prompt`）・仮説の下書きの本文（`…/thesis/prompt`）・
+2 銘柄の比べの本文（`…/compare/{other}/prompt`）を、題・戻る先・読み取りの状態の文を変えて同じ画面で出す。
+DB もテンプレートも触らない純粋関数。本文は組み立て済みの文字列を受け取るだけ。
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from src.ai.compare import evaluation_display, split_line
-from src.ai.prompt import FactSection, PromptFacts
-from src.ai.services import AI_SERVICES, ServiceLink, resolve_links
-from src.domain.history import AnalysisEvaluation
-from src.storage.analysis_repo import StoredAnswer
+from src.ai.answer_check import check_from_json, notices
+from src.ai.points import Point, points_from_json
+from src.ai.readings import compare_points, headline, readings_from_json
+from src.ai.services import AI_SERVICES, ServiceLink
+from src.ai.thesis_answer import draft_from_json
+from src.domain.labels import REGISTERED_TEXT, compare_title
+from src.storage.analysis_repo import (
+    KIND_COMPARE,
+    KIND_THESIS,
+    StoredAnswer,
+    StoredPrompt,
+)
 from src.view import format as fmt
 from src.view.nav import build_nav
 from src.view.sections import NavItem
 
+READING_TITLE = "AI に聞く"
+THESIS_TITLE = "仮説の下書きを頼む"
+TOO_LONG_TEXT = "本文が長すぎて作れません"
+EMPTY_ERROR = "答えを貼ってください"
+PROMPT_PASTED_ERROR = (
+    "AI へ渡す本文が貼られています。AI の回答をコピーしてから、もう一度貼ってください"
+)
+WRONG_CODE_TEXT = (
+    "別の本文への回答のようです（照合の印が違います）。この銘柄の回答として保存しますか"
+)
+
+
+# ---- 画面の経路 ----
+
+
+def compare_path(held: str, other: str) -> str:
+    """今の銘柄（A）と候補（B）の比べの画面。"""
+    return f"/holdings/{held}/compare/{other}"
+
+
+def prompt_path(ticker: str, kind: str, other: str | None = None) -> str:
+    """その種類の本文の画面。`other` は比べる相手（`compare` だけ）。"""
+    if kind == KIND_THESIS:
+        return f"/holdings/{ticker}/thesis/prompt"
+    if kind == KIND_COMPARE and other is not None:
+        return f"{compare_path(ticker, other)}/prompt"
+    return f"/holdings/{ticker}/prompt"
+
 
 @dataclass(frozen=True)
 class ServiceLinkView:
-    """外部AIサービスへのリンク1件（画面表示用）。
-
-    `url` が実際に開く href（ChatGPT は intent URL、Gem を設定した Gemini はアプリの
-    通常画面）。`fallback_url` はボタンの下に添える通常リンク先で、ChatGPT と
-    Gem を設定した Gemini だけ持つ（B8）。
-    """
+    """`url` が実際に開く href（ChatGPT はアプリを名指しする intent の URL）。"""
 
     button_text: str
     url: str
@@ -35,74 +64,97 @@ class ServiceLinkView:
 
 
 @dataclass(frozen=True)
-class AnswerFormView:
-    """「答えを貼る」節の1社ぶん（B4）。
+class ConfirmView:
+    """保存の前に聞くこと。`other_action` があれば、印の合う前の本文へ保存するボタンを出す。"""
 
-    `raw_text` は保存済みならその原文、POST が 400 で戻ってきた社は入力保持の
-    ためその値。`status_text` は保存済みのときだけ（`? 見立てを読み取れません
-    でした（原文は保存済み）` を含む）。`error_text` は検証 NG の社だけ。
-    """
+    text: str
+    other_action: str | None = None
+    other_text: str | None = None
+
+
+@dataclass(frozen=True)
+class AnswerFormView:
+    """1 社ぶんの貼り戻しの欄。`raw_text` は保存済みの原文か、保存しなかったときの入力。"""
 
     service: str
     label: str
     action: str
     raw_text: str
     status_text: str | None
+    notices: tuple[str, ...]
     error_text: str | None
+    confirm: ConfirmView | None
+
+
+@dataclass(frozen=True)
+class PromptStop:
+    """本文を作らなかった理由 1 つ。`href` と `link_text` は、直せば作れるときの行き先。"""
+
+    text: str
+    href: str | None = None
+    link_text: str | None = None
 
 
 @dataclass(frozen=True)
 class PromptPageView:
-    """プロンプト画面の表示モデル。"""
+    """`prompt_text` が None なら本文を作れなかった（`stops` に理由）。
+
+    `ticker` は見出しに出す名前（比べでは「A と B」）。`drafts_href` は仮説の下書きの本文だけが持つ。
+    `registered_text` は、候補に登録してこの画面へ移ったときだけ。
+    """
 
     ticker: str
     name: str
     nav: tuple[NavItem, ...]
-    basis_date_text: str
-    prompt_text: str
+    title: str
+    basis_date_text: str | None
+    prompt_text: str | None
+    stops: tuple[PromptStop, ...]
     services: tuple[ServiceLinkView, ...]
-    fact_sources: tuple[str, ...]  # 「載せている事実の一覧」（節の title と as_of。保存済み表示では空）
-    detail_href: str  # "/holdings/{ticker}"
-    prompt_id: int
+    back_href: str
+    back_text: str
+    drafts_href: str | None
     answers: tuple[AnswerFormView, ...]
-    split_text: str | None  # 「3社の見立て」の1行。1社も貼られていなければ None
+    headline: str | None  # 貼った社の見比べの 1 行。1 社も貼っていなければ None
+    registered_text: str | None = None
 
 
-def _fact_source_text(section: FactSection) -> str:
-    """節の title と、最初に見つかった as_of を「title（as_of）」にする。
+@dataclass(frozen=True)
+class RejectedAnswer:
+    """保存しなかった回答。`error_text` と `confirm` のどちらか 1 つを持つ。"""
 
-    as_of が1つも無い節（財務（FY）など。K1 と同じく行ごとに持たない）は
-    title だけを出す。
-    """
-    as_of = next((line.as_of for line in section.lines if line.as_of is not None), None)
-    if as_of is None:
-        return section.title
-    return f"{section.title}（{as_of}）"
+    service: str
+    raw_text: str
+    error_text: str | None = None
+    confirm: ConfirmView | None = None
 
 
-def fact_sources_for(facts: PromptFacts) -> tuple[str, ...]:
-    """「載せている事実の一覧」。本文を組み立て直すとき（`?prompt=` 無し）だけ呼ぶ。
+def too_many_text(limit: int) -> str:
+    return f"{limit} 文字以内で貼ってください"
 
-    保存済みの本文を出すとき（B4）は本文を組み立て直さないので、
-    呼び出し側はこれを使わず空タプルを渡す。
-    """
-    return tuple(_fact_source_text(section) for section in facts.sections)
+
+def same_answer_text(other: str, label: str) -> str:
+    return f"{other} に貼った回答と同じ文です。{label} の回答をコピーし直したか確かめてください"
+
+
+def answer_action(ticker: str, prompt_id: int, service: str) -> str:
+    return f"/holdings/{ticker}/prompt/{prompt_id}/answers/{service}"
+
+
+def earlier_prompt_confirm(ticker: str, earlier: StoredPrompt, service: str) -> ConfirmView:
+    """印の合う別の本文へ保存するかを聞く。比べの本文では、どの相手との比べかも書く。"""
+    day = fmt.ymd(earlier.basis_date)
+    pair = "" if earlier.counter_symbol is None else f"（{earlier.counter_symbol} との比べ）"
+    return ConfirmView(
+        text=f"この回答は、基準日 {day} の本文{pair}への回答です（照合の印が合います）",
+        other_action=answer_action(ticker, earlier.id, service),
+        other_text=f"{day} の本文{pair}の回答として保存する",
+    )
 
 
 def _service_link_view(link: ServiceLink) -> ServiceLinkView:
-    if link.app_url is not None:
-        # Gem を設定した Gemini: ボタンはアプリの通常画面（Gem には入らないので
-        # 「（プロジェクト）」を付けない）、下の「Gem をブラウザで開く」が設定した URL
-        return ServiceLinkView(
-            button_text=f"{link.label} を開く ↗",
-            url=link.app_url,
-            fallback_url=link.url,
-            fallback_text="Gem をブラウザで開く",
-        )
-    suffix = "（プロジェクト）" if link.is_custom else ""
-    button_text = f"{link.label}{suffix} を開く ↗"
+    button_text = f"{link.label} を開く ↗"
     if link.intent_url is not None:
-        # ChatGPT: ボタンは intent URL、下の「ブラウザで開く」が通常の URL
         return ServiceLinkView(
             button_text=button_text,
             url=link.intent_url,
@@ -112,102 +164,120 @@ def _service_link_view(link: ServiceLink) -> ServiceLinkView:
     return ServiceLinkView(button_text=button_text, url=link.url)
 
 
-def _answer_status_text(answer: StoredAnswer | None) -> str | None:
-    """保存済みの状態1行（B4）。未保存なら None（節に何も出さない）。"""
-    if answer is None:
-        return None
-    if answer.evaluation is None:
-        return "? 見立てを読み取れませんでした（原文は保存済み）"
-    evaluation = AnalysisEvaluation(answer.evaluation)
-    return f"✓ 保存済み（見立て: {evaluation_display(evaluation)}・{fmt.ymd_hm(answer.pasted_at)}）"
+def _status_text(answer: StoredAnswer, points: Sequence[Point]) -> str:
+    readings = readings_from_json(answer.points_json)
+    read = sum(readings[p.key].direction is not None for p in points if p.key in readings)
+    pasted = fmt.ymd_hm(answer.pasted_at)
+    if not read:
+        return f"? 論点の読みを読み取れませんでした（原文は保存済み・{pasted}）"
+    return f"✓ 保存済み（読めた論点 {read}／{len(points)}・{pasted}）"
 
 
-def build_answer_forms(
+def _thesis_status_text(answer: StoredAnswer) -> str:
+    pasted = fmt.ymd_hm(answer.pasted_at)
+    if draft_from_json(answer.points_json) is None:
+        return f"? 「何が伸びるか」を読み取れませんでした（原文は保存済み・{pasted}）"
+    return f"✓ 保存済み（下書きを読み取れました・{pasted}）"
+
+
+def _answer_form(
     ticker: str,
     prompt_id: int,
-    answers: tuple[StoredAnswer, ...],
-    *,
-    override_service: str | None = None,
-    override_raw_text: str = "",
-    error_service: str | None = None,
-    error_text: str | None = None,
-) -> tuple[AnswerFormView, ...]:
-    """3社ぶんのフォーム（B4）。AI_SERVICES の順。
-
-    `override_service` / `override_raw_text` は POST が 400 で戻ったときの入力保持用
-    （その社だけ保存済みの原文ではなく送られてきた値を出す）。`error_service` /
-    `error_text` も同じく、その社の欄の下にだけ理由を出す。
-    """
-    by_service = {answer.ai_service: answer for answer in answers}
-    forms = []
-    for service in AI_SERVICES:
-        answer = by_service.get(service.key)
-        is_override = service.key == override_service
-        raw_text = override_raw_text if is_override else (answer.raw_text if answer else "")
-        forms.append(
-            AnswerFormView(
-                service=service.key,
-                label=service.label,
-                action=f"/holdings/{ticker}/prompt/{prompt_id}/answers/{service.key}",
-                raw_text=raw_text,
-                status_text=_answer_status_text(answer),
-                error_text=error_text if service.key == error_service else None,
-            )
+    kind: str,
+    points: Sequence[Point],
+    service: str,
+    label: str,
+    answer: StoredAnswer | None,
+    rejected: RejectedAnswer | None,
+) -> AnswerFormView:
+    check = None if answer is None else check_from_json(answer.check_json)
+    raw_text = "" if answer is None else answer.raw_text
+    status_text = None
+    if answer is not None:
+        status_text = (
+            _thesis_status_text(answer) if kind == KIND_THESIS else _status_text(answer, points)
         )
-    return tuple(forms)
+    return AnswerFormView(
+        service=service,
+        label=label,
+        action=answer_action(ticker, prompt_id, service),
+        raw_text=raw_text if rejected is None else rejected.raw_text,
+        status_text=status_text,
+        notices=() if check is None else notices(check, {p.key: p.label for p in points}),
+        error_text=None if rejected is None else rejected.error_text,
+        confirm=None if rejected is None else rejected.confirm,
+    )
 
 
-def build_split_text(answers: tuple[StoredAnswer, ...]) -> str | None:
-    """「3社の見立て」の1行（B4・B6。`split_line` を貼られた社だけで呼ぶ）。
-
-    1社も貼られていなければ None（節の先頭に出さない）。
-    """
+def _headline(answers: Mapping[str, StoredAnswer], points: Sequence[Point]) -> str | None:
     if not answers:
         return None
-    by_service = {answer.ai_service: answer for answer in answers}
-    evaluations: list[tuple[str, AnalysisEvaluation | None]] = []
-    missing_labels: list[str] = []
-    for service in AI_SERVICES:
-        answer = by_service.get(service.key)
-        if answer is None:
-            missing_labels.append(service.label)
-            continue
-        evaluation = AnalysisEvaluation(answer.evaluation) if answer.evaluation is not None else None
-        evaluations.append((service.label, evaluation))
-    return split_line(evaluations, missing_labels=tuple(missing_labels))
+    compared = compare_points(
+        points, {key: readings_from_json(answer.points_json) for key, answer in answers.items()}
+    )
+    return headline(compared, [s.label for s in AI_SERVICES if s.key in answers])
+
+
+def _back(ticker: str, kind: str, other: str | None) -> tuple[str, str]:
+    """（戻る先, その文）。"""
+    if kind == KIND_THESIS:
+        return f"/holdings/{ticker}/thesis", "仮説の画面へ戻る"
+    if kind == KIND_COMPARE and other is not None:
+        return compare_path(ticker, other), "比べの画面へ戻る"
+    return f"/holdings/{ticker}", "銘柄詳細へ戻る"
 
 
 def build_prompt_page(
     *,
     ticker: str,
     name: str,
-    basis_date_text: str,
-    prompt_text: str,
-    fact_sources: tuple[str, ...],
     current_path: str,
-    prompt_id: int,
-    answers: tuple[AnswerFormView, ...],
-    split_text: str | None,
-    links: tuple[ServiceLink, ...] | None = None,
+    links: Sequence[ServiceLink],
+    prompt: StoredPrompt | None,
+    kind: str,
+    other: str | None = None,
+    answers: Sequence[StoredAnswer] = (),
+    rejected: RejectedAnswer | None = None,
+    stops: tuple[PromptStop, ...] = (),
+    registered: bool = False,
 ) -> PromptPageView:
-    """プロンプト画面の表示モデルを組み立てる（DB もテンプレートも触らない純粋関数）。
+    """`prompt` が None なら本文を作れなかった画面（`stops` が空なら、長すぎたとき）。
 
-    本文・基準日・事実の出所一覧は呼び出し側が用意する（4b B1: `?prompt=` が無ければ
-    組み立てた本文、在れば保存済みの本文を組み立て直さずそのまま渡す）。
-    `links` は `resolve_links(load_ai_links(session))`（呼び出し側が用意する）。
-    省略時は既定の3社（設定の上書きなし）。
+    `other` は比べる相手の銘柄（`kind` が `compare` のときだけ）。
     """
-    resolved = links if links is not None else resolve_links({})
+    thesis = kind == KIND_THESIS
+    points = () if prompt is None else points_from_json(prompt.points_json)
+    by_service = {answer.ai_service: answer for answer in answers}
+    forms: tuple[AnswerFormView, ...] = ()
+    if prompt is not None:
+        forms = tuple(
+            _answer_form(
+                ticker,
+                prompt.id,
+                kind,
+                points,
+                service.key,
+                service.label,
+                by_service.get(service.key),
+                rejected if rejected is not None and rejected.service == service.key else None,
+            )
+            for service in AI_SERVICES
+        )
+    back_href, back_text = _back(ticker, kind, other)
     return PromptPageView(
-        ticker=ticker,
-        name=name,
+        ticker=ticker if other is None else compare_title(ticker, other),
+        name=name if other is None else f"A＝{ticker}・B＝{other}",
         nav=build_nav(current_path),
-        basis_date_text=basis_date_text,
-        prompt_text=prompt_text,
-        services=tuple(_service_link_view(link) for link in resolved),
-        fact_sources=fact_sources,
-        detail_href=f"/holdings/{ticker}",
-        prompt_id=prompt_id,
-        answers=answers,
-        split_text=split_text,
+        title=THESIS_TITLE if thesis else READING_TITLE,
+        basis_date_text=None if prompt is None else fmt.ymd(prompt.basis_date),
+        prompt_text=None if prompt is None else prompt.prompt_text,
+        stops=(stops or (PromptStop(TOO_LONG_TEXT),)) if prompt is None else (),
+        services=tuple(_service_link_view(link) for link in links),
+        back_href=back_href,
+        back_text=back_text,
+        drafts_href=f"{back_href}#drafts" if thesis else None,
+        answers=forms,
+        # 仮説の下書きは、社どうしを比べない
+        headline=None if thesis else _headline(by_service, points),
+        registered_text=REGISTERED_TEXT if registered else None,
     )

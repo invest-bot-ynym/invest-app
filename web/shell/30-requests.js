@@ -70,6 +70,7 @@ async function navigate(target, { method = "GET", headers = [], body = new Array
   let current = target;
   let response = await sendRequest(method, current, headers, body);
   let redirected = false;
+  let anchor = ""; // 転送先の「#…」（要素の id）。URL の欄は画面の行き先に使うので、位置合わせにだけ使う
   for (let hops = 0; response && token === navToken; hops += 1) {
     const next = response.status >= 300 && response.status < 400 ? locationOf(response) : null;
     if (next === null) break;
@@ -79,6 +80,7 @@ async function navigate(target, { method = "GET", headers = [], body = new Array
       break;
     }
     current = internal;
+    anchor = new URL(next, location.origin).hash.slice(1);
     redirected = true;
     response = await sendRequest("GET", current, [], new ArrayBuffer(0));
   }
@@ -89,6 +91,7 @@ async function navigate(target, { method = "GET", headers = [], body = new Array
     renderKeepInput(String(response.keepInput));
   } else {
     renderResponse(response, current);
+    if (method !== "GET") showResult(redirected, anchor);
   }
   const queued = queuedNote;
   queuedNote = null;
@@ -108,6 +111,13 @@ function renderResponse(response, target) {
   currentTarget = target;
 }
 let currentTarget = "/";
+
+// 書き込みの結果が見える位置へ送る（replaceScreen は一番上に戻す）。転送されたら「#…」の要素の頭、
+// 同じ画面が返ったら（入力の誤り・保存の前の確認）最初の「!」の文。どちらも無ければ一番上のまま
+function showResult(redirected, anchor) {
+  if (redirected) document.getElementById(anchor)?.scrollIntoView({ block: "start" });
+  else document.querySelector(".form-field__error")?.scrollIntoView({ block: "center" });
+}
 
 function go(target) {
   const hash = `#${target}`;
@@ -131,7 +141,12 @@ document.addEventListener("click", (event) => {
   const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
   if (!anchor || anchor.hasAttribute("target") || anchor.hasAttribute("download")) return;
   const href = anchor.getAttribute("href");
-  if (href.startsWith("#")) return;
+  if (href.startsWith("#")) {
+    // 画面の中の移動。ハッシュは画面の行き先に使うので、書き換えると「行き先なし＝ホーム」になる
+    event.preventDefault();
+    document.getElementById(href.slice(1))?.scrollIntoView({ block: "start" });
+    return;
+  }
   const url = new URL(href, location.href);
   if (url.origin !== location.origin || url.pathname.startsWith("/b/")) return;
   event.preventDefault();
@@ -214,12 +229,23 @@ function describeFields(form, data) {
   };
   const labelOf = (element, name) => {
     const label = element && element.id ? form.querySelector(`label[for="${CSS.escape(element.id)}"]`) : null;
-    return label ? label.textContent.trim() : name;
+    return label ? label.textContent.trim() : element?.getAttribute("aria-label") || name;
   };
   const fields = [];
   for (const [name, value] of data) {
     const element = elementOf(name);
     if (element && element.type === "hidden") continue;
+    if (element && element.type === "submit") {
+      // 値を持つボタン（合図への判断）。name と value は内部の名前なので、ボタンの文字を出す
+      const pressed = [...form.elements].find((control) => control.name === name && control.value === value);
+      fields.push({ label: "押したボタン", value: pressed?.textContent.trim() || value, file: false, choice: true });
+      continue;
+    }
+    if (element instanceof HTMLSelectElement && value !== "") {
+      const option = [...element.options].find((item) => item.value === value);
+      fields.push({ label: labelOf(element, name), value: option?.textContent.trim() || value, file: false, choice: true });
+      continue;
+    }
     if (element && (element.type === "radio" || element.type === "checkbox")) {
       // 選んだもの（打った文字ではない）。見出しは fieldset の legend、値は選んだ項目のラベルの文字
       const chosen = [...form.querySelectorAll(`input[name="${CSS.escape(name)}"]`)].find((input) => input.value === value);

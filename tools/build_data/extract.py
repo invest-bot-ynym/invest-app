@@ -4,12 +4,12 @@
     out/data/<data_id>/core.db.gz
     out/data/<data_id>/facts-00.db.gz … facts-63.db.gz
 
-- core: 許可リスト `CORE_TABLES` の表と列だけ（公開中の run と、その run の点数だけ）
+- core: 許可リスト `CORE_TABLES` の表と列だけ
 - facts: 許可リスト `FACTS_TABLES` の表と列だけ。CIK で 64 個に分ける（`public_data.facts_part`）
 - `data_id`: ファイル名と sha256 の一覧（名前の順）の sha256 の先頭 16 桁。gzip は `mtime=0`
   なので、中身が同じなら同じ値
 
-⚠ M1: 公開中の run が株価つき（`price_as_of` が空でない・価格の軸が空でない行がある）なら止まる。
+⚠ M1: 株価から作った値は置かない。候補の 2 表に行があれば止まる。
 作った各ファイルは、書く前（メモリの中）と、書いた後（木ごと・manifest との照合を含む）の 2 回、
 許可リストの検査に通す。元の DB は読み取り専用で開く。
 """
@@ -25,9 +25,6 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine
-from sqlalchemy.orm import Session
-
 from src.market.public_data import (
     CORE_FILE,
     FACTS_PARTS,
@@ -36,7 +33,6 @@ from src.market.public_data import (
     facts_file_name,
     facts_part,
 )
-from src.market.score_overlay import published_rows, rows_sha256
 from tools.build_data import allowlist
 from tools.build_data.allowlist import MANIFEST_FORMAT
 
@@ -92,15 +88,16 @@ def _build_core(market_db: Path) -> bytes:
     for table, columns in allowlist.CORE_TABLES.items():
         _create_like(conn, table, columns)
         cols = ", ".join(_q(c) for c in columns)
-        where = allowlist.CORE_ROW_FILTERS.get(table)
-        sql = f"INSERT INTO main.{_q(table)} ({cols}) SELECT {cols} FROM src.{_q(table)}"
         # 行の並びを決める（元の DB の物理の並びに頼らない。同じ中身なら同じバイト列）
-        conn.execute(sql + (f" WHERE {where}" if where else "") + " ORDER BY id")
+        # 並びの鍵は先頭の列（どの表も id か主キーの cik が先頭）
+        conn.execute(
+            f"INSERT INTO main.{_q(table)} ({cols}) SELECT {cols} FROM src.{_q(table)} ORDER BY {_q(columns[0])}"
+        )
     return _finish(conn)
 
 
 def _facts_ciks(market_db: Path) -> list[int]:
-    """facts の 3 表に出てくる CIK の全部。"""
+    """facts の表に出てくる CIK の全部。"""
     conn = sqlite3.connect(_ro_uri(market_db), uri=True)
     try:
         ciks: set[int] = set()
@@ -174,20 +171,6 @@ def _read_market_facts(market_db: Path) -> dict[str, Any]:
     }
 
 
-def _published_rows_sha256(market_db: Path) -> str:
-    """公開中の run の行の `rows_sha256`（score-overlay の ① が照らす値）。"""
-    uri = _ro_uri(market_db)
-    engine = create_engine("sqlite://", creator=lambda: sqlite3.connect(uri, uri=True))
-    try:
-        with Session(engine) as session:
-            rows = published_rows(session)
-    finally:
-        engine.dispose()
-    if not rows:
-        raise ValueError("公開中の採点がない")
-    return rows_sha256(rows)
-
-
 def _built_at(now: datetime) -> str:
     if now.tzinfo is not None:
         now = now.astimezone(UTC).replace(tzinfo=None)
@@ -197,19 +180,15 @@ def _built_at(now: datetime) -> str:
 def build_public_data(market_db: Path, out: Path, *, now: datetime) -> PublicData:
     """`market_db` から公開データを `out/data/` に作る（`out` はまだ無いパス）。
 
-    公開中の run が株価つきなら `ValueError`（何も作らない。M1）。作った木は `check_public_tree` に通す。
+    候補の 2 表に行があれば `ValueError`（何も作らない。M1）。作った木は `check_public_tree` に通す。
     """
     if out.exists():
         raise FileExistsError(out)
-    # 元の DB に株価つきの印があれば、何も作らずに止まる（公開中の run だけを見る。控え・キャッシュの
-    # 全 run の検査は `assert_unpriced` の既定）
-    allowlist.assert_unpriced(market_db, published_only=True)
-    base_rows_sha256 = _published_rows_sha256(market_db)
     facts = _read_market_facts(market_db)
 
     blobs: dict[str, bytes] = {}
     core = _build_core(market_db)
-    allowlist.check_db_bytes(core, allowlist.CORE_TABLES, CORE_FILE, unpriced=True)
+    allowlist.check_db_bytes(core, allowlist.CORE_TABLES, CORE_FILE)
     blobs[CORE_FILE] = _gzip(core)
 
     by_part: dict[int, list[int]] = {part: [] for part in range(FACTS_PARTS)}
@@ -218,7 +197,7 @@ def build_public_data(market_db: Path, out: Path, *, now: datetime) -> PublicDat
     for part in range(FACTS_PARTS):
         raw = _build_facts_part(market_db, by_part[part])
         name = facts_file_name(part)
-        allowlist.check_db_bytes(raw, allowlist.FACTS_TABLES, name, unpriced=False)
+        allowlist.check_db_bytes(raw, allowlist.FACTS_TABLES, name)
         blobs[name] = _gzip(raw)
 
     digests = {name: hashlib.sha256(body).hexdigest() for name, body in blobs.items()}
@@ -229,7 +208,6 @@ def build_public_data(market_db: Path, out: Path, *, now: datetime) -> PublicDat
         "built_at": _built_at(now),
         "sec_through": facts["sec_through"],
         "schema_head": facts["schema_head"],
-        "base_rows_sha256": base_rows_sha256,
         "parts": FACTS_PARTS,
         "files": {
             name: {"sha256": digests[name], "bytes": len(blobs[name])} for name in sorted(blobs)

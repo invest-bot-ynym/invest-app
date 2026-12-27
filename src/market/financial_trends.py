@@ -1,7 +1,7 @@
 """業績推移を DB から組む（3d-3 Task 2。計画 2026-09-24-3d3-financial-trends.md）。
 
 `src/scoring/fy_series.py` の純粋関数に `DbFactsProvider` と `resolve_fye_month` を
-結び付けるだけで、計算ロジックはここに持たない（`scoring_run.py` と同じ役割分担）。
+結び付けるだけで、計算ロジックはここに持たない。
 """
 
 from datetime import datetime
@@ -9,7 +9,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from src.market.facts_provider import DbFactsProvider
-from src.market.scoring_run import resolve_fye_month
+from src.market.financial_inputs import resolve_fye_month
 from src.scoring.fy_series import FinancialTrends, financial_trends
 
 

@@ -25,7 +25,9 @@ import re
 import shutil
 import subprocess
 import sys
+import uuid
 import zipfile
+import zlib
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -392,11 +394,59 @@ def web_sources(web_dir: Path, *, test_hooks: bool = False) -> list[tuple[str, b
     return sorted(entries, key=lambda entry: entry[0])
 
 
-def wheel_to_pyc(wheel: Path, out_dir: Path, work: Path) -> Path:
+def compiled_key(wheel: Path) -> str:
+    """`wheel_to_pyc` の結果を決めるもの全部（wheel の中身と名前・Python・zlib・作り方の台本）からの鍵。"""
+    parts = (
+        sha256_file(wheel),
+        wheel.name,
+        sys.version,
+        zlib.ZLIB_RUNTIME_VERSION,
+        sha256_file(COMPILE_SCRIPT),
+        sha256_file(Path(__file__)),
+    )
+    return sha256_bytes("\n".join(parts).encode("utf-8"))
+
+
+def _find_compiled(folder: Path, key: str) -> Path | None:
+    """取っておいた結果（`<鍵>-<中身の sha256>.whl`）。中身が名前の sha256 と違うもの（壊れたもの）は使わない。"""
+    for path in folder.glob(f"{key}-*.whl"):
+        if sha256_file(path) == path.stem.removeprefix(f"{key}-"):
+            return path
+    return None
+
+
+def _keep_compiled(folder: Path, key: str, built: Path) -> None:
+    """結果を取っておく。別の名前で書いてから改名する（同時に動くビルドが、書きかけを読まない）。"""
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f"{key}-{sha256_file(built)}.whl"
+    part = folder / f"{uuid.uuid4().hex}.part"
+    shutil.copyfile(built, part)
+    try:
+        part.replace(target)
+    except PermissionError:  # 同じ中身を、別のビルドが読んでいる（Windows は開いているファイルを置き換えられない）
+        part.unlink()
+
+
+def wheel_to_pyc(wheel: Path, out_dir: Path, work: Path, *, compiled_cache: Path | None = None) -> Path:
     """wheel の中身の `.py` を `.pyc` に置き換えた、同じ名前の wheel を `out_dir` に作る（`work` に展開する）。
 
     コンパイルできないファイルは `.py` のまま入れる（別の版向けの書き方など）。
+    `compiled_cache` を渡すと、同じ入力の結果をそこから写す（e2e だけが使う。`build` の説明）。
+    別の Python を指す環境変数があるときは使わない（鍵の `sys.version` が、その Python の版ではないため）。
     """
+    folder = None if os.environ.get(PY314_ENV) else compiled_cache
+    if folder is None:
+        return _compile_wheel(wheel, out_dir, work)
+    key = compiled_key(wheel)
+    kept = _find_compiled(folder, key)
+    if kept is not None:
+        return Path(shutil.copyfile(kept, out_dir / wheel.name))
+    built = _compile_wheel(wheel, out_dir, work)
+    _keep_compiled(folder, key, built)
+    return built
+
+
+def _compile_wheel(wheel: Path, out_dir: Path, work: Path) -> Path:
     tree = work / "wheel" / wheel.stem
     with zipfile.ZipFile(wheel) as z:
         check_zip_names(wheel.name, z.namelist())
@@ -484,6 +534,7 @@ def make_pyodide_dir(
     *,
     constraints: Path = REPO / "constraints.txt",
     download: pyodide_fetch.Download = pyodide_fetch._http_get,
+    compiled_cache: Path | None = None,
 ) -> tuple[Component, ...]:
     """Pyodide の本体と、同梱する部品（.pyc に置き換えた wheel）と、同梱するものだけの lock を `dest` に作る。"""
     pins = load_constraints(constraints)
@@ -515,7 +566,7 @@ def make_pyodide_dir(
     components: list[Component] = []
     for name in sorted(originals):
         original, version, source = originals[name]
-        built = wheel_to_pyc(original, dest, work)
+        built = wheel_to_pyc(original, dest, work, compiled_cache=compiled_cache)
         sha = sha256_file(built)
         if source == "pyodide":
             entry = dict(lock["packages"][name])
@@ -618,14 +669,16 @@ def write_schema_heads(target: Path) -> None:
     )
 
 
-def build_stage1(dest: Path, work: Path, *, cache: Path, args: BuildArgs) -> tuple[Component, ...]:
+def build_stage1(
+    dest: Path, work: Path, *, cache: Path, args: BuildArgs, compiled_cache: Path | None = None
+) -> tuple[Component, ...]:
     """段①: `build_id` を含まないファイルを `dest` に全部作る。`dest` と `work` はまだ無い（空の）フォルダ。
 
     スナップショットあり（既定）なら、`add_snapshot_parts` で修正した `pyodide.asm.mjs`・`so/`・確認用の DB も足す。
     """
     dest.mkdir(parents=True)
     work.mkdir(parents=True, exist_ok=True)
-    components = make_pyodide_dir(dest / "pyodide", work / "pyodide", cache)
+    components = make_pyodide_dir(dest / "pyodide", work / "pyodide", cache, compiled_cache=compiled_cache)
     make_app_zip(dest / "app.zip", work / "app-zip")
     copy_static(dest / "static")
     make_data(dest / "data", work / "data", args)

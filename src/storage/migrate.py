@@ -6,6 +6,7 @@ market.db は `alembic/`（版の表 alembic_version）、personal.db は `alemb
 """
 
 import sys
+import tempfile
 from pathlib import Path
 
 from alembic.config import Config
@@ -148,6 +149,17 @@ def upgrade_all(
         ensure_prices_schema(engine)
     finally:
         engine.dispose()
+
+
+def downgrade_personal(personal: Path, revision: str) -> None:
+    """personal を `revision` まで下げる。market の DB と prices には触れない。
+
+    env.py は market の接続に personal を ATTACH するので、使い捨ての market を渡す
+    （渡さないと、既定の data/private/market.db を開いてしまう）。
+    """
+    with tempfile.TemporaryDirectory(prefix="personal-downgrade-", ignore_cleanup_errors=True) as work:
+        market_url = f"sqlite:///{(Path(work) / 'market.db').as_posix()}"
+        command.downgrade(_config("personal", market_url, personal), revision)
 
 
 def current_heads(engine: Engine) -> tuple[str | None, str | None]:

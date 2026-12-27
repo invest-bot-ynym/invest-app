@@ -237,7 +237,7 @@ function priceStatusText(status) {
     case "failed":
       return status.last ? `! 株価を取得できていません（前回: ${status.last} の取引日）` : "! 株価を取得できていません";
     case "no-key":
-      return "? 株価の API キーが未登録です";
+      return "? 株価の API キーが未登録か、違います";
     case "daily-cap":
       return "! 本日の取得の上限に達しました";
     default:

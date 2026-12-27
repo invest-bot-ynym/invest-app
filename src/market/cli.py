@@ -1,20 +1,15 @@
 """取り込みバッチの入口。
 
     python -m src.market.cli universe
-    python -m src.market.cli scores
-    python -m src.market.cli scores --without-prices   # 株価なしの採点（公開用。P3）
     python -m src.market.cli prices --credit-limit 720 --per-minute 7 --usage-from-api   # Actions の枠（P3 判断 21）
-    python -m src.market.cli score-overlay --out <dir> --base-manifest <manifest.json> \
-        [--previous <dir> --published-manifest <manifest.json>]   # 株価つきの採点との差分（上書き。P3）
+    python -m src.market.cli candidates --out <dir> --base-manifest <manifest.json> [--previous <dir>]   # 次に買う候補の一式（置き場③）
     python -m src.market.cli sec-daily --through 2026-12-10 [--max-days 10] [--fill-shares [--fill-shares-budget-seconds 2700]]   # 毎日の決算の取り込み（P3）。最後の行が caught_up=true|false
     python -m src.market.cli fsds-fetch --quarter 2025q1
     python -m src.market.cli fsds-import --fsds-quarters 2023q3 ... 2026q2 \
         --baseline data/baselines/fsds-window-2023q3-2026q2.json
     python -m src.market.cli fsds-gate-approve --run <run_id> --approvals approve.jsonl
     python -m src.market.cli fsds-release-check
-    python -m src.market.cli technicals   # 最新の価格 run のテクニカル指標の原値を数える（読み取り専用）
-    python -m src.market.cli valuations   # 最新の価格 run のバリュエーション指標の原値を数える（読み取り専用）
-    python -m src.market.cli rotation     # 乗換戦略の保有を判定し、判定履歴を保存する（prices の後に実行）
+    python -m src.market.cli materials    # 会社ごとの財務と配当の材料を作り直す（変わった会社だけ）
 
 SEC は User-Agent に連絡先を求めている。名乗らずに叩くとブロックされるので、
 環境変数 SEC_USER_AGENT が未設定なら実行しない（既定値を勝手に入れない）。
@@ -36,6 +31,9 @@ from sqlalchemy import make_url, select
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from src.market.analysis_fill import fill_analysis
+from src.market.candidate_overlay import run_candidates
+from src.market.company_materials import refresh_company_materials
 from src.market.credit_limiter import CreditLimiter
 from src.market.fsds.approvals import ApprovalError, approvals_path, approve
 from src.market.fsds.cache import (
@@ -71,15 +69,6 @@ from src.market.price_fetch import (
     credits_used_on,
     run_price_fetch,
 )
-from src.market.price_metric_inputs import PriceMetricSnapshot, load_price_metrics
-from src.market.rotation_run import evaluate_rotation_holdings
-from src.market.score_overlay import OverlayError, run_score_overlay
-from src.market.scoring_run import (
-    PreparedSecurity,
-    prepare_one,
-    score_population,
-    to_score_rows,
-)
 from src.market.sec_daily import SecDailyError
 from src.market.sec_daily.ingest import (
     INGESTED,
@@ -100,7 +89,6 @@ from src.market.sec_daily.ingest import (
 from src.market.sec_tickers import TickerFormatError
 from src.market.shares_import import import_shares
 from src.market.submissions_import import SubmissionsFormatError, import_submissions
-from src.market.technical_inputs import summarize, technical_inputs_for_latest_run
 from src.market.twelve_data import (
     TwelveDataAuthError,
     TwelveDataClient,
@@ -108,12 +96,7 @@ from src.market.twelve_data import (
     build_get_json,
 )
 from src.market.universe_import import import_universe
-from src.market.valuation_inputs import (
-    summarize_valuations,
-    valuation_inputs_for_latest_run,
-)
 from src.storage.engine import build_engine, build_session_factory
-from src.storage.models import ScreeningRun
 from src.storage.prices_schema import ensure_prices_schema
 from src.storage.promotion import (
     PromotionTargetError,
@@ -121,15 +104,6 @@ from src.storage.promotion import (
     lock_path_for_db,
     lock_path_for_promotion,
 )
-from src.storage.score_adoptions_repo import AdoptionRow, replace_adoptions
-from src.storage.screening_runs_repo import (
-    mark_failed,
-    mark_validated,
-    publish,
-    start_run,
-)
-from src.storage.screening_scores_repo import record_price_basis, replace_scores
-from src.storage.securities_repo import EligibleSecurity, list_eligible_securities
 
 logger = logging.getLogger(__name__)
 
@@ -143,11 +117,6 @@ _MAX_PER_SECOND = 8
 _PRICES_PER_MINUTE = 8
 # sec-daily が 1 回に処理する平日の既定（P3 判断 22。手動の起動では 30 まで増やす）
 _SEC_DAILY_MAX_DAYS = 10
-# 株価なしの採点で価格 run の代わりに使うスナップショットの「理由」（`scores --without-prices`）
-_UNPRICED_REASON = "株価なしの採点"
-# スコアの計算規則の版。run へ記録し、あとで「どの規則で出した値か」を辿る
-# （軸スコアの丸め前の値は保存しないので、再現はこの版と as_of からの再計算で行う）
-_RULE_VERSION = "3b-5"
 # このファイルは <repo>/src/market/cli.py にあるので、3つ上がリポジトリのルート。
 # ⚠ **キャッシュの置き場にだけ使う。ロックには使わない。**
 # worktree ごとに別のロックになり、主 worktree のバッチと排他できなくなる
@@ -157,10 +126,15 @@ _SEC_CACHE_DIR = _REPO_ROOT / "data" / "private" / "sec_cache"
 _FSDS_CACHE_DIR = _REPO_ROOT / "data" / "private" / "fsds_cache"
 
 # 名乗りを要求するのは SEC を叩くコマンドだけ。
-# ⚠ `!= "scores"` で書くと、コマンドが増えるたびに「ネットワークを
+# ⚠ 「このコマンド以外は全部」の形で書くと、コマンドが増えるたびに「ネットワークを
 # 使わないのに名乗りを求める」側へ倒れる（fsds-quarantine / fsds-approve は
 # ローカルのファイルしか触らない）。
-_NETWORK_COMMANDS = frozenset({"universe", "submissions", "fsds-fetch", "shares", "sec-daily"})
+_NETWORK_COMMANDS = frozenset(
+    {"universe", "submissions", "fsds-fetch", "shares", "sec-daily", "analysis-fill"}
+)
+
+# analysis-fill が予算で止まったときの終了コード（`remaining` が 1 以上。作り直し② A 部 Task 3）
+_EXIT_BUDGET_STOP = 3
 
 # FSDS 系のコマンド。`main()` の DB セッションを開かない。
 # ⚠ `fsds-import` は DB を触るが、昇格先と作業用コピーを自分で開く
@@ -350,7 +324,7 @@ def _quarter(text: str) -> Quarter:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """常に終了コードを返す。0=成功 / 1=失敗・部分失敗。
+    """常に終了コードを返す。0=成功 / 1=失敗・部分失敗 / 3=analysis-fill が予算で止まった（続きがある）。
 
     取得・解析の失敗（FetchError・各 FormatError）もここで受け止める。
     素の例外を出すと traceback だけが出て、何が起きたか読めない。
@@ -361,7 +335,6 @@ def main(argv: list[str] | None = None) -> int:
         choices=(
             "universe",
             "submissions",
-            "scores",
             "fsds-fetch",
             "fsds-quarantine",
             "fsds-approve",
@@ -370,11 +343,10 @@ def main(argv: list[str] | None = None) -> int:
             "fsds-release-check",
             "prices",
             "shares",
-            "technicals",
-            "valuations",
-            "rotation",
-            "score-overlay",
+            "candidates",
             "sec-daily",
+            "analysis-fill",
+            "materials",
         ),
     )
     parser.add_argument(
@@ -484,33 +456,22 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
-        "--without-prices",
-        action="store_true",
-        help="scores が株価を使わずに採点する（公開用の「株価なしの採点」。価格の 2 軸は欠ける）",
-    )
-    parser.add_argument(
         "--out",
         type=Path,
         default=None,
-        help="score-overlay が上書きの一覧と本体を書くフォルダ",
+        help="candidates が候補の一式と一覧を書くフォルダ",
     )
     parser.add_argument(
         "--base-manifest",
         type=Path,
         default=None,
-        help="score-overlay が照合する公開データの manifest.json（data_id と base_rows_sha256）",
+        help="candidates が一式に記録する、公開データの manifest.json（data_id）",
     )
     parser.add_argument(
         "--previous",
         type=Path,
         default=None,
-        help="score-overlay が前の版を引き継ぐ、今の置き場③の写しのフォルダ",
-    )
-    parser.add_argument(
-        "--published-manifest",
-        type=Path,
-        default=None,
-        help="score-overlay が残す版を決める、置き場①でいま配っている data/manifest.json",
+        help="candidates が guides.json を引き継ぐ、今の置き場③の写しのフォルダ",
     )
     parser.add_argument(
         "--through",
@@ -522,7 +483,7 @@ def main(argv: list[str] | None = None) -> int:
         "--max-days",
         type=_positive_int,
         default=_SEC_DAILY_MAX_DAYS,
-        help=f"sec-daily が 1 回に処理する平日の上限（既定 {_SEC_DAILY_MAX_DAYS}。祝日も数える）",
+        help=f"sec-daily が 1 回に処理する営業日の上限（既定 {_SEC_DAILY_MAX_DAYS}。土日と EDGAR の休みの日は数えない）",
     )
     parser.add_argument(
         "--fill-shares",
@@ -538,6 +499,21 @@ def main(argv: list[str] | None = None) -> int:
             "過ぎたら新しい会社に手を付けずに止まり、次の回で続きから取る"
         ),
     )
+    parser.add_argument(
+        "--budget-seconds",
+        type=_positive_seconds,
+        default=None,
+        help=(
+            "analysis-fill が会社を埋める時間の上限（秒。必須）。過ぎたら新しい会社に手を付けずに止まり、"
+            "終了コード 3。次の回で続きから埋める"
+        ),
+    )
+    parser.add_argument(
+        "--ciks-file",
+        type=Path,
+        default=None,
+        help="analysis-fill の対象を絞る、1 行 1 CIK のファイル（適格で ETF でない会社だけが対象のまま）",
+    )
     args = parser.parse_args(argv)
     if args.fill_shares_budget_seconds is not None and not args.fill_shares:
         parser.error("--fill-shares-budget-seconds は --fill-shares と一緒に指定してください")
@@ -548,7 +524,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "fsds-release-check":
         return _run_fsds_release_check(git=SubprocessGit(), env=os.environ)
 
-    # ⚠ `scores` は保存済みの財務データだけを読み、HTTP を一度も踏まない。
     # ネットワークを使わないコマンドに SEC_USER_AGENT を要求しないため、
     # 取得系のコマンドのときだけ user_agent を求める。
     user_agent = ""
@@ -559,6 +534,19 @@ def main(argv: list[str] | None = None) -> int:
             print(exc.message, file=sys.stderr)
             return 1
 
+    # analysis-fill の引数は、ロックと DB を開く前に確かめる（値は出さない）
+    analysis_ciks: list[int] | None = None
+    if args.command == "analysis-fill":
+        if args.budget_seconds is None:
+            print("analysis-fill には --budget-seconds が要ります", file=sys.stderr)
+            return 1
+        if args.ciks_file is not None:
+            try:
+                analysis_ciks = _read_ciks_file(args.ciks_file)
+            except ValueError as exc:
+                print(f"--ciks-file を読めません: {exc}", file=sys.stderr)
+                return 1
+
     limiter = RateLimiter(_MAX_PER_SECOND)
     engine = build_engine()
     # prices.db は取り直せるキャッシュで alembic の鎖を持たない。表が無ければ作る（版が違えば作り直す）
@@ -567,36 +555,20 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         with run_lock(_lock_path()):
-            if args.command == "scores":
-                # HTTP クライアントを開かずに済ませる（fetch を使わないため）。
-                with factory() as session:
-                    return _run_scores(
-                        session,
-                        as_of=datetime.now(UTC).replace(tzinfo=None),
-                        with_prices=not args.without_prices,
-                    )
-            if args.command == "score-overlay":
+            if args.command == "candidates":
                 # ⚠ 読むだけ（DB には書かない）。HTTP も使わない
                 if args.out is None or args.base_manifest is None:
                     print(
-                        "score-overlay には --out と --base-manifest の両方が要ります",
+                        "candidates には --out と --base-manifest の両方が要ります",
                         file=sys.stderr,
                     )
                     return 1
                 with factory() as session:
-                    return _run_score_overlay(session, args)
-            if args.command == "technicals":
-                # ⚠ 価格 run を読むだけ。HTTP も書き込みもしない（3c-3 計画 T2）
+                    return _run_candidates(session, args)
+            if args.command == "materials":
+                # HTTP は使わない（保存済みのデータから作る）
                 with factory() as session:
-                    return _run_technicals(session)
-            if args.command == "valuations":
-                # ⚠ 読むだけ。HTTP も書き込みもしない（3c-4 計画 V2）
-                with factory() as session:
-                    return _run_valuations(session)
-            if args.command == "rotation":
-                # ⚠ 判定履歴を書くのは CLI だけ（G4）。HTTP は使わない
-                with factory() as session:
-                    return _run_rotation(session)
+                    return _run_materials(session)
             # ⚠ fsds 系は DB セッションを開かない（キャッシュのファイルだけを触る）。
             # ロックは取る（_lock_path の docstring のとおり、DB の保護だけでなく
             # SEC のレート制限の保護も担うため）。
@@ -625,7 +597,11 @@ def main(argv: list[str] | None = None) -> int:
                         return _run_shares(session, fetch)
                     if args.command == "sec-daily":
                         return _run_sec_daily(session, fetch, args)
-                    # 残る取得系は submissions だけ（shares・sec-daily は上で分岐済み。
+                    if args.command == "analysis-fill":
+                        return _run_analysis_fill(
+                            session, fetch, budget_seconds=args.budget_seconds, ciks=analysis_ciks
+                        )
+                    # 残る取得系は submissions だけ（shares・sec-daily・analysis-fill は上で分岐済み。
                     # argparse の choices が保証する）
                     return _run_submissions(
                         session, fetch, args.max_age_days, args.submissions_since
@@ -654,8 +630,6 @@ def main(argv: list[str] | None = None) -> int:
         # ここで受けないと traceback だけが出て、この関数の契約
         # 「常に終了コードを返す・素の例外を外へ出さない」から外れる。
         #
-        # ⚠ scores はここへ来ない（_run_scores の except Exception が先に受け、
-        #   finally で run を閉じる）。取得系は run を持たないので孤立 run も出ない。
         # ⚠ ロックは run_lock の finally が解放済み。ここで消す必要はない。
         # ⚠ FileExistsError は run_lock が AlreadyRunningError へ変換するので、
         #   上の except が先に受ける（二重起動の案内文が潰れない）。
@@ -755,98 +729,78 @@ def _run_sec_daily(
     return 0
 
 
-def _run_technicals(session: Session) -> int:
-    """テクニカル指標の原値を数える（Phase 3c-3 Task 3）。
-
-    件数だけを出し、実データの値は出さない（値を見るのは tools/show_technicals.py）。
-    価格 run が無い・完了していない・SPY が無いときは案内して 1。
-    """
+def _read_ciks_file(path: Path) -> list[int]:
+    """1 行 1 CIK のファイルを読む（空行と前後の空白は許す）。形が違えば、行番号だけを入れた `ValueError`（値は入れない）。"""
     try:
-        summary = summarize(technical_inputs_for_latest_run(session))
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-    unavailable_total = sum(summary.unavailable.values())
-    print(
-        f"テクニカル指標: 価格 run {summary.price_run_id}・評価日 {summary.evaluation_date}・"
-        f"対象 {summary.targets}・全項目 {summary.complete}・一部欠け {summary.partial}・"
-        f"算出なし {unavailable_total}"
+        text = path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        raise ValueError("ファイルを開けない、または UTF-8 で読めない") from None
+    ciks: list[int] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        item = line.strip()
+        if not item:
+            continue
+        # 1 行 1 CIK の正の整数だけ（桁が長すぎる値も範囲の外として止める）
+        if not (item.isascii() and item.isdigit()) or len(item) > 10 or int(item) < 1:
+            raise ValueError(f"{number} 行目が CIK（正の整数）でない")
+        ciks.append(int(item))
+    return ciks
+
+
+def _run_analysis_fill(
+    session: Session,
+    fetch: Callable[[str], str],
+    *,
+    budget_seconds: float,
+    ciks: list[int] | None,
+) -> int:
+    """分析の材料を会社ごとに埋める（作り直し② A 部 Task 3）。
+
+    出力は `FillSummary` の 8 つの数だけ（銘柄・値・URL は出さない）。終了コードは、全部埋め終えたら 0・
+    予算で止まった（`remaining` が 1 以上）なら 3。取得・解析の失敗は会社ごとの記録に残るので、ここでは数だけ出す。
+    """
+    summary = fill_analysis(
+        session,
+        fetch=fetch,
+        now=lambda: datetime.now(UTC).replace(tzinfo=None),
+        budget_seconds=budget_seconds,
+        ciks=ciks,
     )
-    if summary.unavailable:
-        detail = "・".join(f"{reason} {n}" for reason, n in sorted(summary.unavailable.items()))
-        print(f"  算出なしの内訳: {detail}")
-    if summary.missing_by_field:
-        detail = "・".join(f"{name} {n}" for name, n in summary.missing_by_field.items())
-        print(f"  欠けた項目: {detail}")
-    return 0
-
-
-def _run_valuations(session: Session) -> int:
-    """バリュエーション指標の原値を数える（Phase 3c-4 Task 3）。
-
-    件数だけを出し、実データの値は出さない（値を見るのは tools/show_valuations.py）。
-    """
-    try:
-        summary = summarize_valuations(valuation_inputs_for_latest_run(session))
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
     print(
-        f"バリュエーション: 価格 run {summary.price_run_id}・評価日 {summary.evaluation_date}・"
-        f"対象 {summary.targets}・算出 {summary.computed}・"
-        f"算出なし {sum(summary.unavailable.values())}"
+        f"done={summary.done} not_found={summary.not_found} failed={summary.failed} "
+        f"gave_up={summary.gave_up} remaining={summary.remaining} rows={summary.rows} "
+        f"items_filled={summary.items_filled} documents_filled={summary.documents_filled}"
     )
-    if summary.unavailable:
-        detail = "・".join(f"{r} {n}" for r, n in sorted(summary.unavailable.items()))
-        print(f"  算出なしの内訳: {detail}")
-    for name, states in summary.by_metric.items():
-        detail = "・".join(f"{s} {n}" for s, n in sorted(states.items()))
-        print(f"  {name}: {detail}")
-    return 0
+    return _EXIT_BUDGET_STOP if summary.remaining else 0
 
 
-def _run_rotation(session: Session) -> int:
-    """乗換戦略の保有を判定し、判定履歴 `rotation_snapshots` へ保存する（Phase 3c-6 Task 8）。
+def _run_materials(session: Session) -> int:
+    """会社ごとの材料 `company_materials` を作り直す（作り直し② B 部 Task 1）。
 
-    件数だけを出し、実データの数値は出さない。書くのはこのコマンドだけ（G4）。
-    価格 run が無い・完了していないときは案内して 1。
+    出力は 3 つの数だけ。作れなかった会社が全体の 1% を超えたら 1。
+    """
+    summary = refresh_company_materials(session, now=datetime.now(UTC).replace(tzinfo=None))
+    print(f"built={summary.built} skipped={summary.skipped} failed={summary.failed}")
+    total = summary.built + summary.skipped + summary.failed
+    return 1 if summary.failed * 100 > total else 0
+
+
+def _run_candidates(session: Session, args: argparse.Namespace) -> int:
+    """次に買う候補の一式を作る（作り直し② C 部 Task 5）。読むだけで、DB には書かない。
+
+    件数と日付だけを出し、株価・候補の中身は出さない。
     """
     try:
-        summary = evaluate_rotation_holdings(session)
-    except ValueError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-    print(
-        f"Rotation 判定: 価格 run {summary.price_run_id}・評価日 {summary.evaluation_date}・"
-        f"保存 {summary.saved}"
-    )
-    print(f"  保留 {summary.held}・最新日の置き換え {summary.replaced}")
-    if summary.skipped:
-        detail = "・".join(f"{reason} {n}" for reason, n in sorted(summary.skipped.items()))
-        print(f"  対象外の内訳: {detail}")
-    if summary.states:
-        detail = "・".join(f"{state} {n}" for state, n in sorted(summary.states.items()))
-        print(f"  状態名の内訳: {detail}")
-    return 0
-
-
-def _run_score_overlay(session: Session, args: argparse.Namespace) -> int:
-    """株価つきの採点との差分（上書き）を作る（P3 Task 3）。読むだけで、DB には書かない。
-
-    件数と日付だけを出し、点数・株価の値は出さない。
-    """
-    try:
-        return run_score_overlay(
+        return run_candidates(
             session,
             out_dir=args.out,
             base_manifest=args.base_manifest,
             previous_dir=args.previous,
-            published_manifest=args.published_manifest,
             now=datetime.now(UTC).replace(tzinfo=None),
         )
-    except (OverlayError, SQLAlchemyError) as exc:
-        logger.warning("上書きを作れませんでした", exc_info=True)
-        print(f"上書きを作れませんでした: {exc}", file=sys.stderr)
+    except SQLAlchemyError as exc:
+        logger.warning("候補の一式を作れませんでした", exc_info=True)
+        print(f"候補の一式を作れませんでした: {exc}", file=sys.stderr)
         return 1
 
 
@@ -1335,270 +1289,6 @@ def _run_submissions(
         return 1
     if empty:
         return 1
-    return 0
-
-
-def _close_failed(session: Session, run_id: int, *, note: str) -> bool:
-    """開いたままの run を failed で閉じる。閉じられたかを返す。
-
-    ⚠ 途中まで書いた分を rollback してから閉じる。壊れたままの session で
-    commit すると、失敗した工程の書き込みが一緒に確定しかねない。
-    ⚠ **mark_failed 自体が失敗することもある**（DB が壊れている等）。
-    ここで例外を出すと CLI が traceback で終わるので、ログに残して False を返す。
-    """
-    try:
-        session.rollback()
-        mark_failed(session, run_id, note=note)
-    except Exception:
-        # ⚠ **例外型を数えない。** (SQLAlchemyError, ValueError) だけを見ていると、
-        # 想定していない型で落ちたときに「閉じ損ねが黙る」。閉じられたかどうかを
-        # 戻り値で返すのがこの関数の契約なので、型に関わらずここで受け止める
-        logger.warning("run %d を failed で閉じられません", run_id, exc_info=True)
-        return False
-    return True
-
-
-def _ensure_run_closed(session: Session, run_id: int) -> None:
-    """開いたままの run を failed で閉じる、最後の後始末。
-
-    ⚠ **例外型ごとに捕捉を足す直し方をやめるための受け皿。** 計算の途中が
-    どんな例外で抜けても（Exception では捕まえない KeyboardInterrupt を含む）、
-    running / validated のまま残った run をここで閉じる。
-    ⚠ 既に failed / published なら何もしない。各経路の `_close_failed` が
-    note を書いて閉じたあとは、ここは no-op になる（文言を上書きしない）。
-    ⚠ **ここから例外を外へ出さない。** 後始末の失敗で元の例外を置き換えると、
-    本当の原因が消える。
-    """
-    try:
-        # 壊れたままの session では状態も読めないので、先に巻き戻す
-        session.rollback()
-        status = session.execute(
-            select(ScreeningRun.status).where(ScreeningRun.id == run_id)
-        ).scalar_one_or_none()
-        if status not in ("running", "validated"):
-            return
-        mark_failed(session, run_id, note="想定外の例外で中断した")
-    except Exception:
-        logger.warning("run %d を failed で閉じられません", run_id, exc_info=True)
-        print(
-            f"run {run_id} を failed で閉じられませんでした。"
-            "次の実行の前に状態を確認してください",
-            file=sys.stderr,
-        )
-
-
-def _unpriced_snapshot() -> PriceMetricSnapshot:
-    """株価なしの採点（`scores --without-prices`）の入力。価格 run を読まず、株価の指標は全部欠ける。"""
-    return PriceMetricSnapshot(
-        price_run_id=None,
-        evaluation_date=None,
-        by_security={},
-        missing_reason=_UNPRICED_REASON,
-    )
-
-
-def _run_scores(
-    session: Session,
-    *,
-    as_of: datetime,
-    with_prices: bool = True,
-) -> int:
-    """保存済みの財務データからスコアを計算し、公開する。
-
-    `with_prices=False` なら価格 run を読まず（`load_price_metrics` を呼ばず）、株価由来の指標を
-    すべて欠けた状態で採点する（公開の置き場に出す「株価なしの採点」。P3 判断 3。run の
-    `price_run_id`・`price_as_of` は空のまま）。
-
-    ⚠ 母集団全体を1回で計算する（Percentile が母集団に依存するため。設計 5-2章）。
-    ⚠ **1銘柄でも失敗したら公開しない。** スコアは相対評価を含むので、
-    除外された1銘柄が成功した全銘柄の順位と点数を変える（＝母集団全体の誤計算）。
-    失敗した銘柄はログに残し、run は failed で閉じて旧公開 run を維持する。
-    """
-    try:
-        securities = list_eligible_securities(session)
-    except SQLAlchemyError as exc:
-        # ⚠ run はまだ無いので閉じる対象も無い。守るのは「素の例外を外へ
-        # 出さない」だけ（main の契約。常に終了コードを返す）
-        logger.warning("適格銘柄を読み出せませんでした", exc_info=True)
-        print(f"適格銘柄を読み出せませんでした: {exc}", file=sys.stderr)
-        return 1
-    if not securities:
-        print("適格銘柄がありません", file=sys.stderr)
-        return 1
-
-    try:
-        run_id = start_run(session, as_of=as_of, rule_version=_RULE_VERSION)
-    except SQLAlchemyError as exc:
-        # ⚠ run が作られていないので _close_failed は呼べない（閉じる id が無い）
-        logger.warning("run を開始できませんでした", exc_info=True)
-        print(f"run を開始できませんでした: {exc}", file=sys.stderr)
-        return 1
-
-    try:
-        return _score_and_publish(
-            session,
-            run_id,
-            securities,
-            as_of=as_of,
-            with_prices=with_prices,
-        )
-    except Exception as exc:
-        # ⚠ **例外型ごとに捕捉を足す直し方はしない。** 型を1つ足すたびに、
-        # 拾い漏れた例外で run が開いたまま残る経路が復活してきた
-        # （concept_fetch の path.stat() が出す OSError で5回目）。
-        # ここを最終境界にして、想定外の例外でも終了コードを返す
-        # （main の契約: 素の例外を外へ出さず、常に終了コードを返す）
-        logger.warning("スコアの計算が想定外の例外で中断しました", exc_info=True)
-        print(f"スコアの計算が中断しました: {exc}", file=sys.stderr)
-        return 1
-    finally:
-        # ⚠ except より外側で効く。Exception では捕まえない中断
-        # （KeyboardInterrupt 等）でも、開いたままの run をここで閉じる
-        _ensure_run_closed(session, run_id)
-
-
-def _score_and_publish(
-    session: Session,
-    run_id: int,
-    securities: tuple[EligibleSecurity, ...],
-    *,
-    as_of: datetime,
-    with_prices: bool = True,
-) -> int:
-    """開いている run に対して、計算・保存・公開を行う本体。
-
-    ⚠ ここを抜けたときに run が開いたままにならないことは、呼び元
-    `_run_scores` の `finally`（`_ensure_run_closed`）が保証する。
-    各経路の `_close_failed` は note を残すために引き続きここで呼ぶ。
-    """
-    prepared: list[PreparedSecurity] = []
-    failed: list[int] = []
-    try:
-        # F5・F8: 最新の価格 run から株価由来8指標を1回だけ組み、run へ記録する。
-        # 価格 run が無い・未完了でも `load_price_metrics` は例外を外へ出さない
-        # （`price_run_id=None` を返す。スコア run 自体は止めない）
-        price_snapshot = load_price_metrics(session) if with_prices else _unpriced_snapshot()
-        record_price_basis(
-            session,
-            run_id,
-            price_run_id=price_snapshot.price_run_id,
-            price_as_of=price_snapshot.evaluation_date,
-        )
-        for i, security in enumerate(securities, start=1):
-            try:
-                prepared.append(
-                    prepare_one(
-                        session,
-                        security,
-                        as_of=as_of,
-                        price_metrics=price_snapshot.metrics_for(
-                            security.security_id
-                        ),
-                        rotation_trend_break=price_snapshot.trend_break_for(
-                            security.security_id
-                        ),
-                    )
-                )
-            except ValueError:
-                # ⚠ 取れなかったデータは例外ではなく NotAcquired / Missing として
-                # **戻り値で**返る（src/scoring/ の Provider 契約。AcquisitionError は
-                # 例外ではなく Enum）。HTTP も踏まないので FetchError も来ない。
-                # ここへ来るのは src/scoring/ の契約検査＝その銘柄のデータの
-                # 食い違いだけ。途中で止めずに全件ぶんの失敗を集めてから閉じる
-                # （どの銘柄が悪いのかを1回の実行でまとめて出すため）
-                logger.warning(
-                    "スコアを計算できません: cik=%d", security.cik, exc_info=True
-                )
-                failed.append(security.cik)
-            if i % 500 == 0:
-                print(f"  {i}/{len(securities)} 件処理", file=sys.stderr)
-    except SQLAlchemyError as exc:
-        # ⚠ DB 障害は「1銘柄の失敗」ではなく実行全体の問題（ロック・接続断）。
-        # 1銘柄だけ飛ばして続けても残りが同じ理由で落ちるだけなので、
-        # ループごと抜けて run を閉じる（旧公開 run はそのまま残る）
-        logger.warning("財務データを読み出せませんでした", exc_info=True)
-        print(f"財務データを読み出せませんでした: {exc}", file=sys.stderr)
-        note = f"財務データの読み出しに失敗: {exc}"
-        if not _close_failed(session, run_id, note=note):
-            print(
-                f"run {run_id} を failed で閉じられませんでした。"
-                "次の実行の前に状態を確認してください",
-                file=sys.stderr,
-            )
-        return 1
-
-    if not prepared:
-        _close_failed(session, run_id, note="1銘柄も計算できなかった")
-        print("1銘柄も計算できませんでした", file=sys.stderr)
-        return 1
-
-    if failed:
-        # ⚠ 欠けた銘柄を除いて計算すると、残った銘柄の Percentile まで変わる。
-        # 一部だけ正しい結果を「完成版」として公開しないため、行も書かずに
-        # run を閉じる。旧公開 run はそのまま残る
-        note = f"{len(failed)}銘柄の計算に失敗した"
-        _close_failed(session, run_id, note=note)
-        print(
-            f"計算できなかった銘柄: {len(failed)} 件。"
-            "母集団が欠けると順位が変わるので公開しませんでした",
-            file=sys.stderr,
-        )
-        return 1
-
-    try:
-        rows = to_score_rows(score_population(prepared))
-    except ValueError as exc:
-        # ⚠ 母集団の相対評価で上がる食い違い（同じ cik で入力が違う等。
-        # population.py）。**握りつぶさない。** 一部だけ正しい結果を公開すると
-        # 画面が黙って誤った順位を出すので、run を失敗として閉じる
-        logger.warning("母集団の相対評価に失敗しました", exc_info=True)
-        _close_failed(session, run_id, note=f"相対評価に失敗: {exc}")
-        print(f"スコアを計算できませんでした: {exc}", file=sys.stderr)
-        return 1
-
-    # commit は replace_scores・各状態遷移（リポジトリ層）が行う。ここでは呼ばない
-    try:
-        written = replace_scores(session, run_id, rows)
-        adoption_rows: list[AdoptionRow] = [
-            adoption for p in prepared for adoption in p.adoptions
-        ]
-        adoptions_written = replace_adoptions(session, run_id, adoption_rows)
-        mark_validated(session, run_id)
-        publish(session, run_id)
-    except (SQLAlchemyError, ValueError) as exc:
-        # ⚠ ここは4工程を続けて走らせるので、どこで落ちたかによって run が
-        # running のまま／validated のまま残る。開いたままの run は次回の実行が
-        # 状態を判断できなくなるので、必ず failed で閉じる（旧公開 run は残る）。
-        # ⚠ 素の例外を外へ出さない（main の契約。常に終了コードを返す）
-        logger.warning("スコアの保存・公開に失敗しました", exc_info=True)
-        print(f"スコアを保存・公開できませんでした: {exc}", file=sys.stderr)
-        if not _close_failed(session, run_id, note=f"保存・公開に失敗: {exc}"):
-            print(
-                f"run {run_id} を failed で閉じられませんでした。"
-                "次の実行の前に状態を確認してください",
-                file=sys.stderr,
-            )
-        return 1
-    print(
-        f"スコアを {written} 件保存し（由来 {adoptions_written} 件）、"
-        f"run {run_id} を公開しました"
-    )
-    rotation_count = sum(
-        1 for r in rows if r.score_kind == "rotation" and r.final is not None
-    )
-    multibagger_count = sum(
-        1 for r in rows if r.score_kind == "multibagger" and r.final is not None
-    )
-    if price_snapshot.price_run_id is not None:
-        print(
-            f"Rotation 算出 {rotation_count}・Multibagger 算出 {multibagger_count}・"
-            f"価格 run {price_snapshot.price_run_id}"
-            f"（評価日 {price_snapshot.evaluation_date}）"
-        )
-    else:
-        print(
-            f"Rotation / Multibagger: 価格 run なし（{price_snapshot.missing_reason}）"
-        )
     return 0
 
 

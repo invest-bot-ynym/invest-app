@@ -1,86 +1,82 @@
-"""保有一覧（`/holdings`）・銘柄詳細（`/holdings/{ticker}`）・次回決算日の入力。"""
+"""保有一覧（`/holdings`）・銘柄詳細（`/holdings/{ticker}`。持っていない銘柄を含む）・次回決算日の入力。"""
 
-import json
-from datetime import UTC, date, datetime
-from fractions import Fraction
+from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from src.charts.period import ChartPeriod, parse_period
-from src.domain.types import (
-    Classification,
-    InstrumentStatus,
-    SatelliteStrategy,
-    SecurityKind,
-)
-from src.market.chart_series import price_series_for_snapshot
+from src.ai.facts import is_etf
+from src.analysis.segments import Segment
+from src.charts.period import parse_period
+from src.domain.types import InstrumentStatus, SecurityKind
+from src.market.candidate_list import load_candidate
+from src.market.chart_series import price_series_through
 from src.market.financial_trends import load_financial_trends
-from src.market.rotation_run import held_since
+from src.market.holding_materials import (
+    load_company_report,
+    load_holding_materials,
+    load_public_materials,
+)
+from src.market.thesis_inputs import numbers_of
+from src.market.us_market_calendar import expected_bar_date
+from src.market.us_market_time import to_new_york
 from src.routes.common import _instrument_by_ticker, templates
-from src.samples.scenarios import DEFAULT_SCENARIO, get_holdings_scenario, get_scenario
-from src.storage.ai_opinions_source import load_ai_opinions
+from src.samples.scenarios import get_holdings_scenario
+from src.storage import positions_repo, signals_repo, theses_repo
+from src.storage.ai_readings_source import load_ai_readings
+from src.storage.analysis_repo import answered_holdings
+from src.storage.ask_scenes import asked_events
 from src.storage.deps import get_db_session
 from src.storage.earnings_dates_repo import add_earnings_date, latest_earnings_date
-from src.storage.instruments_repo import StoredInstrument
-from src.storage.models import RotationSnapshot
+from src.storage.instruments_repo import StoredInstrument, list_instruments
 from src.storage.portfolio import build_portfolio_snapshot
-from src.storage.rotation_snapshots_repo import latest_snapshot, previous_snapshot
-from src.storage.screening_scores_repo import list_published_scores, score_history
 from src.storage.securities_repo import cik_for_symbol
-from src.view.data_status import quarantine_notice
+from src.storage.settings_repo import load_settings
+from src.view.candidate_detail import build_candidate_detail
+from src.view.data_status import current_data_status, quarantine_notice
+from src.view.earnings_form import build_earnings_form
 from src.view.financial_trends import FinancialTrendsView, build_financial_trends
-from src.view.holding_general import build_general_detail
+from src.view.holding_detail import DetailView, build_detail, build_detail_chart
 from src.view.holdings import build_holdings
-from src.view.home import build_home
-from src.view.rotation_charts import RotationChartsView, build_rotation_charts
-from src.view.rotation_detail import build_rotation_detail
+from src.view.nav import build_nav
 
 router = APIRouter()
 
 
-def _rotation_holding_instrument(
-    session: Session, ticker: str
-) -> StoredInstrument | None:
-    """区分 SATELLITE・戦略 ROTATION・状態 HOLDING の銘柄だけ返す（それ以外・未登録は None）。
-
-    `/holdings/{ticker}` の GET・POST（決算日入力）で対象を揃えるための共通判定。
-    """
-    instrument = _instrument_by_ticker(session, ticker)
-    if (
-        instrument is not None
-        and instrument.classification is Classification.SATELLITE
-        and instrument.strategy is SatelliteStrategy.ROTATION
+def _is_rotation_holding(instrument: StoredInstrument) -> bool:
+    """枠が rotation・状態 HOLDING か（決算日の入力の対象）。"""
+    return (
+        instrument.segment is Segment.ROTATION
         and instrument.status is InstrumentStatus.HOLDING
-    ):
-        return instrument
-    return None
+    )
 
 
-def _quarantine_text(session: Session, instrument: StoredInstrument) -> str | None:
+def _quarantine_text(session: Session, ticker: str, *, is_etf: bool) -> str | None:
     """その銘柄の最新の決算が検疫中のときの知らせ（ブラウザの中で、公開データがあるときだけ。P3 Task 10）。"""
-    if instrument.kind is SecurityKind.ETF:
+    if is_etf:
         return None
     try:
-        return quarantine_notice(cik_for_symbol(session, instrument.ticker))
+        return quarantine_notice(cik_for_symbol(session, ticker))
     except SQLAlchemyError:
         session.rollback()
         return None
 
 
-def _financial_trends_view(
-    session: Session, instrument: StoredInstrument
-) -> FinancialTrendsView:
+def _holding_quarantine_text(session: Session, instrument: StoredInstrument) -> str | None:
+    return _quarantine_text(session, instrument.ticker, is_etf=instrument.kind is SecurityKind.ETF)
+
+
+def _financial_trends_view(session: Session, ticker: str, *, is_etf: bool) -> FinancialTrendsView:
     """業績推移の表示モデル（計画 Task 5）。ETF には出さない（Global Constraints）。
 
     `as_of` は表示した時点（両画面で同じ規則。設計 5章）。cik が引けない・財務
     データが無いときも build_financial_trends が「? データ不足」を返す。
     """
-    if instrument.kind is SecurityKind.ETF:
+    if is_etf:
         return build_financial_trends(None, is_etf=True)
-    cik = cik_for_symbol(session, instrument.ticker)
+    cik = cik_for_symbol(session, ticker)
     if cik is None:
         return build_financial_trends(None, is_etf=False)
     trends = load_financial_trends(
@@ -89,59 +85,173 @@ def _financial_trends_view(
     return build_financial_trends(trends, is_etf=False)
 
 
-def _rotation_valuation_score(session: Session, ticker: str) -> int | None:
-    """公開中の ROTATION スコアの Valuation（設計 R5「自動で出せるもの…Valuation」）。
+def _sec_through() -> date | None:
+    """公開データの取り込みの済んだ日（データの状態の画面と同じ出どころ）。分からなければ None。"""
+    status = current_data_status()
+    if status is None:
+        return None
+    try:
+        return date.fromisoformat(status.sec_date_text)
+    except ValueError:
+        return None
 
-    公開 run が無い・対象銘柄の行が無い・Valuation が未算出なら None
-    （画面側は「?」のまま。欠損を「問題なし」と読ませない）。
-    """
-    for row in list_published_scores(session, score_kind=SatelliteStrategy.ROTATION.value):
-        if row.symbol == ticker:
-            return row.axis_scores.get("valuation")
-    return None
 
-
-def _rotation_charts(
+def _detail_view(
     session: Session,
     instrument: StoredInstrument,
-    snapshot: RotationSnapshot,
-    period: ChartPeriod,
-) -> RotationChartsView:
-    """判定の根拠節に出すチャート一式（計画 Task 5）。`snapshot` は必須（None のときは呼ばない）。
+    *,
+    period: str | None = None,
+    earnings_error: str | None = None,
+) -> DetailView:
+    """銘柄詳細の表示モデル。決算日の入力は乗換戦略の保有だけ。"""
+    now = datetime.now(UTC)
+    snapshot = build_portfolio_snapshot(session, now=now)
+    holding = next(h for h in snapshot.holdings if h.instrument_id == instrument.id)
+    assert holding.signals is not None  # DB の snapshot の保有は必ず持つ
+    expected_day = expected_bar_date(now)
 
-    価格は表示中の判定が使った価格 run（H2）。起点日は判定の evidence から読む
-    （ISO 文字列として読めなければ None。チャートの組み立てで出た例外は握りつぶさない）。
-    """
-    bars = price_series_for_snapshot(
-        session,
-        symbol=snapshot.symbol,
-        evaluation_date=snapshot.evaluation_date,
+    earnings_date = None
+    earnings_form = None
+    if _is_rotation_holding(instrument):
+        earnings_date = latest_earnings_date(session, instrument.id)
+        earnings_form = build_earnings_form(
+            instrument.ticker,
+            saved=earnings_date,
+            as_of=expected_day,
+            error=earnings_error,
+        )
+
+    row = signals_repo.latest_evaluation(session, instrument.id, instrument.run_no)
+    previous = None
+    if row is not None:
+        previous = signals_repo.evaluation_on_or_before(
+            session, instrument.id, instrument.run_no, row.trade_date - timedelta(days=1)
+        )
+    bars = None
+    if row is not None:
+        bars = price_series_through(session, symbol=instrument.ticker, through=row.trade_date)
+    thesis = None
+    public_row = None
+    if instrument.segment is not Segment.CORE:
+        thesis = theses_repo.current_thesis(
+            session, instrument.id, theses_repo.thesis_position(instrument)
+        )
+    has_candidate_thesis = (
+        thesis is None
+        and instrument.segment is Segment.ROTATION
+        and theses_repo.current_thesis(session, instrument.id, 0) is not None
     )
-    history = score_history(
-        session, symbol=instrument.ticker, score_kind=SatelliteStrategy.ROTATION.value
+    if thesis is not None and instrument.segment is Segment.MULTIBAGGER:
+        public_row = load_public_materials(session, instrument.ticker).row
+
+    change = positions_repo.latest_segment_change(
+        session, instrument.ticker, instrument.position_no
     )
-    evidence_raw = json.loads(snapshot.evidence)
-    evidence: dict[str, object] = evidence_raw if isinstance(evidence_raw, dict) else {}
-    start_raw = evidence.get("start_date")
-    start_date: date | None = None
-    if isinstance(start_raw, str):
-        try:
-            start_date = date.fromisoformat(start_raw)
-        except ValueError:
-            start_date = None
-    stop_price = (
-        Fraction(snapshot.stop_price_micros, 1_000_000)
-        if snapshot.stop_price_micros is not None
-        else None
+    undo_on = None
+    if change is not None and change.to_segment == instrument.segment.value:
+        undo_on = change.changed_on
+
+    return build_detail(
+        instrument,
+        holding,
+        settings=snapshot.settings,
+        expected_day=expected_day,
+        current_path="/holdings",
+        row=row,
+        previous=previous,
+        entry_micros=None
+        if row is None
+        else positions_repo.entry_value_on(session, instrument, row),
+        previous_entry_micros=None
+        if previous is None
+        else positions_repo.entry_value_on(session, instrument, previous),
+        events=signals_repo.events_for(session, instrument.id),
+        materials=load_holding_materials(session, instrument, holding.signals, now=now),
+        charts=build_detail_chart(
+            instrument,
+            holding,
+            row,
+            bars,
+            period=parse_period(period),
+            earnings_date=earnings_date,
+        ),
+        trends=_financial_trends_view(
+            session, instrument.ticker, is_etf=instrument.kind is SecurityKind.ETF
+        ),
+        ai_readings=load_ai_readings(session, instrument, is_etf=is_etf(session, instrument)),
+        earnings_form=earnings_form,
+        undo_changed_on=undo_on,
+        sec_through=_sec_through(),
+        thesis=thesis,
+        thesis_now=None if public_row is None else numbers_of(public_row),
+        thesis_period_end=None if public_row is None else public_row.basis_period_end,
+        has_candidate_thesis=has_candidate_thesis,
+        # 同じ画面の「AI の読み」に出すのは最新の 1 つだけなので、その本文に載っている合図だけを読みへつなぐ
+        asked_event_ids=asked_events(
+            answered_holdings(
+                session, instrument_id=instrument.id, position_no=instrument.position_no
+            )[:1],
+            holding.signals.open_events,
+        ),
     )
-    return build_rotation_charts(
-        ticker=instrument.ticker,
-        period=period,
-        bars=bars,
-        stop_price=stop_price,
-        start_date=start_date,
-        earnings_date=snapshot.earnings_date,
-        history=history,
+
+
+def today_new_york() -> date:
+    """米国東部の今日（候補の決算日と、見送った日の基準）。"""
+    return to_new_york(datetime.now(UTC).replace(tzinfo=None)).date()
+
+
+def candidate_page(
+    request: Request,
+    session: Session,
+    ticker: str,
+    *,
+    error: str | None = None,
+    status_code: int = 200,
+) -> HTMLResponse:
+    """持っていない銘柄の画面。銘柄の一覧にも登録にも無ければ 404 の画面。"""
+    risk_days = load_settings(session).earnings_risk_days
+    found = load_candidate(session, ticker, today=today_new_york(), risk_days=risk_days)
+    if found is None:
+        return templates.TemplateResponse(
+            request=request,
+            name="not_found.html",
+            context={
+                "view": {
+                    "nav": build_nav("/screening"),
+                    "message": "その銘柄はありません",
+                    "link": ("/screening", "候補の画面へ"),
+                }
+            },
+            status_code=404,
+        )
+    instrument = _instrument_by_ticker(session, ticker)
+    ai_readings = None
+    if instrument is not None and not found.is_etf:
+        ai_readings = load_ai_readings(session, instrument, is_etf=False)
+    view = build_candidate_detail(
+        found,
+        risk_days=risk_days,
+        instrument=instrument,
+        report=load_company_report(session, cik=found.cik, is_etf=found.is_etf),
+        trends=_financial_trends_view(session, ticker, is_etf=found.is_etf),
+        sec_through=_sec_through(),
+        ai_readings=ai_readings,
+        held_rotation=[
+            held.ticker
+            for held in list_instruments(session)
+            if _is_rotation_holding(held) and not is_etf(session, held)
+        ],
+        error=error,
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="candidate_detail.html",
+        context={
+            "view": view,
+            "quarantine_text": _quarantine_text(session, ticker, is_etf=found.is_etf),
+        },
+        status_code=status_code,
     )
 
 
@@ -182,85 +292,19 @@ def holdings(
 def holding_detail(
     request: Request,
     ticker: str,
-    period: str | None = None,
     session: Session = Depends(get_db_session),
 ) -> HTMLResponse:
-    """乗換戦略の保有は Rotation 詳細（設計 6章・9-8）。判定履歴を読むだけで書かない（G4）。
-
-    それ以外の保有（CORE・育成戦略）は汎用の銘柄詳細（計画 Task 5・K6）。候補・未登録は
-    行き止まりを作らないために従来どおり遷移先だけ用意する。`period` は根拠節のチャートの
-    期間（不正・省略は既定へ。H4）。
-    """
-    try:
-        instrument = _rotation_holding_instrument(session, ticker)
-        if instrument is not None:
-            latest = latest_snapshot(session, instrument.id)
-            previous = (
-                previous_snapshot(session, instrument.id, before=latest.evaluation_date)
-                if latest is not None
-                else None
-            )
-            charts = (
-                _rotation_charts(session, instrument, latest, parse_period(period))
-                if latest is not None
-                else None
-            )
-            # 未判定（latest が無い）ときは根拠節ごと出ないので渡さない（K7）
-            financial_trends = (
-                _financial_trends_view(session, instrument) if latest is not None else None
-            )
-            return templates.TemplateResponse(
-                request=request,
-                name="holding_rotation.html",
-                context={
-                    "view": build_rotation_detail(
-                        instrument,
-                        latest,
-                        previous,
-                        earnings_input=latest_earnings_date(session, instrument.id),
-                        valuation_score=_rotation_valuation_score(session, ticker),
-                        charts=charts,
-                        financial_trends=financial_trends,
-                        ai_opinions=load_ai_opinions(
-                            session, instrument_id=instrument.id, ticker=instrument.ticker
-                        ),
-                        held_since=held_since(session, instrument.id),
-                    ),
-                    "quarantine_text": _quarantine_text(session, instrument),
-                },
-            )
-        general_instrument = _instrument_by_ticker(session, ticker)
-        if (
-            general_instrument is not None
-            and general_instrument.status is InstrumentStatus.HOLDING
-        ):
-            return templates.TemplateResponse(
-                request=request,
-                name="holding_general.html",
-                context={
-                    "view": build_general_detail(
-                        general_instrument,
-                        _financial_trends_view(session, general_instrument),
-                        current_path="/holdings",
-                        ai_opinions=load_ai_opinions(
-                            session,
-                            instrument_id=general_instrument.id,
-                            ticker=general_instrument.ticker,
-                        ),
-                    ),
-                    "quarantine_text": _quarantine_text(session, general_instrument),
-                },
-            )
-    except SQLAlchemyError:
-        # 判定履歴の表が無い（マイグレーション未適用）ときは従来の行き止まりへ倒す
-        session.rollback()
-    snapshot = get_scenario(DEFAULT_SCENARIO)
+    """銘柄の詳細。保有は保有の画面（乗換戦略には決算日の入力）、ほかは持っていない銘柄の画面。"""
+    ticker = ticker.upper()
+    instrument = _instrument_by_ticker(session, ticker)
+    if instrument is None or instrument.status is not InstrumentStatus.HOLDING:
+        return candidate_page(request, session, ticker)
     return templates.TemplateResponse(
         request=request,
-        name="not_ready.html",
+        name="holding_detail.html",
         context={
-            "view": build_home(snapshot, current_path="/holdings"),
-            "label": ticker,
+            "view": _detail_view(session, instrument, period=request.query_params.get("period")),
+            "quarantine_text": _holding_quarantine_text(session, instrument),
         },
     )
 
@@ -277,8 +321,8 @@ async def holding_earnings_save(
     保存せず、詳細画面をエラー表示つきで再描画する（/settings/rules/edit と同じ型。
     ステータスは 400）。読めれば追記して 303 で詳細画面へ戻す（PRG）。
     """
-    instrument = _rotation_holding_instrument(session, ticker)
-    if instrument is None:
+    instrument = _instrument_by_ticker(session, ticker)
+    if instrument is None or not _is_rotation_holding(instrument):
         raise HTTPException(status_code=404, detail="対象の銘柄がありません")
 
     form = await request.form()
@@ -286,38 +330,16 @@ async def holding_earnings_save(
     try:
         earnings_date = date.fromisoformat(raw)
     except ValueError:
-        latest = latest_snapshot(session, instrument.id)
-        previous = (
-            previous_snapshot(session, instrument.id, before=latest.evaluation_date)
-            if latest is not None
-            else None
-        )
-        # チャートは既定期間で出す（H6。400 再描画に ?period= は無い）
-        charts = (
-            _rotation_charts(session, instrument, latest, parse_period(None))
-            if latest is not None
-            else None
-        )
-        # GET と同じく、判定があるときだけ業績推移を渡す（K7）
-        financial_trends = (
-            _financial_trends_view(session, instrument) if latest is not None else None
-        )
         return templates.TemplateResponse(
             request=request,
-            name="holding_rotation.html",
+            name="holding_detail.html",
             context={
-                "view": build_rotation_detail(
+                "view": _detail_view(
+                    session,
                     instrument,
-                    latest,
-                    previous,
-                    earnings_input=latest_earnings_date(session, instrument.id),
                     earnings_error="日付として読み取れませんでした（例: 2026-09-24）",
-                    valuation_score=_rotation_valuation_score(session, ticker),
-                    charts=charts,
-                    financial_trends=financial_trends,
-                    held_since=held_since(session, instrument.id),
                 ),
-                "quarantine_text": _quarantine_text(session, instrument),
+                "quarantine_text": _holding_quarantine_text(session, instrument),
             },
             status_code=400,
         )

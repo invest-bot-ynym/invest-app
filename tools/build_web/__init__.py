@@ -46,14 +46,17 @@ def build(
     web_dir: Path = DEFAULT_WEB_DIR,
     args: BuildArgs = BuildArgs(),
     build_seq: int | None = None,
+    compiled_cache: Path | None = None,
 ) -> BuildResult:
     """`<out>/site/` を作る。`out` はまだ無いフォルダ（`out` と `cache` がリポジトリの中なら止まる）。
 
     作業用の途中の物（`<out>/stage1`・`<out>/work`）も `out` の中に残る（配るのは `site/` だけ）。
+    `compiled_cache` は、部品（wheel）を `.pyc` にした結果を取っておくフォルダ。e2e だけが渡す（毎回同じ 18 個を
+    コンパイルし直すのが、一式づくりの時間の約 6 割だった。2026-12-23）。本番の一式と CLI は渡さず、毎回作る。
     """
     cache = cache if cache is not None else pyodide_fetch.default_cache_dir()
     out = out.resolve()
-    require_outside_repo(out, cache)
+    require_outside_repo(out, cache, *([compiled_cache] if compiled_cache is not None else []))
     bundle.check_web_dir(web_dir)
     bundle.check_build_args(args)
     bundle.check_public_data_arg(args)
@@ -64,7 +67,7 @@ def build(
 
     stage1 = out / "stage1"
     work = out / "work"
-    components = bundle.build_stage1(stage1, work, cache=cache, args=args)
+    components = bundle.build_stage1(stage1, work, cache=cache, args=args, compiled_cache=compiled_cache)
     build_id = bundle.compute_build_id(stage1, web_dir, args)
     seq = build_seq if build_seq is not None else int(time.time())
     identifier: str | None = None

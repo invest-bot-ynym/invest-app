@@ -124,6 +124,31 @@ SPECS: dict[str, MetricInputSpec] = {
         # 「発動させない」のはスコアへの反映であって取得ではない
         _spec("long_term_debt", ("LongTermDebtNoncurrent",),
               Quarterization.NONE_INSTANT),
+        # --- 作り直し② A 部の足し分（②の設計 4 章が正本。計画 判断 10）---
+        # どのタグを使うかは Task 5 の被覆の数えで決まる。ここは候補の優先順だけを持つ
+        _spec("gross_profit", ("GrossProfit",),
+              Quarterization.FY_MINUS_Q1Q2Q3_ALLOWED),
+        _spec("cost_of_revenue", ("CostOfRevenue", "CostOfGoodsAndServicesSold"),
+              Quarterization.FY_MINUS_Q1Q2Q3_ALLOWED),
+        _spec("dps_declared", ("CommonStockDividendsPerShareDeclared",),
+              Quarterization.FY_MINUS_Q1Q2Q3_ALLOWED, unit="USD/shares"),
+        _spec("dps_paid", ("CommonStockDividendsPerShareCashPaid",),
+              Quarterization.FY_MINUS_Q1Q2Q3_ALLOWED, unit="USD/shares"),
+        _spec("dividends_paid",
+              ("PaymentsOfDividendsCommonStock", "PaymentsOfDividends"),
+              Quarterization.YTD_DIFFERENCE_ONLY),
+        _spec("depreciation_amortization",
+              ("DepreciationDepletionAndAmortization", "DepreciationAndAmortization"),
+              Quarterization.YTD_DIFFERENCE_ONLY),
+        _spec("total_debt", ("LongTermDebt",), Quarterization.NONE_INSTANT),
+        _spec("liabilities", ("Liabilities",), Quarterization.NONE_INSTANT),
+        # スピンオフに伴う株主資本の変動（配当の年の値から特別の分を見分ける材料。
+        # 年の値を `select_fy_facts` で読む）。監督の裁定 3
+        _spec("spinoff_transaction", ("StockholdersEquityNoteSpinoffTransaction",),
+              Quarterization.YTD_DIFFERENCE_ONLY),
+        # 期中平均の株式数。平均なので、足し引きで四半期を作れない（提出が載せた期間のまま比べる）
+        _spec("average_shares", ("WeightedAverageNumberOfSharesOutstandingBasic",),
+              Quarterization.NONE_FY, unit="shares"),
     )
 }
 

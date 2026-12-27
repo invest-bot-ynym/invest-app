@@ -5,16 +5,12 @@
 テンプレートは描くだけにする。
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
-from types import MappingProxyType
 
-from src.ai.services import resolve_links
-from src.domain.labels import CLASSIFICATION_LABEL, chip_label
+from src.domain.labels import SEGMENT_LABEL
 from src.domain.list_state import ListState, resolve_list_state
 from src.domain.types import (
-    Classification,
     InstrumentStatus,
     PortfolioSnapshot,
     Settings,
@@ -26,27 +22,20 @@ from src.view.common import SettingsCommon
 from src.view.nav import build_nav
 from src.view.rule_changes import RuleChangeRowView, build_rule_change_rows
 from src.view.sections import (
-    AiLinkRowView,
-    AiLinksSectionView,
     ClassificationRowView,
     ErrorCardView,
     NavItem,
     RulesSectionView,
 )
+from src.view.settings_form import RuleGroupView, build_rule_groups
 
 PATH = "/settings"
-
-_CLASSIFICATION_TOKEN: dict[Classification, str] = {
-    Classification.CORE: "core",
-    Classification.SATELLITE: "satellite",
-}
 
 _NOTICE_TEXTS: dict[str, str] = {
     "saved": "保存しました",
     "created": "登録しました",
     "updated": "変更を保存しました",
     "deleted": "削除しました",
-    "ai_links_saved": "保存しました",
 }
 
 
@@ -72,25 +61,25 @@ class SettingsView:
     # テンプレートに基本状態の分岐をさせない（仕様 7-3 の踏襲）
     show_skeleton: bool = False
     rules: RulesSectionView | None = None
+    rule_groups: tuple[RuleGroupView, ...] = ()
     # 完了した最新の価格 run の基準日（クラウド配置 設計 4章。cron が動いているかの合図）
     price_as_of_text: str = "まだ取得がありません"
     error: ErrorCardView | None = None
     saved_text: str | None = None
     changes: RuleChangesSectionView | None = None
-    ai_links: AiLinksSectionView | None = None
 
 
 def _instrument_row(stored: StoredInstrument) -> ClassificationRowView:
-    label = CLASSIFICATION_LABEL[stored.classification]
+    label = SEGMENT_LABEL[stored.segment]
     if stored.status is InstrumentStatus.CANDIDATE:
-        # まだ買っていない。確定した区分と見分ける（既存規則の踏襲）
+        # まだ買っていない。確定した枠と見分ける（既存規則の踏襲）
         label = f"{label}（想定）"
     return ClassificationRowView(
         ticker=stored.ticker,
         name=stored.name,
         classification_label=label,
-        classification_token=_CLASSIFICATION_TOKEN[stored.classification],
-        chip_text=chip_label(stored.classification, stored.strategy),
+        classification_token=stored.segment.value,
+        chip_text=label,
         edit_path=f"/settings/instruments/{stored.id}/edit",
     )
 
@@ -130,26 +119,6 @@ def _changes_section(
     )
 
 
-# 保存したリンクが1つも無い（＝3社とも既定）。None は「読み込めなかった」なので既定値にしない
-# （rule_changes の既定 () と明示の None を分けているのと同じ）
-_NO_SAVED_LINKS: Mapping[str, str] = MappingProxyType({})
-
-
-def _ai_links_section(saved: Mapping[str, str] | None) -> AiLinksSectionView:
-    if saved is None:
-        return AiLinksSectionView(
-            rows=(), error_text="AI のリンクを読み込めませんでした。"
-        )
-    rows = tuple(
-        AiLinkRowView(
-            label=link.label,
-            status_text="設定済み" if link.is_custom else "既定",
-        )
-        for link in resolve_links(saved)
-    )
-    return AiLinksSectionView(rows=rows)
-
-
 def build_settings(
     snapshot: PortfolioSnapshot,
     stored: Settings,
@@ -157,7 +126,6 @@ def build_settings(
     current_path: str = PATH,
     notice: str | None = None,
     rule_changes: tuple[StoredRuleChange, ...] | None = (),
-    ai_links: Mapping[str, str] | None = _NO_SAVED_LINKS,
     price_as_of: date | None = None,
 ) -> SettingsView:
     state = resolve_list_state(snapshot)
@@ -192,7 +160,7 @@ def build_settings(
     return SettingsView(
         **common,
         rules=_rules_section(instruments),
+        rule_groups=build_rule_groups(stored),
         price_as_of_text=fmt.ymd(price_as_of) if price_as_of else "まだ取得がありません",
         changes=_changes_section(rule_changes),
-        ai_links=_ai_links_section(ai_links),
     )

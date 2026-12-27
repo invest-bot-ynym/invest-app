@@ -16,7 +16,7 @@ from datetime import date
 
 from src.market.http import FetchError
 from src.market.sec_daily import SecDailyError
-from src.market.sec_daily.holidays import is_federal_holiday
+from src.market.sec_daily.holidays import is_edgar_closed
 from src.scoring.point_in_time import ALLOWED_FORMS
 
 FULL_INDEX_URL = "https://www.sec.gov/Archives/edgar/full-index/{year}/QTR{quarter}/form.idx"
@@ -166,20 +166,21 @@ def parse_full_index(text: str) -> FullIndex:
 
 
 def filings_for_day(index: FullIndex, day: date) -> tuple[Filing, ...] | None:
-    """その日の提出のうち、採点の様式（`ALLOWED_FORMS` の 4 つ）の行。
+    """その日の提出のうち、財務の計算に使う様式（`ALLOWED_FORMS` の 4 つ）の行。
 
     - `day` が `Last Data Received` より後なら `None`（まだ出ていない。追いつきを止める。失敗にしない）
-    - `Last Data Received` 以前の、祝日でない平日に、様式を問わず 1 行も無ければ `SecDailyError`
-      （一覧が欠けているか、形が変わっている）
-    - 祝日・週末は空
+    - `Last Data Received` 以前の、休みでない平日に、様式を問わず 1 行も無ければ `SecDailyError`
+      （一覧が欠けているか、形が変わっているか、一覧に無い臨時の休み）
+    - EDGAR の休みの日（`holidays.is_edgar_closed`）・週末は空
     """
     if day > index.last_data_received:
         return None
     on_day = [row for row in index.rows if row.filed == day]
     if not on_day:
-        if day.weekday() < 5 and not is_federal_holiday(day):
+        if day.weekday() < 5 and not is_edgar_closed(day):
             raise SecDailyError(
-                f"{day} は祝日でない平日なのに、full-index に 1 行も無い（一覧の欠け、または形の変更）"
+                f"{day} は休みでない平日なのに、full-index に 1 行も無い"
+                "（一覧の欠け・形の変更、または src/market/sec_daily/holidays.py の EXTRA_CLOSED_DAYS に無い臨時の休み）"
             )
         return ()
     return tuple(row for row in on_day if row.form in ALLOWED_FORMS)

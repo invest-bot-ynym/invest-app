@@ -18,11 +18,14 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import UTC, date, datetime, timedelta
+from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from src.analysis.thesis_checks import ThesisNumbers
     from tools.build_data.extract import PublicData
 
 REPO = Path(__file__).resolve().parents[2]
@@ -35,8 +38,18 @@ FAKE_SAVED_AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
 _ENV_NAMES = ("DATABASE_URL", "PERSONAL_DB_PATH", "PRICES_DB_PATH", "INVESTMENT_DASHBOARD_PROD_DB")
 _TS = "2026-12-01 09:00:00"
 _RUN_DATE = "2026-12-01"
-_BAR_START = date(2026, 8, 4)
-_BAR_COUNT = 120
+_PREV_DATE = "2026-11-30"  # 基準の日の前の取引日
+# 日足の始まり。端末の取得と同じく、いちばん古い起点（SMPA の買った日 2025-03-14）の前まで届かせる
+_BAR_START = date(2025, 3, 7)
+_SMPS_ENTRY = date(2026, 8, 4)  # SMPS の買った日（時間切れの日数の起点）
+# 銘柄 → （前の取引日の終値, 基準の日の終値, 途中の高値の日と終値）。マイクロドル。判定の行と日足で同じ値を使う
+_CLOSES: dict[str, tuple[int, int, tuple[str, int] | None]] = {
+    "SMPS": (176_000_000, 171_500_000, ("2026-09-15", 186_000_000)),
+    "ACME": (70_000_000, 69_000_000, ("2026-10-05", 80_000_000)),
+    "SMPA": (26_900_000, 26_800_000, None),
+    "SMPE": (294_900_000, 295_400_000, None),
+    "SPY": (600_000_000, 601_000_000, None),
+}
 
 # docs/design/SAMPLE_DATA.md の ticker（ACME は架空の銘柄）。id は 1 から並べる
 _SECURITIES = (
@@ -56,39 +69,11 @@ _SECURITIES = (
     ("PG", "Procter & Gamble Co.", "NYSE", 0),
     ("SWK", "Stanley Black & Decker Inc.", "NYSE", 0),
     ("TROW", "T. Rowe Price Group Inc.", "NASDAQ", 0),
+    ("SMPB", "Sample Bearings Inc.", "NYSE", 0),  # 架空。保有していない候補（候補の一覧は持っている銘柄を除く）
     # 株価の基準にする ETF（本物の公開の core も securities を絞らないので入る。`price_fetch` は SPY が securities に無いと止まる）
     ("SPY", "SPDR S&P 500 ETF Trust", "NYSE Arca", 1),
 )
 _CIK_BASE = 9_100_000  # 実在しない番号（架空）
-
-# スクリーニングの点数（Radar）。（ticker, 成長, 収益性, 健全性, バリュエーション, テクニカル, リスク控除）。None は算出できなかった軸
-_RADAR = (
-    ("SMPS", 82, 78, 74, 61, 70, -2),
-    ("ACME", 90, 55, 62, 48, 77, -4),
-    ("SMPA", 40, 66, 58, 85, 52, -6),
-    ("ABBV", 64, 72, 50, 66, 59, -3),
-    ("AVGO", 88, 80, 60, None, 81, 0),
-    ("GIS", 35, 58, 64, 72, 45, -1),
-    ("KMB", 33, 60, 55, 70, 48, -2),
-    ("KO", 42, 74, 66, 63, 56, 0),
-    ("LMT", 52, 68, 61, 58, 64, -3),
-    ("MO", 28, 71, 40, 80, 41, -8),
-    ("MSFT", 86, 84, 83, 44, 79, 0),
-    ("PEP", 38, 69, 59, 68, 50, -1),
-)
-# 乗換戦略・育成戦略のスコア（ticker, 成長, 収益性, 健全性, バリュエーション, テクニカル, リスク控除）
-_ROTATION = (
-    ("SMPS", 78, 76, 72, 60, 74, -2),
-    ("SMPA", 38, 64, 56, 83, 50, -6),
-    ("PEP", 40, 70, 58, 66, 52, -1),
-)
-_MULTIBAGGER = (
-    ("ACME", 92, 58, 60, 50, 78, -4),
-    ("AVGO", 89, 79, 61, 55, 80, 0),
-    ("MSFT", 84, 83, 82, 46, 77, 0),
-)
-_AXES = ("growth", "profitability", "soundness", "valuation", "technical")
-
 
 @contextmanager
 def isolated_env(folder: Path) -> Iterator[None]:
@@ -180,26 +165,7 @@ def _insert(conn: sqlite3.Connection, table: str, columns: Sequence[str], rows: 
 
 
 def build_fake_market(path: Path) -> None:
-    """市場データ（market.db）に、スクリーニングの画面に出る架空の行を入れる（株価つきの採点）。`path` はまだ無いパス。"""
-    _build_market(path, priced=True)
-
-
-def build_fake_market_unpriced(path: Path) -> None:
-    """`build_fake_market` と同じ銘柄・財務の軸で、株価なしの採点にした市場データ。`path` はまだ無いパス。
-
-    本物の `python -m src.market.cli scores --without-prices` が作る形（`tests/test_score_overlay.py` の
-    `test_scores_without_prices_has_no_price_axes` と、同じ入力で採点して確かめた値）にする:
-    - 全行で価格の 2 軸（`valuation_score`・`technical_score`）が NULL
-    - Radar は財務 3 軸だけで決まるので、状態・点・丸め前の値・減点は株価つきと同じ。欠けた価格の 2 軸が
-      `insufficient_axes` に（軸の名前の並び順で）入る
-    - Rotation・Multibagger は `data_insufficient`・`final` と `base_exact` が NULL・`risk_total` が 0・
-      `insufficient_axes` が `valuation,technical`
-    - 採点の run は `price_run_id`・`price_as_of` が空
-    """
-    _build_market(path, priced=False)
-
-
-def _build_market(path: Path, *, priced: bool) -> None:
+    """市場データ（market.db）に、架空の銘柄と会社の材料を入れる。`path` はまだ無いパス。"""
     _empty_dbs(path, None)
     conn = sqlite3.connect(path)
     try:
@@ -213,69 +179,114 @@ def _build_market(path: Path, *, priced: bool) -> None:
                 for i, (symbol, name, exchange, is_etf) in enumerate(_SECURITIES)
             ],
         )  # fmt: skip
-        _insert(
-            conn,
-            "screening_runs",
-            ("id", "as_of", "status", "rule_version", "started_at", "finished_at", "note", "price_run_id",
-             "price_as_of"),
-            [(1, _TS, "published", "fake-1", _TS, _TS, "架空のデータ",
-              1 if priced else None, _RUN_DATE if priced else None)],
-        )  # fmt: skip
         ids = {symbol: i + 1 for i, (symbol, *_rest) in enumerate(_SECURITIES)}
-        names = {symbol: name for symbol, name, *_rest in _SECURITIES}
-        score_rows: list[tuple[object, ...]] = []
-        for kind, table in (("radar", _RADAR), ("rotation", _ROTATION), ("multibagger", _MULTIBAGGER)):
-            for symbol, *axes_and_risk in table:
-                axes = axes_and_risk[:5]
-                risk = axes_and_risk[5]
-                missing = [axis for axis, value in zip(_AXES, axes, strict=True) if value is None]
-                scored = [v for v in axes if v is not None]
-                # 5 軸が揃った行だけ総合スコアを持つ（保存の約束）。値は軸の平均（架空）
-                final = round(sum(scored) / len(scored)) + risk if not missing else None
-                status = "scored" if not missing else "data_insufficient"
-                base_exact = f"{final}/1" if final is not None else None
-                insufficient = ",".join(missing)
-                if not priced:
-                    axes = [*axes[:3], None, None]
-                    if kind == "radar":
-                        insufficient = ",".join(sorted({*missing, "valuation", "technical"}))
-                    else:
-                        status, final, base_exact, risk = "data_insufficient", None, None, 0
-                        insufficient = "valuation,technical"
-                score_rows.append(
-                    (
-                        1, ids[symbol], _CIK_BASE + ids[symbol], symbol, names[symbol], kind,
-                        status, final, base_exact, risk, *axes,
-                        insufficient, "", "", _TS,
-                    )
-                )  # fmt: skip
-        _insert(
-            conn,
-            "screening_scores",
-            ("run_id", "security_id", "cik", "symbol", "name", "score_kind", "status", "final", "base_exact",
-             "risk_total", "growth_score", "profitability_score", "soundness_score", "valuation_score",
-             "technical_score", "insufficient_axes", "not_acquired_axes", "out_of_scope_axes", "computed_at"),
-            score_rows,
-        )  # fmt: skip
+        _insert_company_data(conn, ids)
         conn.commit()
         conn.execute("VACUUM")
     finally:
         conn.close()
 
 
+# 会社の材料（銘柄 → 値）。作り直し② B 部の合図と詳細の画面に出る。比率は小数第 6 位の文字列。値はすべて架空
+_MATERIALS_ACCEPTED = "2026-11-04 21:00:00"
+_MATERIAL_COLUMNS = (
+    "revenue_growth", "gross_profit_growth", "gross_profit_to_assets", "gross_margin", "share_change",
+    "asset_profit_gap", "payout_ratio", "fcf_coverage", "dps_ttm", "dps_latest", "dividend_change",
+    "dividend_streak_years", "is_loss", "operating_cf_falling", "debt_rising", "dividend_cut",
+)  # fmt: skip
+_MATERIALS = {
+    "SMPS": ("0.120000", "0.150000", "0.320000", "0.550000", "0.010000", "-0.020000", "0.300000", "2.500000",
+             "1.200000", "0.300000", "0.000000", 5, 0, 0, 0, "unmet"),
+    "ACME": ("0.450000", "0.500000", "0.180000", "0.480000", "0.030000", "-0.050000", None, None,
+             None, None, None, None, 1, 0, 1, "unknown"),
+    "SMPA": ("0.020000", "0.010000", "0.210000", "0.640000", "0.000000", "-0.010000", "0.880000", "1.100000",
+             "1.720000", "0.430000", "0.000000", 12, 0, 0, 0, "unmet"),
+    "SMPB": ("0.090000", "0.110000", "0.260000", "0.410000", "-0.010000", "-0.030000", "0.420000", "1.800000",
+             "0.960000", "0.240000", "0.000000", 7, 0, 0, 0, "unmet"),
+}  # fmt: skip
+# 1 つ前の四半期の売上の伸び（仮説の合図に使う）
+_PRIOR_GROWTH = {"SMPS": "0.080000", "ACME": "0.400000", "SMPA": "0.010000", "SMPB": "0.070000"}
+# 10-K・10-Q の本体（様式・accn の末尾・提出日・期末）。10-Q は材料の基準の提出。ファイル名は架空の形
+_REPORT_DOCUMENTS = (
+    ("10-K", "26-000003", "2026-02-20", "2025-12-31"),
+    ("10-Q", "26-000002", "2026-11-04", "2026-09-30"),
+)
+# 次の決算の発表日の推定（推定日・使った種類・その種類の最新の提出日）。SMPA は推定できない例
+_NEXT_REPORTS = {
+    "SMPS": ("2027-02-03", "8-K", "2026-11-04"),
+    "ACME": ("2027-02-03", "10-Q", "2026-11-04"),
+    "SMPA": (None, None, None),
+    "SMPB": ("2027-02-10", "8-K", "2026-11-04"),
+}
+
+
+# 会社の業種（SIC）。架空の会社に付けた番号。保有している銘柄に同じ上 2 桁の組は無い
+_SIC = {"SMPA": 2834, "SMPB": 2834, "SMPS": 3674, "ACME": 3569}
+
+
+def _insert_company_data(conn: sqlite3.Connection, ids: Mapping[str, int]) -> None:
+    """会社の材料・業種・書類の本体・8-K の一覧（`_MATERIALS` の会社）。公開データの core と facts に切り出される。"""
+    _insert(
+        conn,
+        "sec_company_info",
+        ("cik", "sic", "updated_at"),
+        [(_CIK_BASE + ids[symbol], sic, _TS) for symbol, sic in _SIC.items()],
+    )
+    materials, filings, documents = [], [], []
+    for symbol, values in _MATERIALS.items():
+        cik = _CIK_BASE + ids[symbol]
+        reason = "配当の値" if values[-1] == "unknown" else None
+        materials.append(
+            (cik, "materials-1", f"{cik:010d}-26-000002", "10-Q", "2026-09-30", _MATERIALS_ACCEPTED, *values,
+             reason, "2025-11-01", *_NEXT_REPORTS[symbol], _PRIOR_GROWTH[symbol], "fake", _TS)
+        )  # fmt: skip
+        documents += [
+            (cik, form, f"{cik:010d}-{tail}", filed, period_end, f"{symbol.lower()}-{period_end.replace('-', '')}.htm")
+            for form, tail, filed, period_end in _REPORT_DOCUMENTS
+        ]
+        filings.append((cik, f"{cik:010d}-26-000001", "2026-09-10", "8-K", "5.02,9.01"))
+        filings.append((cik, f"{cik:010d}-26-000004", "2026-11-04", "8-K", "2.02,9.01"))
+    _insert(
+        conn,
+        "company_materials",
+        ("cik", "definition_version", "basis_accn", "basis_form", "basis_period_end", "basis_accepted",
+         *_MATERIAL_COLUMNS, "dividend_cut_reason", "filings_8k_from", "next_report_estimate",
+         "next_report_source", "last_report_filed", "revenue_growth_prior", "input_signature", "computed_at"),
+        materials,
+    )  # fmt: skip
+    _insert(
+        conn, "sec_report_documents", ("cik", "form", "accn", "filed", "period_end", "document"), documents
+    )
+    _insert(conn, "sec_8k_filings", ("cik", "accn", "filed", "form", "items"), filings)
+
+
 # ---- 公開データ（置き場①の `data/`）と上書き（置き場③）。P3 判断 16・24 ----
 
 FAKE_PUBLIC_BUILT_AT = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
-# 上書きの基準の取引日は、株価つきの架空の run の基準日（`_RUN_DATE`）と同じ
+# 上書きの基準の取引日は、架空の価格 run の基準日（`_RUN_DATE`）と同じ
 FAKE_OVERLAY_TRADE_DATE = date.fromisoformat(_RUN_DATE)
-FAKE_OVERLAY_FETCHED_AT = datetime(2026, 12, 2, 0, 10, 0)  # 時差なし（UTC）。`score_overlay` の約束
+FAKE_OVERLAY_FETCHED_AT = datetime(2026, 12, 2, 0, 10, 0)  # 時差なし（UTC）。`candidate_overlay` の約束
+
+# 架空の候補（ticker, 枠, 状態, 並べる値, 条件の結果）。CIK は `_SECURITIES` の並びのもの。
+# 持っている銘柄も混ざる（除くのは画面。画面に残るのは SMPB だけ）
+_ROTATION_MET = {"quality": "met", "growth": "met", "strength": "met", "not_overextended": "met"}
+_MULTIBAGGER_MET = {"fcf": "met", "shares": "met", "gap": "met", "revenue": "met"}
+_CANDIDATES: tuple[tuple[str, str, str, int | None, dict[str, str]], ...] = (
+    ("SMPB", "rotation", "qualified", 18, _ROTATION_MET),
+    ("SMPA", "rotation", "qualified", 12, _ROTATION_MET),
+    ("SMPS", "rotation", "overextended", 35, {**_ROTATION_MET, "not_overextended": "unmet"}),
+    ("ACME", "rotation", "unknown", None, {**_ROTATION_MET, "growth": "unknown"}),
+    ("SMPB", "multibagger", "qualified", 62, _MULTIBAGGER_MET),
+    ("ACME", "multibagger", "qualified", 45, _MULTIBAGGER_MET),
+    ("SMPS", "multibagger", "unknown", None, {**_MULTIBAGGER_MET, "fcf": "unknown"}),
+)
 
 
 def build_fake_public_data(out: Path) -> PublicData:
-    """株価なしの架空の market から、公開データを `out/data/` に作る（`tools.build_data` と同じ切り出し）。
+    """架空の market から、公開データを `out/data/` に作る（`tools.build_data` と同じ切り出し）。
 
     `out` はまだ無いパス。中に `data/manifest.json` と `data/<data_id>/core.db.gz`・`facts-NN.db.gz` ができる。
-    作った木は切り出しの中で許可リストの検査を通る（株価つきの行が入っていれば止まる）。
+    作った木は切り出しの中で許可リストの検査を通る。
     """
     _ensure_repo_on_path()
     from tools.build_data import extract
@@ -284,75 +295,88 @@ def build_fake_public_data(out: Path) -> PublicData:
         raise FileExistsError(out)
     with tempfile.TemporaryDirectory(prefix="fake-public-") as folder:
         market = Path(folder) / "market.db"
-        build_fake_market_unpriced(market)
+        build_fake_market(market)
         return extract.build_public_data(market, out, now=FAKE_PUBLIC_BUILT_AT)
 
 
-def _published_rows_of(market: Path) -> dict[tuple[int, str], dict[str, object]]:
-    """市場データの公開中の採点の行（`score_overlay.published_rows`）。"""
-    _ensure_repo_on_path()
-    from sqlalchemy import create_engine
-    from sqlalchemy.orm import Session
+def fake_overlay_files(base_data_id: str, *, trade_date: date = FAKE_OVERLAY_TRADE_DATE) -> dict[str, bytes]:
+    """置き場③に置く架空の候補の一式 `{"manifest.json": …, "overlay-<16 桁>.json.gz": …}`。
 
-    from src.market.score_overlay import published_rows
-
-    engine = create_engine(f"sqlite:///{market.as_posix()}")
-    try:
-        with Session(engine) as session:
-            return published_rows(session)
-    finally:
-        engine.dispose()
-
-
-def fake_overlay_files(base_data_id: str) -> dict[str, bytes]:
-    """置き場③に置く架空の上書き一式 `{"manifest.json": …, "overlay-<16 桁>.json.gz": …}`。
-
-    株価なしの行と株価つきの行を `score_overlay.build_overlay` で比べて作る（Actions の `score-overlay` と同じ道具）。
-    `base_data_id` は、上書きの元にした公開データの版（`build_fake_public_data` の `data_id`）。
-    `base_rows_sha256` は株価なしの行のハッシュで、公開データの manifest の同じ名前の値と一致する。
+    Actions の `candidates` と同じ道具（`candidate_overlay.build_overlay`・`build_manifest`）で作る。
+    `base_data_id` は、一式の元にした公開データの版（`build_fake_public_data` の `data_id`）。
     """
     _ensure_repo_on_path()
-    from src.market import score_overlay
+    from src.market import candidate_overlay
 
-    with tempfile.TemporaryDirectory(prefix="fake-overlay-") as folder:
-        unpriced = Path(folder) / "unpriced.db"
-        priced = Path(folder) / "priced.db"
-        build_fake_market_unpriced(unpriced)
-        build_fake_market(priced)
-        base = _published_rows_of(unpriced)
-        full = _published_rows_of(priced)
-    body = score_overlay.build_overlay(
-        base,
-        full,
-        base_data_id=base_data_id,
-        trade_date=FAKE_OVERLAY_TRADE_DATE,
-        fetched_at=FAKE_OVERLAY_FETCHED_AT,
+    ciks = {symbol: _CIK_BASE + i + 1 for i, (symbol, *_rest) in enumerate(_SECURITIES)}
+    candidates = candidate_overlay.CandidateSet(
+        trade_date=trade_date,
+        rows=tuple(
+            candidate_overlay.CandidateRow(symbol, ciks[symbol], segment, state, rank_value, checks)
+            for symbol, segment, state, rank_value, checks in _CANDIDATES
+        ),
     )
+    body = candidate_overlay.build_overlay(candidates, base_data_id=base_data_id, fetched_at=FAKE_OVERLAY_FETCHED_AT)
     digest = hashlib.sha256(body).hexdigest()
-    version = score_overlay.OverlayVersion(
-        trade_date=FAKE_OVERLAY_TRADE_DATE,
+    manifest = candidate_overlay.OverlayManifest(
+        trade_date=trade_date,
         fetched_at=FAKE_OVERLAY_FETCHED_AT,
         base_data_id=base_data_id,
-        base_rows_sha256=score_overlay.rows_sha256(base),
         file=f"overlay-{digest[:16]}.json.gz",
         sha256=digest,
-        rows=len(score_overlay.parse_overlay(body, today=FAKE_OVERLAY_TRADE_DATE).rows),
+        rows=len(candidates.rows),
     )
     return {
-        score_overlay.MANIFEST_NAME: score_overlay.build_overlay_manifest([version]),
-        version.file: body,
+        candidate_overlay.MANIFEST_NAME: candidate_overlay.build_manifest(manifest),
+        manifest.file: body,
     }
 
 
-# 架空の株価で日足を持つ銘柄（id は `_SECURITIES` の並びの id。SPY は並びの最後）
-_PRICE_SYMBOLS = (("SMPS", 3), ("ACME", 4), ("SPY", len(_SECURITIES)))
+def fake_guides_files() -> dict[str, bytes]:
+    """置き場③に置く架空の合図の説明の数字 `{"guides.json": …}`。数字はどれも架空。"""
+    _ensure_repo_on_path()
+    from src.market import candidate_overlay
+    from src.market.guide_numbers import Guides, GuideTrial, guides_bytes
+
+    def trial(count: int, values: dict[str, int]) -> GuideTrial:
+        return GuideTrial("2016-01", "2026-11", count, values, ("survivors_only",))
+
+    guides = Guides(
+        rules_version="signals-1",
+        trials={
+            "T1": trial(400, {"days": 60, "mean_pct": 2, "bad_pct": -11}),
+            "T3": trial(400, {"width_pct": 30, "alerts": 900, "recovered": 150, "alerts_per_10_years": 7}),
+            "T6": trial(
+                400, {"with_mean_pct": 1, "with_bad_pct": -9, "without_mean_pct": 3, "without_bad_pct": -21}
+            ),
+        },
+    )
+    return {candidate_overlay.GUIDES_NAME: guides_bytes(guides)}
+
+
+# 架空の株価で日足を持つ銘柄（id は `_SECURITIES` の並びの id。SPY は並びの最後）。
+# 並びは端末の取得の対象（`price_fetch.browser_targets`）と同じ（rotation → multibagger → core → SPY）
+_PRICE_SYMBOLS = (("SMPS", 3), ("ACME", 4), ("SMPA", 1), ("SMPE", 2), ("SPY", len(_SECURITIES)))
+
+
+def _fake_close(symbol: str, i: int, day: str, count: int) -> int:
+    """`i` 本目（古い順）の終値（マイクロドル）。最後の 2 本と高値の日は `_CLOSES` の値にする。"""
+    before, latest, peak = _CLOSES[symbol]
+    if day == _RUN_DATE:
+        return latest
+    if day == _PREV_DATE:
+        return before
+    if peak is not None and day == peak[0]:
+        return peak[1]
+    # 前の取引日の値へ緩やかに近づく架空の値動き（1 本で 0.1% ずつと、±0.5% の揺れ）
+    return before - (count - 2 - i) * (before // 1000) + ((i * 37) % 11 - 5) * (before // 1000)
 
 
 def build_fake_prices(path: Path) -> None:
-    """株価の DB（prices.db）に、架空の完了した価格 run 1 つと、SMPS・ACME・SPY の日足を入れる。`path` はまだ無いパス。
+    """株価の DB（prices.db）に、架空の完了した価格 run 1 つと、保有 4 つと SPY の日足を入れる。`path` はまだ無いパス。
 
-    日足は 120 本（`_BAR_COUNT`）× 調整の 2 通り（`splits`・`all`）。表は `ensure_prices_schema` で作る
-    （本物と同じ形）。日時はすべて固定の値。
+    日足は `_BAR_START` から基準の日までの取引日 × 調整の 2 通り（`splits`・`none`。SPY は `splits` だけ）。
+    表は `ensure_prices_schema` で作る（本物と同じ形）。日時はすべて固定の値。
     """
     _ensure_repo_on_path()
     if path.exists():
@@ -371,7 +395,35 @@ def build_fake_prices(path: Path) -> None:
             ensure_prices_schema(engine)
         finally:
             engine.dispose()
-    targets = [[symbol, mode] for symbol, _id in sorted(_PRICE_SYMBOLS) for mode in ("all", "splits")]
+    from src.market import us_market_calendar
+    from src.market.price_fetch import targets_json
+    from src.market.price_selection import SelectionItem
+
+    # 長期保有は配当込みの足も取る（値は架空なので、分割だけ調整した足と同じにする）
+    core = {row[1] for row in _INSTRUMENTS if row[4] == "core" and row[5] == "holding"}
+
+    def modes(symbol: str) -> tuple[str, ...]:
+        if symbol == "SPY":
+            return ("splits",)
+        return ("splits", "none", "all") if symbol in core else ("splits", "none")
+
+    items = tuple(
+        SelectionItem(
+            symbol=symbol,
+            security_id=security_id,
+            basis="benchmark" if symbol == "SPY" else "holding",
+            rank=rank,
+            status="selected",
+            reason="",
+            modes=modes(symbol),
+        )
+        for rank, (symbol, security_id) in enumerate(_PRICE_SYMBOLS, start=1)
+    )
+    series = [(item, mode) for item in items for mode in item.modes]
+    days = [
+        day.isoformat()
+        for day in us_market_calendar.trading_days(_BAR_START - timedelta(days=1), date.fromisoformat(_RUN_DATE))
+    ]
     conn = sqlite3.connect(path)
     try:
         _insert(
@@ -379,33 +431,25 @@ def build_fake_prices(path: Path) -> None:
             "price_fetch_runs",
             ("id", "as_of_date", "screening_run_id", "status", "started_at", "finished_at", "note",
              "targets_json", "outputsize"),
-            [(1, _RUN_DATE, 1, "completed", _TS, _TS, "",
-              json.dumps(sorted(targets), separators=(",", ":")), 300)],
+            [(1, _RUN_DATE, 1, "completed", _TS, _TS, "", targets_json(items), len(days) + 10)],
         )  # fmt: skip
         _insert(
             conn,
             "price_selections",
             ("price_run_id", "security_id", "symbol", "basis", "rank", "radar_score", "status", "reason"),
             [
-                (
-                    1, security_id, symbol, "benchmark" if symbol == "SPY" else "holding", rank,
-                    None if symbol == "SPY" else 60 + rank, "selected", "",
-                )
-                for rank, (symbol, security_id) in enumerate(_PRICE_SYMBOLS, start=1)
+                (1, i.security_id, i.symbol, i.basis, i.rank, None, i.status, i.reason)
+                for i in items
             ],
         )  # fmt: skip
         bars = []
-        for symbol, security_id in _PRICE_SYMBOLS:
-            # 銘柄ごとに基準の値を少しずらす（180 ドルから緩やかに上がる架空の値動き。整数のマイクロ単位）
-            base = 180_000_000 + (security_id % 5) * 7_000_000
-            for mode in ("splits", "all"):
-                for i in range(_BAR_COUNT):
-                    close = base + i * 150_000 + ((i * 37) % 11 - 5) * 400_000
-                    bars.append(
-                        (1, security_id, mode, (_BAR_START + timedelta(days=i)).isoformat(),
-                         close - 300_000, close + 900_000, close - 900_000, close, 1_000_000 + i * 1_000,
-                         "twelve_data")
-                    )  # fmt: skip
+        for item, mode in series:
+            for i, day in enumerate(days):
+                close = _fake_close(item.symbol, i, day, len(days))
+                bars.append(
+                    (1, item.security_id, mode, day, close - 300_000, close + 900_000, close - 900_000, close,
+                     1_000_000 + i * 1_000, "twelve_data")
+                )  # fmt: skip
         _insert(
             conn,
             "price_bars",
@@ -417,7 +461,7 @@ def build_fake_prices(path: Path) -> None:
             conn,
             "price_api_calls",
             ("price_run_id", "called_at", "symbol", "adjustment_mode", "credits", "outcome", "detail"),
-            [(1, _TS, symbol, mode, 1, "ok", "") for symbol, _id in _PRICE_SYMBOLS for mode in ("splits", "all")],
+            [(1, _TS, item.symbol, mode, 1, "ok", "") for item, mode in series],
         )
         conn.commit()
         conn.execute("VACUUM")
@@ -433,57 +477,277 @@ _THESIS = {
     "KO": ("安定した配当の候補（架空）。", "配当の継続。", "利益率の低下。"),
     "AVGO": ("成長と収益性の両方を見たい候補（架空）。", "売上の伸びが続く。", "利益率が崩れた。"),
 }
-# （id, ticker, 名前, 種類, 区分, 戦略, 状態, 買った日, 1 株の買値〔マイクロドル〕, 買値の出どころ）。候補は 3 つとも None
+# （id, ticker, 名前, 種類, 枠, 状態, 売買の番号, 判定の回, 買った日, 1 株の買値〔マイクロドル〕, 買値の出どころ）。
+# 一度も持っていない候補は番号と回が 0。KO は一度持って全部売った（番号と回は 1 のまま）。候補の買った日・買値は None。
+# ACME は乗換戦略から育成戦略へ付け替えた（回は 2。起点は `_SEGMENT_ENTRY`）
 _INSTRUMENTS = (
-    (1, "SMPA", "サンプル製薬", "stock", "core", None, "holding", "2025-03-14", 28_500_000, "fill"),
-    (2, "SMPE", "サンプル全米株式ETF", "etf", "core", None, "holding", None, 268_000_000, "legacy_average"),
-    (3, "SMPS", "サンプル半導体", "stock", "satellite", "rotation", "holding", "2026-08-04", 182_300_000, "fill"),
-    (4, "ACME", "アクメ・ロボティクス（架空銘柄）", "stock", "satellite", "multibagger", "holding", "2026-02-20",
+    (1, "SMPA", "サンプル製薬", "stock", "core", "holding", 1, 1, "2025-03-14", 28_500_000, "fill"),
+    (2, "SMPE", "サンプル全米株式ETF", "etf", "core", "holding", 1, 1, None, 268_000_000, "legacy_average"),
+    (3, "SMPS", "サンプル半導体", "stock", "rotation", "holding", 1, 1, "2026-08-04", 182_300_000, "fill"),
+    (4, "ACME", "アクメ・ロボティクス（架空銘柄）", "stock", "multibagger", "holding", 1, 2, "2026-02-20",
      45_000_000, "fill"),
-    (5, "KO", "コカ・コーラ", "stock", "core", None, "candidate", None, None, None),
-    (6, "AVGO", "ブロードコム", "stock", "satellite", "multibagger", "candidate", None, None, None),
+    (5, "KO", "コカ・コーラ", "stock", "core", "candidate", 1, 1, None, None, None),
+    (6, "AVGO", "ブロードコム", "stock", "multibagger", "candidate", 0, 0, None, None, None),
 )  # fmt: skip
-# 回答のあるプロンプト（id, 銘柄の id, ticker, 基準日, 回答[(社, 見立て, 要約)]）
-_PROMPTS = (
-    (1, 3, "SMPS", "2026-10-20", (("claude", "steady", "需要の回復は続いているが、在庫を確かめたい（架空）。"),)),
-    (
-        2, 3, "SMPS", "2026-11-20",
-        (
-            ("claude", "good", "決算後の見通しが改善している（架空）。"),
-            ("chatgpt", "steady", "大きな変化は見当たらない（架空）。"),
-            ("gemini", "steady", "指標は横ばい（架空）。"),
-        ),
-    ),
-    (3, 1, "SMPA", "2026-11-21", (("claude", "caution", "配当性向が高い点に注意（架空）。"),)),
+# 枠を付け替えた保有の起点（ticker → 枠に入った日, その日の終値〔マイクロドル〕）
+_SEGMENT_ENTRY = {"ACME": ("2026-05-20", 58_000_000)}
+# 仮説（作り直し③）を採った日時。判定の行の仮説の 2 種別に入る印（`thesis_at`）もこの日時
+_THESIS_ADOPTED_AT = "2026-11-20 09:00:00"
+# 資料メモ（銘柄の id, ticker, 様式, 提出日, accn の末尾, 問いの鍵, 本文, 場所, 本文に入れるか）。
+# 買値と買った日に当たる数字を書かない（当たると本文が作れない）
+_FILING_MEMOS = (
+    (4, "ACME", "10-K", "2026-02-20", "26-000003", "growth_sources",
+     "会社は、工場の自動化向けの保守契約が伸びる源だと説明しています（架空の資料メモ）。", "事業の説明（架空）", 1),
+    (4, "ACME", "10-Q", "2026-11-04", "26-000002", "margin_reason",
+     "会社は、部品の値上がりで粗利益率が動いたと説明しています（架空の資料メモ）。", None, 0),
 )  # fmt: skip
+# 前の形（見立ての 1 語）の本文と回答。検証記録で読むだけの行。今の形の行は `fake_readings` が作る
+_OLD_FORM_PROMPT_ID = 6
+_OLD_FORM_PROMPT = (_OLD_FORM_PROMPT_ID, 1, "SMPA", "regular", "2026-09-20")
+_OLD_FORM_ANSWER = (_OLD_FORM_PROMPT_ID, "claude", "caution", "配当性向が高い点に注意（架空）。")
 
 
 def _text(label: str) -> str:
     return f"{label}（架空の文章）。"
 
 
+def _json(value: Mapping[str, object]) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _thesis_numbers(symbol: str) -> ThesisNumbers:
+    """仮説の基準の値（`thesis_checks.ThesisNumbers`）。今の会社の材料と同じ値なので、決算はまだ 0 個。"""
+    _ensure_repo_on_path()
+    from src.analysis.thesis_checks import ThesisNumbers
+
+    values = dict(zip(_MATERIAL_COLUMNS, _MATERIALS[symbol], strict=True))
+    return ThesisNumbers(
+        (Fraction(_PRIOR_GROWTH[symbol]), Fraction(str(values["revenue_growth"]))),
+        Fraction(str(values["gross_margin"])),
+        Fraction(str(values["share_change"])),
+    )
+
+
+def thesis_row(instrument_id: int, symbol: str, position_no: int) -> dict[str, object]:
+    """`theses` の 1 行（今の仮説）。基準の決算期は材料の基準と同じ（「次の決算を待っています」の状態）。
+
+    架空の個人データと、e2e の下ごしらえ（`tests/web/vault_helpers.thesis_sql`）で使う。
+    """
+    _ensure_repo_on_path()
+    from src.analysis.thesis_checks import (
+        TYPE_VERSION,
+        ThesisType,
+        numbers_to_json,
+        type_to_json,
+    )
+
+    numbers = _thesis_numbers(symbol)
+    cik = _CIK_BASE + 1 + [name for name, *_rest in _SECURITIES].index(symbol)
+    what_grows = "工場の自動化向けの保守サービス（架空）。"
+    draft = {
+        "what_grows": what_grows,
+        "basis": "保守契約を結ぶ工場が増えています（架空）。",
+        "in_numbers": "売上の伸びに表れます（架空）。",
+        "unknowns": "契約が続く割合は資料にありません（架空）。",
+        "break_events": "主な客が契約をやめることです（架空）。",
+    }
+    return {
+        "instrument_id": instrument_id,
+        "symbol": symbol,
+        "position_no": position_no,
+        "what_grows": what_grows,
+        "source": "claude",
+        "source_prompt_id": None,
+        "draft_json": json.dumps({"draft": draft, "raw_text": "架空の下書きの回答です。"}, ensure_ascii=False),
+        "baseline_json": _json({**json.loads(numbers_to_json(numbers)), "basis_accn": f"{cik:010d}-26-000002"}),
+        "basis_period_end": "2026-09-30",
+        "baseline_as_of": _THESIS_ADOPTED_AT,
+        "type_version": TYPE_VERSION,
+        "type_values_json": type_to_json(ThesisType()),
+        "adopted_at": _THESIS_ADOPTED_AT,
+    }
+
+
+def _insert_thesis_and_memos(conn: sqlite3.Connection) -> None:
+    """育成戦略の保有 ACME の仮説と、資料メモ 2 件（1 件は本文に入れない）。"""
+    row = thesis_row(4, "ACME", 1)
+    _insert(conn, "theses", tuple(row), [tuple(row.values())])
+    _insert(
+        conn,
+        "filing_memos",
+        ("instrument_id", "symbol", "form", "filed", "accn", "question_key", "memo_text", "place", "use_in_prompt",
+         "created_at"),
+        [
+            (ident, symbol, form, filed, f"{_CIK_BASE + ident:010d}-{tail}", key, text, place, use, _TS)
+            for ident, symbol, form, filed, tail, key, text, place, use in _FILING_MEMOS
+        ],
+    )  # fmt: skip
+
+
+def _insert_positions(conn: sqlite3.Connection) -> None:
+    """保有 4 つの判定の行（前の取引日と基準の日）、合図の記録、KO の売った記録、ACME の付け替えの記録。
+
+    行の中身は `signal_run` が作る形（種別ごとの state・missing・evidence）。判定の関数をそのまま呼んで作る。
+    """
+    from src.analysis import signals
+    from src.analysis.thesis_checks import ThesisType
+    from src.domain.types import DEFAULT_SETTINGS as settings
+    from src.market import us_market_calendar
+
+    # ACME の仮説の 2 種別は、基準と同じ決算しか無いので待ちの状態（`signal_run` と同じ関数と印）
+    baseline = _thesis_numbers("ACME")
+    thesis_mark = {"thesis_at": datetime.fromisoformat(_THESIS_ADOPTED_AT).isoformat()}
+    waiting = {
+        kind: signals.Evaluation(e.state, e.missing, {**e.evidence, **thesis_mark})
+        for kind, e in (
+            (signals.SignalKind.THESIS_BROKEN,
+             signals.thesis_broken(baseline, baseline, reports=0, values=ThesisType())),
+            (signals.SignalKind.THESIS_STALLED,
+             signals.thesis_stalled(baseline, baseline, reports=0, values=ThesisType())),
+        )
+    }  # fmt: skip
+
+    def money(micros: int) -> Fraction:
+        return Fraction(micros, 1_000_000)
+
+    # ticker → （id, 回, 枠, 起点の値, 高値, 高値の日）
+    holdings = {
+        "SMPS": (3, 1, "rotation", 182_300_000, 186_000_000, "2026-09-15"),
+        "ACME": (4, 2, "multibagger", 58_000_000, 80_000_000, "2026-10-05"),
+        "SMPA": (1, 1, "core", 28_500_000, 28_500_000, "2025-03-14"),
+        "SMPE": (2, 1, "core", 268_000_000, None, None),
+    }
+    # 乗換戦略の時間切れ（`rotation_timeout_days` 本目の取引日に出て、「持ち続ける」と判断した）
+    timeout_days = us_market_calendar.trading_days(_SMPS_ENTRY, date.fromisoformat(_RUN_DATE))
+    timed_out_on = timeout_days[settings.rotation_timeout_days - 1].isoformat()
+
+    rows = []
+    for day, close_index in ((_PREV_DATE, 0), (_RUN_DATE, 1)):
+        for ticker, (ident, run_no, segment, entry, high, high_date) in holdings.items():
+            close_micros = _CLOSES[ticker][close_index]
+            close = money(close_micros)
+            judged: dict[str, signals.Evaluation] = {}
+            materials_accepted = None
+            if ticker == "SMPS":
+                held = len(us_market_calendar.trading_days(_SMPS_ENTRY, date.fromisoformat(day)))
+                judged = {
+                    signals.SignalKind.STOP: signals.stop_line(close, money(entry), pct=settings.rotation_stop_pct),
+                    signals.SignalKind.TRAIL: signals.trail_line(close, money(high), pct=settings.rotation_trail_pct),
+                    signals.SignalKind.TIMEOUT: signals.timeout(held, limit=settings.rotation_timeout_days),
+                }
+            elif ticker == "ACME":
+                materials_accepted = _MATERIALS_ACCEPTED
+                values = dict(zip(_MATERIAL_COLUMNS, _MATERIALS[ticker], strict=True))
+                judged = {
+                    signals.SignalKind.DRAWDOWN: signals.drawdown(
+                        close, money(high), pct=settings.multibagger_drawdown_pct
+                    ),
+                    signals.SignalKind.GROWTH_WORSE: signals.growth_worse(
+                        Fraction(str(values["asset_profit_gap"])),
+                        Fraction(str(values["share_change"])),
+                        share_pct=settings.multibagger_share_increase_pct,
+                    ),
+                    signals.SignalKind("multibagger_vti_lag"): signals.vti_lag(
+                        [], times=settings.multibagger_vti_lag_years
+                    ),
+                    **waiting,
+                }
+            elif ticker == "SMPA":
+                materials_accepted = _MATERIALS_ACCEPTED
+                judged = {signals.SignalKind.DIVIDEND_CUT: signals.dividend_cut_signal("unmet", "")}
+            body = {
+                str(kind): {"state": str(e.state), "missing": e.missing, "evidence": dict(e.evidence)}
+                for kind, e in judged.items()
+            }
+            rows.append(
+                (ident, 1, run_no, day, segment, close_micros, entry, high, high_date, _json(body),
+                 signals.RULES_VERSION, "as_of", materials_accepted, 0, f"{day} 23:00:00")
+            )  # fmt: skip
+    _insert(
+        conn,
+        "daily_evaluations",
+        ("instrument_id", "position_no", "run_no", "trade_date", "segment", "close_micros", "entry_value_micros",
+         "high_micros", "high_date", "signals", "rules_version", "settings_source", "materials_accepted",
+         "backfilled", "created_at"),
+        rows,
+    )  # fmt: skip
+
+    stop = signals.stop_line(
+        money(_CLOSES["SMPS"][1]), money(182_300_000), pct=settings.rotation_stop_pct
+    )
+    timed_out = signals.timeout(settings.rotation_timeout_days, limit=settings.rotation_timeout_days)
+    drop = signals.drawdown(money(48_000_000), money(72_000_000), pct=settings.multibagger_drawdown_pct)
+    # （id, 回, 種別, 発生日, 設定値, 根拠, 終わった日, 判断, 判断の日時, 判断のときの下げ幅）
+    events = (
+        (3, 1, signals.SignalKind.STOP, _RUN_DATE, {"rotation_stop_pct": settings.rotation_stop_pct},
+         stop.evidence, None, None, None, None),
+        (3, 1, signals.SignalKind.TIMEOUT, timed_out_on,
+         {"rotation_timeout_days": settings.rotation_timeout_days}, timed_out.evidence, None, "keep",
+         f"{timed_out_on} 23:00:00", None),
+        (4, 2, signals.SignalKind.DRAWDOWN, "2026-08-10",
+         {"multibagger_drawdown_pct": settings.multibagger_drawdown_pct}, drop.evidence, "2026-10-05", "keep",
+         "2026-08-11 23:00:00", "-0.333333"),
+    )  # fmt: skip
+    _insert(
+        conn,
+        "signal_events",
+        ("instrument_id", "position_no", "run_no", "kind", "occurred_on", "found_on", "evaluated_on", "stage",
+         "rules_version", "settings", "basis_key", "evidence", "resolved_on", "decision", "decided_at",
+         "decision_level", "created_at"),
+        [
+            (ident, 1, run_no, str(kind), day, day, day, 1, signals.RULES_VERSION, _json(used), "",
+             _json(evidence), resolved, decision, decided_at, level, f"{day} 23:00:00")
+            for ident, run_no, kind, day, used, evidence, resolved, decision, decided_at, level in events
+        ],
+    )  # fmt: skip
+    _insert(
+        conn,
+        "closed_trades",
+        ("ticker", "name", "kind", "segment", "position_no", "entry_date", "entry_price_micros",
+         "entry_price_source", "entry_value_at_exit_micros", "exit_date", "exit_price_micros",
+         "exit_price_source", "closed_at"),
+        [("KO", "コカ・コーラ", "stock", "core", 1, "2026-05-11", 60_000_000, "fill", 60_000_000, "2026-09-10",
+          66_000_000, "fill", "2026-09-10 23:00:00")],
+    )  # fmt: skip
+    _insert(
+        conn,
+        "segment_changes",
+        ("ticker", "position_no", "changed_on", "from_segment", "to_segment", "reason", "close_micros",
+         "from_entry_date", "from_entry_value_micros", "from_entry_value_at_change_micros", "created_at"),
+        [("ACME", 1, _SEGMENT_ENTRY["ACME"][0], "rotation", "multibagger", "架空の理由（長く持つ）",
+          _SEGMENT_ENTRY["ACME"][1], "2026-02-20", 45_000_000, 45_000_000, "2026-05-20 23:00:00")],
+    )  # fmt: skip
+
+
 def build_fake_personal(path: Path) -> None:
     """個人データ（personal.db）に、ホーム・保有・設定・履歴の画面に出る架空の行を入れる。`path` はまだ無いパス。"""
     _empty_dbs(None, path)
+    # _empty_dbs がリポジトリを import できるようにした後で読む
+    from src.domain.types import DEFAULT_SETTINGS
+    from tools.build_web.fake_readings import reading_rows
+
+    settings = asdict(DEFAULT_SETTINGS)
     conn = sqlite3.connect(path)
     try:
         _insert(
             conn,
             "instruments",
-            ("id", "ticker", "name", "kind", "classification", "strategy", "status", "entry_date",
+            ("id", "ticker", "name", "kind", "segment", "status", "position_no", "run_no", "entry_date",
              "entry_price_micros", "entry_price_source", "created_at", "updated_at", "thesis", "hold_conditions",
-             "review_conditions", "exit_reasons"),
+             "review_conditions", "exit_reasons", "segment_entry_date", "segment_entry_value_micros"),
             [
-                (*row, _TS, _TS, _THESIS[row[1]][0], _THESIS[row[1]][1], _THESIS[row[1]][2], None)
+                (*row, _TS, _TS, _THESIS[row[1]][0], _THESIS[row[1]][1], _THESIS[row[1]][2], None,
+                 *_SEGMENT_ENTRY.get(row[1], (None, None)))
                 for row in _INSTRUMENTS
             ],
         )  # fmt: skip
+        _insert_positions(conn)
+        _insert_thesis_and_memos(conn)
         _insert(
             conn,
             "app_settings",
-            ("id", "protection_ready_pct", "protection_active_pct", "protection_trailing_pct",
-             "earnings_risk_days", "updated_at"),
-            [(1, 10, 20, 30, 5, _TS)],
+            ("id", *settings, "updated_at"),
+            [(1, *settings.values(), _TS)],
         )  # fmt: skip
         # 株価の 4 表は personal には無い（prices.db。`build_fake_prices`）。判定履歴は銘柄と取引日で 1 件
         # （価格 run の番号の列は無い。p0003）
@@ -515,31 +779,23 @@ def build_fake_personal(path: Path) -> None:
             ("instrument_id", "earnings_date", "entered_at"),
             [(3, "2027-01-27", _TS)],
         )
-        prompt_rows = []
-        answer_rows = []
-        for prompt_id, instrument_id, ticker, basis, answers in _PROMPTS:
-            prompt_rows.append(
-                (prompt_id, instrument_id, ticker, "regular", basis, _text(f"{ticker} のプロンプト"),
-                 f"{prompt_id:064x}", json.dumps({"fake": True}), _TS)
-            )
-            for service, evaluation, summary in answers:
-                answer_rows.append(
-                    (prompt_id, service, _text(f"{service} の回答"), evaluation, summary,
-                     _text("良い点"), _text("注意点"), _text("判断を変える条件"), _TS)
-                )
+        prompt_rows, answer_rows = reading_rows()
+        for table, rows in (("analysis_prompts", prompt_rows), ("analysis_answers", answer_rows)):
+            _insert(conn, table, tuple(rows[0]), [tuple(row.values()) for row in rows])
         _insert(
             conn,
             "analysis_prompts",
             ("id", "instrument_id", "symbol", "kind", "basis_date", "prompt_text", "prompt_sha256",
              "facts_json", "created_at"),
-            prompt_rows,
+            [(*_OLD_FORM_PROMPT, _text("SMPA の前の形のプロンプト"), f"{_OLD_FORM_PROMPT_ID:064x}", "{}", _TS)],
         )  # fmt: skip
         _insert(
             conn,
             "analysis_answers",
-            ("prompt_id", "ai_service", "raw_text", "evaluation", "summary", "pros", "cons", "conditions",
+            ("prompt_id", "ai_service", "evaluation", "summary", "raw_text", "pros", "cons", "conditions",
              "pasted_at"),
-            answer_rows,
+            [(*_OLD_FORM_ANSWER, _text("claude の前の形の回答"), _text("良い点"), _text("注意点"),
+              _text("判断を変える条件"), _TS)],
         )  # fmt: skip
         _insert(
             conn,

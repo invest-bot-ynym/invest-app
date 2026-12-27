@@ -5,7 +5,7 @@
 
 - 許可リスト: `CORE_TABLES`・`FACTS_TABLES`（公開データ）と `MARKET_TABLES`（控えとキャッシュに入れてよい market の表）
 - 表と列の検査: `check_db_allowlist`（SQLite の 1 ファイル）
-- 株価つきの行の検査: `assert_unpriced`（表と列の検査では見えない、株価つきの採点の行を止める）
+- 候補の行の検査: `assert_no_candidates`（表と列の検査では見えない、株価から作った値を持つ候補の行を止める）
 - 木の検査: `check_public_tree`（置き場①の `data/`）・`check_site_tree`（アプリの一式）
 
 ⚠ メッセージに行の値は入れない（表・列・件数・ファイル名だけ）。
@@ -40,22 +40,27 @@ CORE_TABLES: dict[str, list[str]] = {
         "id", "symbol", "cik", "name", "exchange", "is_etf", "is_test_issue",
         "financial_status", "eligibility", "reason", "updated_at",
     ],
-    "screening_runs": [
-        "id", "as_of", "status", "rule_version", "started_at", "finished_at", "note",
-        "price_run_id", "price_as_of",
+    "sec_company_info": ["cik", "sic", "updated_at"],
+    # 会社ごとの材料（`input_signature`・`computed_at` は公開しない）
+    "company_materials": [
+        "cik", "definition_version", "basis_accn", "basis_form", "basis_period_end", "basis_accepted",
+        "revenue_growth", "gross_profit_growth", "gross_profit_to_assets", "gross_margin",
+        "share_change", "asset_profit_gap", "payout_ratio", "fcf_coverage", "dps_ttm", "dps_latest",
+        "dividend_change",
+        "dividend_streak_years", "is_loss", "operating_cf_falling", "debt_rising", "dividend_cut",
+        "dividend_cut_reason", "filings_8k_from", "next_report_estimate", "next_report_source",
+        "last_report_filed", "revenue_growth_prior",
     ],
-    "screening_scores": [
-        "id", "run_id", "security_id", "cik", "symbol", "name", "score_kind", "status", "final",
-        "base_exact", "risk_total", "growth_score", "profitability_score", "soundness_score",
-        "valuation_score", "technical_score", "insufficient_axes", "not_acquired_axes",
-        "out_of_scope_axes", "computed_at",
+    # 10-K・10-Q の本体の名前（書類の URL を作る。作り直し③ B 部）
+    "sec_report_documents": ["cik", "form", "accn", "filed", "period_end", "document"],
+    # 候補の一式を当てる先（端末だけが書く。公開データでは空＝`PUBLIC_EMPTY_TABLES`）
+    "candidate_sets": [
+        "id", "trade_date", "fetched_at", "rules_version", "materials_version", "base_data_id",
     ],
+    "candidate_rows": ["id", "set_id", "symbol", "cik", "segment", "state", "rank_value", "checks"],
 }  # fmt: skip
-# 行の絞り（公開済みの run と、その run の点数だけ）
-CORE_ROW_FILTERS: dict[str, str] = {
-    "screening_runs": "status = 'published'",
-    "screening_scores": "run_id IN (SELECT id FROM src.screening_runs WHERE status = 'published')",
-}
+# 公開データに表だけを置き、行が 1 つでもあれば止める表
+PUBLIC_EMPTY_TABLES: tuple[str, ...] = ("candidate_sets", "candidate_rows")
 FACTS_TABLES: dict[str, list[str]] = {
     "financial_facts": [
         "id", "cik", "taxonomy", "tag", "unit", "start", "end", "qtrs", "val", "scale", "accn",
@@ -67,6 +72,8 @@ FACTS_TABLES: dict[str, list[str]] = {
         "items_source",
     ],
     "shares_outstanding_facts": ["id", "cik", "accn", "end", "filed", "form", "val", "fetched_at"],
+    # 8-K の一覧（詳細を開いたときに読む。作り直し② B 部 判断 3）
+    "sec_8k_filings": ["id", "cik", "accn", "filed", "form", "items"],
 }  # fmt: skip
 # 公開データ全体（core と facts）の表 → 列
 PUBLIC_TABLES: dict[str, list[str]] = {**CORE_TABLES, **FACTS_TABLES}
@@ -79,12 +86,6 @@ MARKET_TABLES: dict[str, list[str]] = {
     "securities": CORE_TABLES["securities"],
     "financial_facts": FACTS_TABLES["financial_facts"],
     "submission_meta": FACTS_TABLES["submission_meta"],
-    "screening_runs": CORE_TABLES["screening_runs"],
-    "screening_scores": CORE_TABLES["screening_scores"],
-    "score_adoptions": [
-        "id", "run_id", "security_id", "metric", "tag", "unit", "accn", "start", "end", "qtrs",
-        "acceptance",
-    ],
     "shares_outstanding_facts": FACTS_TABLES["shares_outstanding_facts"],
     # m0002（毎日の決算の取り込みの記録。公開の CORE・FACTS には入れない）。検疫は manifest に別に載せる
     "sec_daily_state": ["id", "through"],
@@ -92,6 +93,45 @@ MARKET_TABLES: dict[str, list[str]] = {
         "accn", "cik", "form", "filed", "accepted", "status", "reason", "processed_at",
     ],
     "sec_shares_state": ["cik", "status", "failures", "tried_at"],
+    # m0003（分析の材料。`sec_company_info` は公開の CORE。残りは公開しない控え）
+    "analysis_facts": [
+        "id", "cik", "taxonomy", "tag", "unit", "start", "end", "qtrs", "val", "scale", "accn",
+        "fetched_at", "filed", "form",
+    ],
+    "sec_company_info": CORE_TABLES["sec_company_info"],
+    "sec_analysis_state": ["cik", "status", "failures", "tried_at", "rows", "filings_8k_from"],
+    # m0004（会社ごとの材料は公開の CORE に 2 列を足したもの。8-K の一覧は公開の FACTS）
+    # 列の順は移行で足した順（非公開の 2 列の後ろに、m0005 の推定の 3 列と m0007 の 1 列）
+    "company_materials": [
+        *CORE_TABLES["company_materials"][:-4], "input_signature", "computed_at",
+        *CORE_TABLES["company_materials"][-4:],
+    ],
+    "sec_8k_filings": FACTS_TABLES["sec_8k_filings"],
+    # m0005（候補の一式。公開の CORE と同じ列）
+    "candidate_sets": CORE_TABLES["candidate_sets"],
+    "candidate_rows": CORE_TABLES["candidate_rows"],
+    # m0007（書類の本体の名前。公開の CORE と同じ列）
+    "sec_report_documents": CORE_TABLES["sec_report_documents"],
+}  # fmt: skip
+
+# ⚠ 移行の前の控えを戻すとき（`check_seed_db`）だけに使う（保存の前・控えに上げる前の検査は `MARKET_TABLES`）。
+# m0006 で消した採点の 3 表を、前の列のまま足したもの
+SEED_TABLES: dict[str, list[str]] = {
+    **MARKET_TABLES,
+    "screening_runs": [
+        "id", "as_of", "status", "rule_version", "started_at", "finished_at", "note",
+        "price_run_id", "price_as_of",
+    ],
+    "screening_scores": [
+        "id", "run_id", "security_id", "cik", "symbol", "name", "score_kind", "status", "final",
+        "base_exact", "risk_total", "growth_score", "profitability_score", "soundness_score",
+        "valuation_score", "technical_score", "insufficient_axes", "not_acquired_axes",
+        "out_of_scope_axes", "computed_at",
+    ],
+    "score_adoptions": [
+        "id", "run_id", "security_id", "metric", "tag", "unit", "accn", "start", "end", "qtrs",
+        "acceptance",
+    ],
 }  # fmt: skip
 
 # 公開の場所のどのファイルにも入ってはいけない表の名前（personal と prices のスキーマの表）。
@@ -103,8 +143,12 @@ FORBIDDEN_TABLES: tuple[str, ...] = (
     "analysis_prompts",
     "app_settings",
     "applied_operations",
+    "candidate_passes",
+    "closed_trades",
+    "daily_evaluations",
     "dividends",
     "earnings_dates",
+    "filing_memos",
     "instruments",
     "price_api_calls",
     "price_bars",
@@ -112,6 +156,9 @@ FORBIDDEN_TABLES: tuple[str, ...] = (
     "price_selections",
     "rotation_snapshots",
     "rule_changes",
+    "segment_changes",
+    "signal_events",
+    "theses",
 )
 # ファイルの中身（生のバイト列）で探す名前。`_` を含む名前だけ（`dividends` などの普通の単語は、
 # 銘柄の理由の文などに入りうるので、ここでは探さず、表の名前の検査〔sqlite_master〕で止める）
@@ -124,7 +171,7 @@ _RAW_FORBIDDEN_RE = re.compile(
 # 解いた後の大きさの上限（圧縮爆弾を避ける）
 MAX_DB_BYTES = 256 * 1024 * 1024
 MAX_MANIFEST_BYTES = 4 * 1024 * 1024
-MANIFEST_FORMAT = 1
+MANIFEST_FORMAT = 2
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 _GZIP_MAGIC = b"\x1f\x8b"
 _DATA_ID_RE = re.compile(rf"[0-9a-f]{{{DATA_ID_LENGTH}}}")
@@ -132,8 +179,8 @@ _SHA256_RE = re.compile(r"[0-9a-f]{64}")
 _FACTS_FILE_RE = re.compile(r"facts-([0-9]{2})\.db\.gz")
 _MANIFEST_KEYS = frozenset(
     {
-        "format", "data_id", "built_at", "sec_through", "schema_head", "base_rows_sha256",
-        "parts", "files", "quarantined",
+        "format", "data_id", "built_at", "sec_through", "schema_head", "parts", "files",
+        "quarantined",
     }
 )  # fmt: skip
 EXPECTED_FILES: tuple[str, ...] = (CORE_FILE, *(facts_file_name(i) for i in range(FACTS_PARTS)))
@@ -143,13 +190,6 @@ EXPECTED_FILES: tuple[str, ...] = (CORE_FILE, *(facts_file_name(i) for i in rang
 # （名前を変えたもの・ほかの場所のものは、ほかのファイルと同じく `PUBLIC_TABLES` で照らす）
 _CHECK_MARKET_RE = re.compile(r"b/[0-9a-f]{16}/data/check-market\.db")
 _CHECK_PERSONAL_RE = re.compile(r"b/[0-9a-f]{16}/data/check-personal\.db")
-
-# 確認用の market が架空のデータだと見なす印の閾値。**`tools/build_web/fake_data.py` の `_CIK_BASE`
-# （9_100_000）がこの値以上であること**を `test_fake_cik_base_is_above_the_threshold` が確かめる
-# （片方だけ変えると試験が落ちる）。本物の SEC の CIK は 9_000_000 より小さい。
-# ⚠ この値を `fake_data` から import しない（標準ライブラリだけの決まり。Actions の置き場へ書く手順が使う）
-FAKE_CIK_MIN = 9_000_000
-FAKE_MAX_SECURITIES = 100
 
 # personal.db にある表（`alembic_personal/` が head まで作る表と、版の表）。確認用の空の personal の
 # 表の名前は、この中だけ。`test_personal_tables_match_models_and_migrated_schema` が食い違いを止める
@@ -161,10 +201,17 @@ PERSONAL_TABLES: frozenset[str] = frozenset(
         "analysis_prompts",
         "app_settings",
         "applied_operations",
+        "candidate_passes",
+        "closed_trades",
+        "daily_evaluations",
         "earnings_dates",
+        "filing_memos",
         "instruments",
         "rotation_snapshots",
         "rule_changes",
+        "segment_changes",
+        "signal_events",
+        "theses",
     }
 )
 _PERSONAL_VERSION_TABLE = "alembic_version_personal"
@@ -208,40 +255,13 @@ def _check_connection(conn: sqlite3.Connection, allowed: Mapping[str, list[str]]
             raise ValueError(f"{label} の {table} の許可リストに無い列: {extra_columns}")
 
 
-def _priced_problems(conn: sqlite3.Connection, *, published_only: bool) -> list[str]:
-    """株価つきの採点の印を数える（件数だけ。値は返さない）。確かめられなければ ValueError。"""
-    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    if not {"screening_runs", "screening_scores"} <= names:
-        raise ValueError(
-            "screening_runs・screening_scores が無く、株価つきの採点が無いことを確かめられない"
-        )
-    runs = "status = 'published'" if published_only else "1 = 1"
-    problems = []
-    priced_runs = conn.execute(
-        f"SELECT count(*) FROM screening_runs WHERE {runs} AND price_as_of IS NOT NULL"
-    ).fetchone()[0]
-    if priced_runs:
-        problems.append(f"screening_runs.price_as_of が空でない run が {priced_runs} 件")
-    # 既定（published_only=False）は screening_scores の全行を直接見る
-    # （対応する screening_runs が無い行も、株価つきなら止める）
-    scope = (
-        f" AND run_id IN (SELECT id FROM screening_runs WHERE {runs})" if published_only else ""
-    )
-    priced_rows = conn.execute(
-        "SELECT count(*) FROM screening_scores"
-        f" WHERE (valuation_score IS NOT NULL OR technical_score IS NOT NULL){scope}"
-    ).fetchone()[0]
-    if priced_rows:
-        problems.append(
-            f"価格の軸（valuation_score・technical_score）が空でない行が {priced_rows} 件"
-        )
-    return problems
-
-
-def _raise_if_priced(conn: sqlite3.Connection, label: str, *, published_only: bool) -> None:
-    problems = _priced_problems(conn, published_only=published_only)
-    if problems:
-        raise ValueError(f"{label} に株価つきの採点がある（M1）: " + "・".join(problems))
+def _raise_if_candidates(conn: sqlite3.Connection, label: str) -> None:
+    """候補の 2 表（`PUBLIC_EMPTY_TABLES`）に行があれば ValueError（件数だけを出す）。"""
+    for table in PUBLIC_EMPTY_TABLES:
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
+            count = conn.execute(f"SELECT count(*) FROM {_q(table)}").fetchone()[0]
+            if count:
+                raise ValueError(f"{label} の {table} に行がある（{count} 行。公開データと控えでは空）")
 
 
 def _open_ro(db: Path) -> sqlite3.Connection:
@@ -257,18 +277,40 @@ def check_db_allowlist(db: Path, allowed: Mapping[str, list[str]]) -> None:
         conn.close()
 
 
-def assert_unpriced(market_db: Path, *, published_only: bool = False) -> None:
-    """採点の run に株価つきの印が無いことを確かめる。あれば ValueError（件数だけを出す）。
+def assert_no_candidates(market_db: Path) -> None:
+    """候補の一式の行が無いことを確かめる。あれば ValueError。
 
-    既定は**全部の採点 run**: `price_as_of` が NULL で、価格の 2 軸（`valuation_score`・
-    `technical_score`）が全行 NULL。キャッシュ・控え・切り出しに渡す前に通す
-    （表と列の検査では見えない、株価つきの行を止める）。`published_only` は公開中の run だけを見る。
+    キャッシュと控えに渡す前に通す（候補の行は株価から作った値を持つ。表と列の検査では見えない）。
     """
     conn = _open_ro(market_db)
     try:
-        _raise_if_priced(conn, market_db.name, published_only=published_only)
+        _raise_if_candidates(conn, market_db.name)
     except sqlite3.DatabaseError:
         raise ValueError(f"{market_db.name} が SQLite として開けない") from None
+    finally:
+        conn.close()
+
+
+def check_seed_db(db: Path) -> None:
+    """移行の前の控えを戻すときの検査。外れたら ValueError。
+
+    表と列は `SEED_TABLES` の中だけ・候補の 2 表は空・消した採点の表に株価つきの行（`price_as_of`・`valuation_score`・
+    `technical_score`）が無いこと。⚠ 移行は表を消すだけで、消した行の中身はファイルの空きに残りうるので、戻す前に止める。
+    """
+    check_db_allowlist(db, SEED_TABLES)
+    assert_no_candidates(db)
+    conn = _open_ro(db)
+    try:
+        names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        for table, priced in (
+            ("screening_runs", "price_as_of IS NOT NULL"),
+            ("screening_scores", "valuation_score IS NOT NULL OR technical_score IS NOT NULL"),
+        ):
+            if table not in names:
+                continue
+            count = conn.execute(f"SELECT count(*) FROM {table} WHERE {priced}").fetchone()[0]
+            if count:
+                raise ValueError(f"{db.name} の {table} に株価つきの採点がある（{count} 行。M1）")
     finally:
         conn.close()
 
@@ -290,9 +332,7 @@ def _check_raw_names(raw: bytes, label: str) -> None:
         raise ValueError(f"{label} に株価・個人データの表の名前がある: {found.group(1).decode('ascii')}")
 
 
-def check_db_bytes(
-    raw: bytes, allowed: Mapping[str, list[str]], label: str, *, unpriced: bool
-) -> None:
+def check_db_bytes(raw: bytes, allowed: Mapping[str, list[str]], label: str) -> None:
     """解いた SQLite のバイト列を、メモリの中で開いて検査する（ファイルに書かない）。"""
     _check_raw_names(raw, label)
     conn = sqlite3.connect(":memory:")
@@ -302,11 +342,7 @@ def check_db_bytes(
         except (sqlite3.DatabaseError, ValueError, OverflowError):
             raise ValueError(f"{label} が SQLite として開けない") from None
         _check_connection(conn, allowed, label)
-        if unpriced:
-            try:
-                _raise_if_priced(conn, label, published_only=False)
-            except sqlite3.DatabaseError:
-                raise ValueError(f"{label} が SQLite として開けない") from None
+        _raise_if_candidates(conn, label)
     finally:
         conn.close()
 
@@ -374,10 +410,7 @@ def _check_data_folder(folder: Path, manifest: Mapping[str, object] | None) -> N
         label = f"{folder.name}/{name}"
         body = path.read_bytes()
         raw = _gunzip(body, label)
-        if name == CORE_FILE:
-            check_db_bytes(raw, CORE_TABLES, label, unpriced=True)
-        else:
-            check_db_bytes(raw, FACTS_TABLES, label, unpriced=False)
+        check_db_bytes(raw, CORE_TABLES if name == CORE_FILE else FACTS_TABLES, label)
         digests[name] = hashlib.sha256(body).hexdigest()
         sizes[name] = len(body)
     if manifest is None:
@@ -398,7 +431,7 @@ def check_public_tree(root: Path, *, allow_previous: bool = False) -> None:
     `data/` の下は `manifest.json` と `<data_id>/`（`core.db.gz`・`facts-00.db.gz`〜`facts-63.db.gz`）だけ。
     `allow_previous` のときは `<data_id>` のフォルダを 2 つまで（今の版と、前の日の版）。
     各ファイルを解き、SQLite として開けること・表と列が許可リストの中だけであること・株価・個人データの
-    表の名前が無いこと・core に株価つきの行が無いことを確かめる。今の版は manifest の sha256・大きさ・
+    表の名前が無いこと・候補の 2 表が空であることを確かめる。今の版は manifest の sha256・大きさ・
     `data_id` とも照らす（⚠ 内容の検査を先に行い、manifest との照合は最後）。
     `root/data/` が無ければ何も確かめない（公開データがまだ無い木）。
     """
@@ -448,35 +481,6 @@ def _open_memory(raw: bytes, label: str) -> sqlite3.Connection:
         conn.close()
         raise ValueError(f"{label} が SQLite として開けない") from None
     return conn
-
-
-def _looks_fake_market(conn: sqlite3.Connection) -> bool:
-    """確認用の market が架空のデータだと確かめられるか（件数だけを見る。値は返さない）。
-
-    - `cik` の列を持つ**すべての表**で、`cik` が全行 NOT NULL・整数・`FAKE_CIK_MIN` 以上
-    - 許可リスト（`MARKET_TABLES`）で `cik` を持つ表が DB にあれば、その表は `cik` の列を持つ
-      （列を外して架空の判定をすり抜けるのを止める）
-    - `securities` が `FAKE_MAX_SECURITIES` 行以下（`securities` が無ければ確かめられない）
-    本物の株価つきの DB は、本物の範囲の CIK を持つので、ここで外れる。
-    """
-    tables = [r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")]
-    if "securities" not in tables:
-        return False
-    if conn.execute("SELECT count(*) FROM securities").fetchone()[0] > FAKE_MAX_SECURITIES:
-        return False
-    for table in tables:
-        if "cik" not in [r[1] for r in conn.execute(f"PRAGMA table_xinfo({_q(table)})")]:
-            if "cik" in MARKET_TABLES.get(table, ()):
-                return False
-            continue
-        bad = conn.execute(
-            f"SELECT count(*) FROM {_q(table)}"
-            " WHERE cik IS NULL OR typeof(cik) != 'integer' OR cik < ?",
-            (FAKE_CIK_MIN,),
-        ).fetchone()[0]
-        if bad:
-            return False
-    return True
 
 
 # b-tree の葉のページの種類（表・索引）と、表の内側のページ。ページの先頭の 1 バイト
@@ -554,17 +558,15 @@ def _require_no_leftovers(raw: bytes, label: str, *, empty_pages: bool) -> None:
 def check_check_market_bytes(raw: bytes, label: str) -> None:
     """確認用の market（`b/<id>/data/check-market.db`）の検査。外れたら ValueError。
 
-    表と列は market の許可リスト（`MARKET_TABLES`。`daily.yml` の控えの検査と同じ）の中だけ。
-    株価つきの検査（`assert_unpriced` と同じ）は、中身が架空と確かめられたとき（`_looks_fake_market`）だけ外す。
-    この DB は、起動の確認用に架空の株価つきの採点を持つ。
+    表と列は market の許可リスト（`MARKET_TABLES`。`daily.yml` の控えの検査と同じ）の中だけで、
+    候補の 2 表は空。
     """
     _check_raw_names(raw, label)
     conn = _open_memory(raw, label)
     try:
         try:
             _check_connection(conn, MARKET_TABLES, label)
-            if not _looks_fake_market(conn):
-                _raise_if_priced(conn, label, published_only=False)
+            _raise_if_candidates(conn, label)
         except sqlite3.DatabaseError:
             raise ValueError(f"{label} が SQLite として開けない") from None
     finally:
@@ -701,7 +703,7 @@ def check_site_tree(root: Path, *, allow_dot_names: frozenset[str] = frozenset()
                 elif _CHECK_PERSONAL_RE.fullmatch(shown):
                     check_check_personal_bytes(body, shown)
                 else:
-                    check_db_bytes(body, PUBLIC_TABLES, shown, unpriced=False)
+                    check_db_bytes(body, PUBLIC_TABLES, shown)
             elif head.startswith(_GZIP_MAGIC) and _gz_leading(path, 16) == _SQLITE_MAGIC:
                 raw = _gunzip(path.read_bytes(), shown)
-                check_db_bytes(raw, PUBLIC_TABLES, shown, unpriced=False)
+                check_db_bytes(raw, PUBLIC_TABLES, shown)

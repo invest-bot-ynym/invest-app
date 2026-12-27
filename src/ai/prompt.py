@@ -1,108 +1,273 @@
-"""プロンプト本文の組み立て（純粋関数。DBにもテンプレートにも触れない）。
+"""3 社に渡す本文の組み立て（作り直し③ 設計 5 章。純粋関数。DB にもテンプレートにも触れない）。
 
-設計 3-4 の4節構成をそのまま文字列にする。Python が出した事実だけを渡し、
-AIには「良好／維持／注意／悪化／不明」の見立てと箇条書きだけを書かせる。
-行動の推奨・命令・銘柄の順位付けは求めない（CLAUDE.md「絶対に作らないもの」）。
+順は「決まり → 枠 → 事実 → 論点 → 答え方」。事実に F01…、論点に P1… の番号を振る。
+
+- どの立った論点にも結ばない事実は、本文に入れない
+- 照合の印は本文だけから作る 6 文字。回答の 1 行目に書かせ、別の本文への回答を貼ったときに気づけるようにする
+- 上限を超えるときは、年度ごとの値を古い期から落とす。それでも超えれば作らない
 """
 
-import dataclasses
-from dataclasses import dataclass
+import hashlib
+import json
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import asdict, dataclass
+from datetime import date
 
-NOT_ENTERED = "未記入"
+from src.ai.memos import MemoText, number_memos
+from src.ai.points import Condition, NumberedFact, Point, number_points, specs_for
+from src.ai.policy import DIRECTION_BASIS, POLICY_LINES, POLICY_VERSION, SEGMENT_PURPOSE
+from src.ai.readings import ASPECT_WORDS, DIRECTION_LABEL, Direction
+from src.analysis.segments import Segment
+from src.domain.labels import SEGMENT_LABEL
+
 DATA_MISSING = "データ不足"
-EVALUATION_WORDS = ("良好", "維持", "注意", "悪化", "不明")
-OUTPUT_HEADINGS = (
-    "## 見立て",
-    "## 30秒要約",
-    "## 継続する側の根拠",
-    "## 慎重になる側の根拠",
-    "## 判断を変える条件",
-)
+# ChatGPT は 10,000 字を超える貼り付けを添付に変える
+PROMPT_LIMIT = 9_000
+
+# 本文にだけある見出しの行。回答の代わりに本文が貼られたのを見つけるのにも使う
+ANSWER_SECTION = "## 4. 答え方"
+THESIS_ANSWER_SECTION = "## 3. 答え方"  # 仮説の下書きの本文には、論点の章が無い
+FACTS_SECTION = "## 2. 事実（番号つき。数値は依頼者の側で計算し終えた確定値）"
+
+# 読み違えやすい 0・O・1・I を除いた 32 文字
+_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+_CODE_LENGTH = 6
+_PERIOD_SEPARATOR = " ／ "
+# 仮説があるときの、向きの基準（設計 5-3）
+_THESIS_BASIS = "この仮説（会社が見込みどおりに伸びること）"
 
 
 @dataclass(frozen=True)
-class FactLine:
-    """事実1行。"""
+class Fact:
+    """事実 1 つ。`periods` があるもの（年度ごとの値）は、`value` の代わりに新しい期から並べる。"""
 
-    label: str          # 例 "終値"
-    value: str          # 例 "123.45 ドル" / DATA_MISSING
-    as_of: str | None   # 例 "2026-09-24"（無ければ None）
-
-
-@dataclass(frozen=True)
-class FactSection:
-    """事実の節。lines が空なら「データ不足」の1行を出す。"""
-
-    title: str                      # 例 "株価とテクニカル"
-    lines: tuple[FactLine, ...]
-    note: str | None = None         # 節の先頭に1行（例 "ETF のため財務の節はありません"）
+    key: str
+    name: str  # 計算の向きと単位が分かる名前
+    value: str
+    as_of: str | None = None
+    periods: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
-class PromptFacts:
-    """プロンプト本文に必要な事実一式。"""
+class HoldingFacts:
+    """1 銘柄（持っている銘柄か、候補）の本文の材料。`notes` は事実の後に添える断り書き。
+
+    `basis_period_end` は会社の材料の決算期（本文には使わず、本文の行に残す）。
+    `thesis_lines` は仮説のある育成戦略の保有だけ（`thesis_id` はその仮説）。`memos` は新しい順。
+    `frame_notes` は枠の行の後に添える断り（候補だけ）。
+    """
 
     ticker: str
     name: str
-    basis_date: str                 # "YYYY-MM-DD"（価格の評価日。無ければ表示時点の日付）
-    classification_text: str        # "長期保有" / "戦略運用（乗換戦略）" / "戦略運用（育成戦略）"
-    kind_text: str                  # "個別株" / "ETF"
-    thesis: str | None
-    hold_conditions: str | None
-    review_conditions: str | None
-    exit_reasons: str | None
-    sections: tuple[FactSection, ...]
-    previous_text: str              # 4a は固定文 "前回の記録はありません"
+    basis_date: date
+    segment: Segment
+    conditions: frozenset[Condition]
+    facts: tuple[Fact, ...]
+    notes: tuple[str, ...] = ()
+    basis_period_end: date | None = None
+    thesis_lines: tuple[str, ...] = ()
+    memos: tuple[MemoText, ...] = ()
+    thesis_id: int | None = None
+    is_candidate: bool = False
+    frame_notes: tuple[str, ...] = ()
 
 
-def _fact_line_text(line: FactLine) -> str:
-    if line.as_of is None:
-        return f"- {line.label}: {line.value}"
-    return f"- {line.label}: {line.value}（{line.as_of}）"
+@dataclass(frozen=True)
+class BuiltPrompt:
+    text: str
+    match_code: str
+    facts: tuple[NumberedFact, ...]
+    points: tuple[Point, ...]
 
 
-def _fact_section_text(section: FactSection) -> str:
-    parts = [f"### {section.title}"]
-    if section.note is not None:
-        parts.append(section.note)
-    if section.lines:
-        parts.extend(_fact_line_text(line) for line in section.lines)
-    elif section.note is None:
-        parts.append(f"- {DATA_MISSING}")
-    return "\n".join(parts)
+class PromptTooLongError(ValueError):
+    """年度の値を 1 期まで減らしても、本文が上限を超える。"""
 
 
-def build_regular_prompt(facts: PromptFacts) -> str:
-    """設計 3-4 の通常分析プロンプトを組む。見出しの文字列は変えない。"""
-    sections_text = "\n\n".join(_fact_section_text(section) for section in facts.sections)
-    evaluation_words = "／".join(EVALUATION_WORDS)
-    return f"""# {facts.ticker} {facts.name} の通常分析（基準日 {facts.basis_date}）
-
-## 1. 枠組み
-- 区分: {facts.classification_text}（{facts.kind_text}）
-- 投資理由: {facts.thesis or NOT_ENTERED}
-- 継続条件: {facts.hold_conditions or NOT_ENTERED}
-- 見直し条件: {facts.review_conditions or NOT_ENTERED}
-- 売却理由: {facts.exit_reasons or NOT_ENTERED}
-
-## 2. Python が確定した事実
-{sections_text}
-
-## 3. 前回の見立て
-{facts.previous_text}
-
-## 4. 答え方
-- 与えた数値だけを使う。自分で調べない。数値を計算し直さない
-- 次の見出しと順序で答える（見出しの文字列を変えない）:
-  {OUTPUT_HEADINGS[0]}（{evaluation_words} のいずれか1語だけ）
-  {OUTPUT_HEADINGS[1]}（3文以内）
-  {OUTPUT_HEADINGS[2]}（箇条書き）
-  {OUTPUT_HEADINGS[3]}（箇条書き）
-  {OUTPUT_HEADINGS[4]}（箇条書き。何がどうなったら見立てが変わるか）
-- 買う・売る・買い増す・持ち続けるべき、といった行動の推奨や命令、銘柄の順位付けは書かない
-"""
+def match_code(text: str) -> str:
+    """本文（印の欄を空にしたもの）の SHA-256 から作る 6 文字。"""
+    number = int.from_bytes(hashlib.sha256(text.encode("utf-8")).digest()[:4], "big")
+    letters = []
+    for _ in range(_CODE_LENGTH):
+        number, index = divmod(number, len(_CODE_ALPHABET))
+        letters.append(_CODE_ALPHABET[index])
+    return "".join(letters)
 
 
-def facts_to_json(facts: PromptFacts) -> dict[str, object]:
-    """4b の facts_json 用。dataclasses.asdict でネストした dataclass も辞書化する。"""
-    return dataclasses.asdict(facts)
+def sealed(render: Callable[[str], str]) -> tuple[str, str]:
+    """（本文, 照合の印）。`render` は印を受けて本文を組む。印は、印の欄を空にした本文から作る。"""
+    code = match_code(render(""))
+    return render(code), code
+
+
+def head_lines(subject: str, basis_date: date, code: str) -> list[str]:
+    """題の行と、役割と決まりの章。`subject` は「SMPA サンプル製薬 の資料と数字の説明」の形。"""
+    title = (
+        f"# {subject}"
+        f"（基準日 {basis_date.isoformat()}・指示の版 {POLICY_VERSION}・照合の印 {code}）"
+    )
+    return [title, "", "## 0. 役割と決まり", *POLICY_LINES]
+
+
+def answer_lead(code: str) -> str:
+    """答え方の章の 1 行目。"""
+    return f"最初の行に「照合の印: {code}」と書き、続けて次の 5 つの見出しを、この順で、見出しの文字を変えずに書いてください。"
+
+
+def periods_note(periods: int) -> str:
+    return f"長さの上限のため、年度ごとの値は新しい {periods} 期だけにして、古い期は省いた"
+
+
+def _memo_note(count: int) -> str:
+    if count == 0:
+        return "長さの上限のため、資料メモは省いた"
+    return f"長さの上限のため、資料メモは新しい {count} 件だけにした"
+
+
+def shrink_steps(longest: int, memos: int) -> Iterator[tuple[int, int, tuple[str, ...]]]:
+    """上限に収まるまで試す（年度の期数, 資料メモの数, 省いたことの断り）。
+
+    年度の値を古い期から 1 期まで減らし、次に古いほうの資料メモを落とす。
+    """
+    steps = [(periods, memos) for periods in range(max(longest, 1), 0, -1)]
+    steps += [(1, count) for count in range(memos - 1, -1, -1)]
+    for periods, count in steps:
+        notes: tuple[str, ...] = ()
+        if periods < longest:
+            notes = (periods_note(periods),)
+        if count < memos:
+            notes = (*notes, _memo_note(count))
+        yield periods, count, notes
+
+
+def shown_value(fact: Fact, periods: int) -> str:
+    """事実の値。年度ごとの値は、新しい `periods` 期だけ。"""
+    return _PERIOD_SEPARATOR.join(fact.periods[:periods]) if fact.periods else fact.value
+
+
+def numbered(facts: Sequence[Fact], keys: set[str], periods: int) -> tuple[NumberedFact, ...]:
+    used = [fact for fact in facts if fact.key in keys]
+    return tuple(
+        NumberedFact(
+            no=f"F{index:02d}",
+            key=fact.key,
+            name=fact.name,
+            value=shown_value(fact, periods),
+            as_of=fact.as_of,
+        )
+        for index, fact in enumerate(used, start=1)
+    )
+
+
+def fact_line(fact: NumberedFact) -> str:
+    tail = "" if fact.as_of is None else f"（{fact.as_of}）"
+    return f"{fact.no} {fact.name}: {fact.value}{tail}"
+
+
+def point_line(point: Point, good_word: str = "良い") -> str:
+    return f"{point.no} {point.question}（{good_word}＝{point.good}。事実 {'・'.join(point.facts)}）"
+
+
+def answer_rules(words: Sequence[Direction], direction_note: str, code: str) -> str:
+    """答え方の章。`words` は向きの 4 語、`direction_note` は何についての向きかの文。"""
+    return f"""{answer_lead(code)}
+
+## 要点
+3 文以内。
+
+## 論点ごとの読み
+論点 1 つにつき 1 行。形は次のとおり（縦棒で区切る。向きは 4 語のどれか 1 つ。{direction_note}）:
+P1 | {"／".join(DIRECTION_LABEL[word] for word in words)} | 根拠 F01,F02 | 理由を 1 文で
+
+## 逆の見方
+箇条書きで 3 つまで。上の読みに反する材料と、読みの限界。無ければ「ありません」と書く。
+
+## 資料から言えないこと
+箇条書き。
+
+## 次に確かめる事実
+箇条書き。どの数字がどうなったら、どの論点の読みが変わるか。"""
+
+
+def segment_line(segment: Segment) -> str:
+    return f"- 枠: {SEGMENT_LABEL[segment]}（{SEGMENT_PURPOSE[segment]}）"
+
+
+def _text(
+    source: HoldingFacts,
+    facts: Sequence[NumberedFact],
+    points: Sequence[Point],
+    notes: Sequence[str],
+    code: str,
+) -> str:
+    """`facts` は事実の後に資料メモの行（M01…）を続けたもの。"""
+    thesis = bool(source.thesis_lines)
+    basis = _THESIS_BASIS if thesis else DIRECTION_BASIS[source.segment]
+    parts = [
+        *head_lines(f"{source.ticker} {source.name} の資料と数字の説明", source.basis_date, code),
+        "",
+        "## 1. 枠と仮説" if thesis else "## 1. 枠",
+        f"{segment_line(source.segment)}{'の候補' if source.is_candidate else ''}",
+        *(f"- {line}" for line in (*source.frame_notes, *source.thesis_lines)),
+        "",
+        FACTS_SECTION,
+        *(fact_line(fact) for fact in facts),
+        *(f"- {note}" for note in notes),
+        "",
+        "## 3. 論点",
+        *(point_line(point) for point in points),
+        "",
+        ANSWER_SECTION,
+        answer_rules(ASPECT_WORDS, f"{basis}にとっての向きです", code),
+    ]
+    return "\n".join(parts) + "\n"
+
+
+def build_holding_prompt(source: HoldingFacts, *, limit: int = PROMPT_LIMIT) -> BuiltPrompt:
+    """1 銘柄（持っている銘柄か、候補）の読みの本文を組む。上限に収まらなければ `PromptTooLongError`。"""
+    all_memos = number_memos(source.memos)
+    # 期数は、資料メモを全部入れたときに立つ論点の事実で決める（メモを落とすのは 1 期まで減らした後）
+    conditions = source.conditions - {Condition.MEMO}
+    if all_memos:
+        conditions |= {Condition.MEMO}
+    every = {key for spec in specs_for(source.segment, conditions) for key in spec.facts}
+    longest = max((len(f.periods) for f in source.facts if f.key in every), default=0)
+    for periods, count, extra in shrink_steps(longest, len(all_memos)):
+        # 資料メモを全部落としたら、資料メモの論点は立てない
+        specs = specs_for(source.segment, conditions if count else conditions - {Condition.MEMO})
+        keys = {key for spec in specs for key in spec.facts}
+        facts = (*numbered(source.facts, keys, periods), *all_memos[:count])
+        points = number_points(
+            specs, {fact.key: fact.no for fact in facts}, thesis=bool(source.thesis_lines)
+        )
+        notes = (*source.notes, *extra)
+        text, code = sealed(lambda code: _text(source, facts, points, notes, code))
+        if len(text) <= limit:
+            return BuiltPrompt(text=text, match_code=code, facts=facts, points=points)
+    raise PromptTooLongError(f"本文が {limit} 字に収まりません")
+
+
+def facts_to_json(facts: Sequence[NumberedFact]) -> str:
+    return json.dumps([asdict(fact) for fact in facts], ensure_ascii=False)
+
+
+def facts_from_json(text: str | None) -> tuple[NumberedFact, ...]:
+    """保存した事実。前の形の行や壊れた行は空（画面を止めない）。"""
+    if not text:
+        return ()
+    try:
+        items = json.loads(text)
+        if not isinstance(items, list):
+            return ()
+        return tuple(
+            NumberedFact(
+                no=str(item["no"]),
+                key=str(item["key"]),
+                name=str(item["name"]),
+                value=str(item["value"]),
+                as_of=None if item["as_of"] is None else str(item["as_of"]),
+            )
+            for item in items
+        )
+    except (ValueError, TypeError, KeyError):
+        return ()

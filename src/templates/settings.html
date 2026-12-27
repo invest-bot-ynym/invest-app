@@ -35,6 +35,16 @@
   {{ ui.section_head("運用ルール", "", "", "RULES") }}
 
   <div class="card">
+    {% for group in view.rule_groups %}
+    <h3 class="section__subtitle">{{ group.title }}</h3>
+    {% for item in group.items %}
+    <div class="rule-item rule-item--two-line" data-section="rule_{{ item.name }}">
+      <span class="rule-item__label">{{ item.label }}<span class="rule-item__sub">{{ item.basis }}</span>
+        {%- if item.guide_href %}<a class="rule-edit-link" href="{{ item.guide_href }}">この値の根拠</a>{% endif %}</span>
+      <span class="rule-item__value">{{ item.shown }}{% if item.default_text %}<span class="rule-item__sub">{{ item.default_text }}</span>{% endif %}</span>
+    </div>
+    {% endfor %}
+    {% endfor %}
     <a class="rule-edit-link" href="/settings/rules/edit" data-section="rules_edit_link">編集する</a>
   </div>
 
@@ -67,30 +77,6 @@
     {% with rows = view.changes.rows %}
     {% include "partials/rule_change_rows.html" %}
     {% endwith %}
-  </div>
-</section>
-{% endif %}
-
-{% if view.ai_links %}
-{#
-  AI のリンク（4b。設計 docs/specs/2026-09-25-4b-answers-design.md B8）。
-  プロンプト画面の「○○を開く」の行き先。URL そのものは出さず、既定か設定済みかだけ示す。
-#}
-<section class="section" data-section="ai_links_section">
-  {{ ui.section_head("AI のリンク", "プロンプト画面から開く先", "", "AI LINKS") }}
-  <div class="card">
-    {% if view.ai_links.error_text %}
-    <p class="form-field__error" data-section="ai_links_error">
-      <span aria-hidden="true">!</span> {{ view.ai_links.error_text }}
-    </p>
-    {% endif %}
-    {% for row in view.ai_links.rows %}
-    <div class="rule-item">
-      <span class="rule-item__label">{{ row.label }}</span>
-      <span class="rule-item__value">{{ row.status_text }}</span>
-    </div>
-    {% endfor %}
-    <a class="rule-edit-link" href="{{ view.ai_links.edit_path }}" data-section="ai_links_edit_link">編集する</a>
   </div>
 </section>
 {% endif %}

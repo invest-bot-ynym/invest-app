@@ -1,8 +1,9 @@
-"""連邦の祝日の規則（EDGAR は連邦の祝日に提出を受け付けない。P3 判断 28）。
+"""EDGAR が提出を受け付けない平日（連邦の祝日の規則と、規則に無い臨時の休み。P3 判断 28）。
 
-標準ライブラリだけで書く。祝日でない平日に full-index が 1 行も無い日を、失敗として止めるために使う
-（`index.filings_for_day`）。固定の日付の祝日が土曜に当たれば前の金曜、日曜なら次の月曜を休みにする
-（元日が土曜なら前の年の 12/31）。
+標準ライブラリだけで書く。休みの日を土日と同じに飛ばすため（`ingest.catch_up`）と、休みでない平日に
+full-index が 1 行も無い日を、失敗として止めるため（`index.filings_for_day`）に使う。
+固定の日付の祝日が土曜に当たれば前の金曜、日曜なら次の月曜を休みにする（元日が土曜なら前の年の 12/31）。
+規則に無い臨時の休みは `EXTRA_CLOSED_DAYS` に日付を足す。
 
 ⚠ NYSE の休場日（`src/market/us_market_calendar.py`）とは別。聖金曜は連邦の祝日でなく、
 大統領の日・コロンブスデー・退役軍人の日は NYSE の休場日でない。
@@ -10,6 +11,14 @@
 
 from datetime import date, timedelta
 from functools import cache
+
+# 規則に無い臨時の休み（大統領令・国葬など）。SEC の告知（EDGAR News & Announcements）で確かめて足し、配置し直す。
+# 足さないと、full-index がその日より先へ進んだ回から、毎日の処理が失敗し続ける
+EXTRA_CLOSED_DAYS: frozenset[date] = frozenset(
+    {
+        date(2026, 12, 24),  # 大統領令（2026-12-11 署名）。SEC の告知は 2026-12-15
+    }
+)
 
 
 def _nth_weekday(year: int, month: int, weekday: int, n: int) -> date:
@@ -58,3 +67,8 @@ def is_federal_holiday(day: date) -> bool:
     """連邦の祝日（振り替えた後の休みの日）か。"""
     # 翌年の元日が土曜なら、その休みは今年の 12/31 に来る
     return day in _holidays_of(day.year) or day in _holidays_of(day.year + 1)
+
+
+def is_edgar_closed(day: date) -> bool:
+    """連邦の祝日、または `EXTRA_CLOSED_DAYS` にある日（週末かどうかは見ない）。"""
+    return day in EXTRA_CLOSED_DAYS or is_federal_holiday(day)

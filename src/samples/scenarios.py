@@ -10,53 +10,100 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import TypedDict, Unpack
 
+from src.analysis.concentration import Group
+from src.analysis.segments import Segment
+from src.analysis.signals import NO_THESIS, SignalKind, kinds_for
+from src.domain.signal_board import (
+    THESIS_KINDS,
+    HoldingSignals,
+    OpenEvent,
+    ShownSignal,
+    ShownState,
+    WaitReason,
+)
 from src.domain.types import (
-    Alert,
-    AlertKind,
     Analysis,
     Candidate,
-    Classification,
     EntryPriceSource,
     Holding,
     PortfolioSnapshot,
     PreviousValues,
-    SatelliteStrategy,
     SecurityKind,
     Settings,
     ThesisNotes,
 )
+from src.market.candidate_list import CandidateCounts
 
 DEFAULT_SCENARIO = "normal"
 
-_DATA_AS_OF = date(2026, 7, 26)
+# 足が確定しているはずの最新の取引日（金曜）と、その前の取引日
+_EXPECTED = date(2026, 7, 24)
+_PREVIOUS = date(2026, 7, 23)
 _UPDATED_AT = datetime(2026, 7, 27, 7, 10)
-_NEXT_AUTO_CHECK = datetime(2026, 7, 28, 7, 0)
 # 「今年」「直近12か月」の基準日（SAMPLE_DATA.md「長期保有の配当の実績」の基準日）
 _TODAY = date(2026, 7, 27)
+
+# ホームのダミー表示の「条件がそろった候補」の数
+SAMPLE_CANDIDATE_COUNTS = CandidateCounts(trade_date=_EXPECTED, rotation=3, multibagger=2)
+
+
+def _signals(
+    segment: Segment,
+    *,
+    close: str,
+    entry_value: str | None,
+    high: str | None = None,
+    is_etf: bool = False,
+    fired: tuple[SignalKind, ...] = (),
+    events: tuple[OpenEvent, ...] = (),
+    waiting: ShownSignal | None = None,
+    trade_date: date = _EXPECTED,
+) -> HoldingSignals:
+    """架空の判定の結果。`waiting` を渡すと、全部の種別がその状態になる。"""
+
+    def shown(kind: SignalKind) -> ShownSignal:
+        if waiting is not None:
+            return waiting
+        if kind in THESIS_KINDS:
+            return ShownSignal(ShownState.UNKNOWN, WaitReason.INPUT, missing=NO_THESIS)
+        return ShownSignal(ShownState.FIRED if kind in fired else ShownState.CLEAR)
+
+    return HoldingSignals(
+        trade_date=trade_date,
+        close=Decimal(close),
+        entry_value=None if entry_value is None else Decimal(entry_value),
+        high=None if high is None else Decimal(high),
+        states={kind: shown(kind) for kind in kinds_for(segment, is_etf=is_etf)},
+        open_events=events,
+    )
+
+
+def _event(kind: SignalKind, setting: str, value: int) -> OpenEvent:
+    return OpenEvent(
+        event_id=1,
+        kind=kind,
+        occurred_on=_EXPECTED,
+        found_on=_EXPECTED,
+        stage=1,
+        resolved_on=None,
+        decision=None,
+        decided_on=None,
+        settings={setting: value},
+        evidence={},
+    )
 
 
 def _pfe() -> Holding:
     return Holding(
         ticker="SMPA",
         name="サンプル製薬",
-        classification=Classification.CORE,
+        segment=Segment.CORE,
         kind=SecurityKind.STOCK,
         category_label="長期保有・高配当個別株",
         entry_date=date(2024, 3, 12),
         entry_price=Decimal("28.50"),
         entry_price_source=EntryPriceSource.FILL,
-        price=Decimal("26.80"),
-        dividend_per_share_annual=Decimal("1.72"),
-        dividend_yield=Decimal("6.4"),
-        next_dividend_date=date(2026, 9, 5),
-        next_dividend_per_share=Decimal("0.43"),
-        alerts=(
-            Alert(
-                AlertKind.REVIEW_CONDITION,
-                "SMPA",
-                "配当性向が 85% を超えました（現在 88%）",
-            ),
-        ),
+        signals=_signals(Segment.CORE, close="26.80", entry_value="28.50"),
         analysis=Analysis(
             last_analyzed=date(2026, 7, 19),
             thesis="一部弱まっている",
@@ -75,24 +122,13 @@ def _vti() -> Holding:
     return Holding(
         ticker="SMPE",
         name="サンプル全米株式ETF",
-        classification=Classification.CORE,
+        segment=Segment.CORE,
         kind=SecurityKind.ETF,
         category_label="長期保有・インデックスETF",
         entry_date=date(2023, 11, 2),
         entry_price=Decimal("268.00"),
         entry_price_source=EntryPriceSource.LEGACY_AVERAGE,
-        price=Decimal("295.40"),
-        dividend_per_share_annual=Decimal("3.85"),
-        dividend_yield=Decimal("1.3"),
-        next_dividend_date=date(2026, 9, 24),
-        alerts=(
-            Alert(
-                AlertKind.DIVIDEND_UPDATED,
-                "SMPE",
-                "次回分配金が確定しました（2026-09-24）",
-            ),
-        ),
-        improvements=("増配",),
+        signals=_signals(Segment.CORE, is_etf=True, close="295.40", entry_value="268.00"),
         analysis=Analysis(
             last_analyzed=date(2026, 7, 19),
             thesis="維持",
@@ -107,22 +143,14 @@ def _txn() -> Holding:
     return Holding(
         ticker="SMPS",
         name="サンプル半導体",
-        classification=Classification.SATELLITE,
+        segment=Segment.ROTATION,
         kind=SecurityKind.STOCK,
         category_label="乗換戦略",
-        strategy=SatelliteStrategy.ROTATION,
         entry_date=date(2026, 5, 18),
         entry_price=Decimal("182.30"),
         entry_price_source=EntryPriceSource.FILL,
-        price=Decimal("198.20"),
-        dividend_per_share_annual=Decimal("5.44"),
-        dividend_yield=Decimal("2.7"),
-        alerts=(
-            Alert(
-                AlertKind.UNCHECKED_EARNINGS,
-                "SMPS",
-                "2026-07-23 に決算発表。まだ確認していません",
-            ),
+        signals=_signals(
+            Segment.ROTATION, close="198.20", entry_value="182.30", high="205.00"
         ),
         analysis=Analysis(
             last_analyzed=None,
@@ -141,23 +169,18 @@ def _acme() -> Holding:
     """育成戦略（MULTIBAGGER）の保有銘柄。架空のティッカー・架空の企業。
 
     チップ3種類（長期保有・乗換戦略・育成戦略）を normal シナリオで並べて
-    確認できるようにするために足す（設計書 3-4）。無配なのは、育成戦略の
-    銘柄は事業成長そのものが投資根拠であり、配当を評価軸にしないため。
+    確認できるようにするために足す（設計書 3-4）。
     """
     return Holding(
         ticker="ACME",
         name="アクメ・ロボティクス",
-        classification=Classification.SATELLITE,
+        segment=Segment.MULTIBAGGER,
         kind=SecurityKind.STOCK,
         category_label="育成戦略・成長株",
-        strategy=SatelliteStrategy.MULTIBAGGER,
         entry_date=date(2026, 2, 9),
         entry_price=Decimal("45.00"),
         entry_price_source=EntryPriceSource.FILL,
-        price=Decimal("58.30"),
-        dividend_per_share_annual=Decimal("0"),
-        dividend_yield=Decimal("0"),
-        alerts=(),
+        signals=_signals(Segment.MULTIBAGGER, close="58.30", entry_value="45.00", high="62.00"),
         analysis=Analysis(
             last_analyzed=date(2026, 7, 20),
             thesis="維持",
@@ -191,12 +214,11 @@ class _SnapshotOverrides(TypedDict, total=False):
     updated_at: datetime | None
     last_import_at: datetime | None
     previous: PreviousValues | None
-    next_auto_check: datetime | None
-    last_review_date: date | None
-    last_review_count: int | None
+    expected_day: date | None
     error_unavailable_items: tuple[str, ...]
     is_sample: bool
     today: date | None
+    same_industry: tuple[Group, ...]
 
 
 def _base(**kwargs: Unpack[_SnapshotOverrides]) -> PortfolioSnapshot:
@@ -209,59 +231,103 @@ def _base(**kwargs: Unpack[_SnapshotOverrides]) -> PortfolioSnapshot:
     defaults = PortfolioSnapshot(
         holdings=(_pfe(), _vti(), _txn(), _acme()),
         settings=Settings(),
-        data_as_of=_DATA_AS_OF,
+        data_as_of=_EXPECTED,
         updated_at=_UPDATED_AT,
-        next_auto_check=_NEXT_AUTO_CHECK,
-        last_review_date=date(2026, 7, 24),
-        last_review_count=3,
+        expected_day=_EXPECTED,
         is_sample=True,
         today=_TODAY,
     )
     return replace(defaults, **kwargs)
 
 
-def _no_alerts(holding: Holding) -> Holding:
-    return replace(holding, alerts=())
-
-
 # --- 各シナリオ -------------------------------------------------------------
 
 
+def _txn_stopped() -> Holding:
+    """損切りの線を割った SMPS（利益を守る線は割っていない）。"""
+    return replace(
+        _txn(),
+        signals=_signals(
+            Segment.ROTATION,
+            close="170.00",
+            entry_value="182.30",
+            high="185.00",
+            fired=(SignalKind.STOP,),
+            events=(_event(SignalKind.STOP, "rotation_stop_pct", 5),),
+        ),
+    )
+
+
+def _jumped() -> Holding:
+    """株価が大きく動いて、次の取引日を待っている乗換の銘柄。"""
+    return replace(
+        _txn(),
+        ticker="SMPT",
+        name="サンプル電子部品",
+        signals=_signals(
+            Segment.ROTATION,
+            close="96.00",
+            entry_value="90.00",
+            high="99.00",
+            waiting=ShownSignal(ShownState.UNKNOWN, WaitReason.JUMP, day=_EXPECTED),
+            trade_date=_PREVIOUS,
+        ),
+        analysis=None,
+    )
+
+
 def _normal() -> PortfolioSnapshot:
-    return _base()
+    return _base(holdings=(_pfe(), _vti(), _txn_stopped(), _acme()))
+
+
+def _sell_and_undecided() -> PortfolioSnapshot:
+    return _base(holdings=(_pfe(), _vti(), _txn_stopped(), _jumped(), _acme()))
+
+
+def _waiting() -> PortfolioSnapshot:
+    """全部の銘柄が最新の取引日の株価を取得中（前の判定はある）。"""
+    pending = ShownSignal(ShownState.PENDING, WaitReason.FETCHING)
+    holdings: list[Holding] = []
+    for holding in (_pfe(), _vti(), _txn(), _acme()):
+        assert holding.signals is not None
+        states = dict.fromkeys(holding.signals.states, pending)
+        signals = replace(holding.signals, states=states, trade_date=_PREVIOUS)
+        holdings.append(replace(holding, signals=signals))
+    return _base(holdings=tuple(holdings))
+
+
+def _review() -> PortfolioSnapshot:
+    """見直しの合図だけ（ACME の急落）。"""
+    acme = replace(
+        _acme(),
+        signals=_signals(
+            Segment.MULTIBAGGER,
+            close="42.00",
+            entry_value="45.00",
+            high="62.00",
+            fired=(SignalKind.DRAWDOWN,),
+            events=(_event(SignalKind.DRAWDOWN, "multibagger_drawdown_pct", 30),),
+        ),
+    )
+    return _base(holdings=(_pfe(), _vti(), _txn(), acme))
 
 
 def _normal_missing() -> PortfolioSnapshot:
-    """SMPA の1株当たり配当が取れず、SMPS の買った日と買値が未登録。"""
-    return _base(
-        holdings=(
-            replace(
-                _pfe(),
-                dividend_per_share_annual=None,
-                next_dividend_date=None,
-                next_dividend_per_share=None,
-            ),
-            _vti(),
-            replace(
-                _txn(), entry_date=None, entry_price=None, entry_price_source=None
-            ),
-        )
+    """SMPS の買った日と買値が未登録。"""
+    missing = ShownSignal(ShownState.UNKNOWN, WaitReason.INPUT, missing="買った日")
+    smps = replace(
+        _txn(),
+        entry_date=None,
+        entry_price=None,
+        entry_price_source=None,
+        signals=_signals(Segment.ROTATION, close="198.20", entry_value=None, waiting=missing),
     )
+    return _base(holdings=(_pfe(), _vti(), smps))
 
 
 def _zero() -> PortfolioSnapshot:
-    return _base(holdings=tuple(_no_alerts(h) for h in (_pfe(), _vti(), _txn())))
-
-
-def _zero_missing() -> PortfolioSnapshot:
-    """要確認0件かつ一部欠損。デザインに該当画面がないので実装で作る。"""
-    return _base(
-        holdings=(
-            _no_alerts(_pfe()),
-            _no_alerts(replace(_vti(), price=None)),
-            _no_alerts(_txn()),
-        )
-    )
+    """合図も、判定できていないものも無い。"""
+    return _base()
 
 
 def _error() -> PortfolioSnapshot:
@@ -271,7 +337,7 @@ def _error() -> PortfolioSnapshot:
         previous=PreviousValues(as_of=datetime(2026, 7, 26, 7, 5)),
         error_unavailable_items=(
             "本日の株価",
-            "要確認の判定",
+            "合図の判定",
             "配当の更新有無",
         ),
     )
@@ -290,27 +356,17 @@ def _loading() -> PortfolioSnapshot:
     return _base(is_loading=True)
 
 
-def _unjudged() -> PortfolioSnapshot:
-    """判定できた分は0件、SMPS だけ判定が終わっていない。"""
-    return _base(
-        holdings=(
-            _no_alerts(_pfe()),
-            _no_alerts(_vti()),
-            replace(_txn(), alerts=None),
-        )
-    )
-
-
 SCENARIOS: dict[str, Callable[[], PortfolioSnapshot]] = {
     "normal": _normal,
     "normal_missing": _normal_missing,
+    "sell_and_undecided": _sell_and_undecided,
+    "waiting": _waiting,
     "zero": _zero,
-    "zero_missing": _zero_missing,
+    "review": _review,
     "error": _error,
     "error_no_previous": _error_no_previous,
     "empty": _empty,
     "loading": _loading,
-    "unjudged": _unjudged,
 }
 
 
@@ -338,9 +394,8 @@ class _CandidateOverrides(TypedDict, total=False):
     ticker: str
     name: str
     kind: SecurityKind
-    planned_classification: Classification
+    planned_segment: Segment
     category_label: str
-    planned_strategy: SatelliteStrategy | None
     price: Decimal | None
     target_buy_price: Decimal | None
     dividend_yield: Decimal | None
@@ -349,12 +404,18 @@ class _CandidateOverrides(TypedDict, total=False):
     thesis_notes: ThesisNotes | None
 
 
+def _without_close(holding: Holding) -> Holding:
+    """株価が無いので、買値からの % を出せない保有。"""
+    assert holding.signals is not None
+    return replace(holding, signals=replace(holding.signals, close=None))
+
+
 def _ko(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
     defaults = Candidate(
         ticker="KO",
         name="コカ・コーラ",
         kind=SecurityKind.STOCK,
-        planned_classification=Classification.CORE,
+        planned_segment=Segment.CORE,
         category_label="長期保有・高配当個別株",
         price=Decimal("64.20"),
         target_buy_price=Decimal("60.00"),
@@ -369,9 +430,8 @@ def _msft(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         ticker="MSFT",
         name="マイクロソフト",
         kind=SecurityKind.STOCK,
-        planned_classification=Classification.SATELLITE,
+        planned_segment=Segment.MULTIBAGGER,
         category_label="育成戦略・成長株",
-        planned_strategy=SatelliteStrategy.MULTIBAGGER,
         price=Decimal("412.00"),
         target_buy_price=Decimal("380.00"),
         dividend_yield=Decimal("0.7"),
@@ -385,7 +445,7 @@ def _jnj(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         ticker="JNJ",
         name="ジョンソン・エンド・ジョンソン",
         kind=SecurityKind.STOCK,
-        planned_classification=Classification.CORE,
+        planned_segment=Segment.CORE,
         category_label="長期保有・高配当個別株",
         price=Decimal("158.40"),
         target_buy_price=Decimal("150.00"),
@@ -400,7 +460,7 @@ def _schd(**overrides: Unpack[_CandidateOverrides]) -> Candidate:
         ticker="SCHD",
         name="シュワブ米国配当株式ETF",
         kind=SecurityKind.ETF,
-        planned_classification=Classification.CORE,
+        planned_segment=Segment.CORE,
         category_label="長期保有・配当ETF",
         price=Decimal("82.10"),
         target_buy_price=Decimal("78.00"),
@@ -415,10 +475,10 @@ def _list_base(**overrides: Unpack[_SnapshotOverrides]) -> PortfolioSnapshot:
         holdings=(_pfe(), _vti(), _txn(), _acme()),
         candidates=(_ko(), _msft(), _jnj(), _schd()),
         settings=Settings(),
-        data_as_of=_DATA_AS_OF,
+        data_as_of=_EXPECTED,
         updated_at=_UPDATED_AT,
         last_import_at=datetime(2026, 7, 27, 6, 30),
-        next_auto_check=_NEXT_AUTO_CHECK,
+        expected_day=_EXPECTED,
         is_sample=True,
     )
     return replace(defaults, **overrides)
@@ -454,11 +514,7 @@ def _list_candidates_only() -> PortfolioSnapshot:
 def _list_missing() -> PortfolioSnapshot:
     """並べ替えで末尾に行くものを、保有にも候補にも入れておく。"""
     return _list_base(
-        holdings=(
-            _pfe(),
-            replace(_vti(), price=None),
-            replace(_txn(), dividend_yield=None),
-        ),
+        holdings=(_pfe(), _without_close(_vti()), _txn()),
         candidates=(
             _ko(),
             _msft(target_buy_price=None),

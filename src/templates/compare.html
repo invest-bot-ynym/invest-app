@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% import "macros/ui.html" as ui %}
+{#
+  今の乗換の銘柄（A）と候補（B）の比べの画面 `/holdings/{ticker}/compare/{other}`
+  （作り直し③ 設計 12-2。src/view/compare_page.py の ComparePageView）。
+  材料ごとに、名前の行・A の値の行・B の値の行を積む（390px の幅で 2 列にすると、年度の値が折れて読みにくい）。
+#}
+{% block title %}{{ view.title }} 比べ{% endblock %}
+{% block content %}
+<header class="screen-head" data-section="compare_header">
+  <h1 class="screen-head__title">{{ view.title }}</h1>
+  <p class="sub">{{ view.names_text }}</p>
+  <p class="sub">{{ view.basis_text }}</p>
+  <p class="note">{{ view.not_signal_text }}</p>
+  {% for link in view.links %}
+  <p><a class="rule-edit-link" href="{{ link.href }}">{{ link.label }}</a></p>
+  {% endfor %}
+</header>
+
+{% include "partials/ai_readings_block.html" %}
+
+<section class="section" data-section="compare_facts">
+  {{ ui.section_head("並べた材料", "", "", "FACTS") }}
+  {% for row in view.rows %}
+  <div class="card" data-compare-row>
+    <p class="sub">{{ row.name }}</p>
+    <p class="cand-line"><span class="ai-readings__label">A</span> <span class="num">{{ row.a }}</span></p>
+    <p class="cand-line"><span class="ai-readings__label">B</span> <span class="num">{{ row.b }}</span></p>
+  </div>
+  {% else %}
+  <p class="note">{{ view.empty_text }}</p>
+  {% endfor %}
+  {% for text in view.notes %}
+  <p class="note">{{ text }}</p>
+  {% endfor %}
+  {% include "_data_source.html" %}
+</section>
+{% endblock %}

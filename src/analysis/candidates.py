@@ -1,0 +1,188 @@
+"""次に買う候補の条件と、並べる値（枠ごと）。
+
+設計 3-4・5-3・6-3・7-2（docs/specs/2026-12-20-analysis-rebuild-design.md）と、C 部の計画の
+判断 1・2・5（docs/plans/2026-12-24-analysis-rebuild-c.md）。
+毎日の処理（Actions）とブラウザが同じ関数を呼ぶ。先頭の import は標準ライブラリと
+`src.analysis` だけ。数は Fraction。閾値は固定の運用値で、過去のデータでは確かめていない。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from fractions import Fraction
+from typing import Any
+
+from src.analysis.judgement import Check, Verdict, all_of, at_least, at_most, rank_int
+from src.analysis.segments import Segment
+
+# 条件の式か閾値を変えたら上げる（候補の一式と見送りの記録に残る）
+CANDIDATES_VERSION = "candidates-1"
+
+# rotation（設計 5-3）
+MIN_GROSS_PROFIT_TO_ASSETS = Fraction(1, 10)
+MAX_SHARE_INCREASE = Fraction(3, 100)
+MIN_DISTANCE_FROM_HIGH = Fraction(-1, 10)
+MAX_OVER_SMA = Fraction(1, 4)
+MAX_OVER_21_DAYS = Fraction(3, 10)
+# multibagger（設計 6-3）
+MULTIBAGGER_MAX_SHARE_INCREASE = Fraction(5, 100)
+# core（設計 7-2）
+MIN_STREAK_YEARS = 5
+MIN_FCF_COVERAGE = Fraction(1)
+# 1 年でこれより減った株式数は、単位の打ち間違いを疑い「判定できない」にする（計画の判断 5）
+SHARE_DROP_LIMIT = Fraction(-1, 2)
+
+_RANK_STEPS = {Segment.ROTATION: Fraction(1, 100), Segment.MULTIBAGGER: Fraction(1, 1000)}
+_COVERAGE_STEP = Fraction(1, 10)
+
+NOT_OVEREXTENDED = "not_overextended"
+
+
+class CandidateState(StrEnum):
+    QUALIFIED = "qualified"
+    OVEREXTENDED = "overextended"
+    UNKNOWN = "unknown"
+    REJECTED = "rejected"
+
+
+@dataclass(frozen=True)
+class CompanyFigures:
+    """1 社の財務の材料のうち、候補の条件が読むもの。無い値は None。"""
+
+    gross_profit_to_assets: Fraction | None
+    share_change: Fraction | None
+    revenue_growth: Fraction | None
+    gross_profit_growth: Fraction | None
+    asset_profit_gap: Fraction | None
+    fcf_coverage: Fraction | None
+    fcf_positive: bool | None
+    dividend_streak_years: int | None
+    is_loss: bool | None
+
+
+def _above_zero(value: Fraction | None, *, name: str) -> Check:
+    if value is None:
+        return Check(Verdict.UNKNOWN, name)
+    return Check(Verdict.MET if value > 0 else Verdict.UNMET)
+
+
+def _below_zero(value: Fraction | None, *, name: str) -> Check:
+    return _above_zero(None if value is None else -value, name=name)
+
+
+def _is_true(value: bool | None, *, name: str) -> Check:
+    if value is None:
+        return Check(Verdict.UNKNOWN, name)
+    return Check(Verdict.MET if value else Verdict.UNMET)
+
+
+def _shares(value: Fraction | None, limit: Fraction) -> Check:
+    if value is not None and value < SHARE_DROP_LIMIT:
+        value = None
+    return at_most(value, limit, name="株式数の増減")
+
+
+def rotation_company_checks(f: CompanyFigures) -> dict[str, Check]:
+    """乗換戦略の、株価の要らない条件（業績の質・業績の伸び）。"""
+    return {
+        "quality": all_of(
+            [
+                at_least(
+                    f.gross_profit_to_assets,
+                    MIN_GROSS_PROFIT_TO_ASSETS,
+                    name="総資産に対する粗利益",
+                ),
+                _shares(f.share_change, MAX_SHARE_INCREASE),
+            ]
+        ),
+        "growth": all_of(
+            [
+                _above_zero(f.revenue_growth, name="売上の伸び"),
+                _above_zero(f.gross_profit_growth, name="粗利益の伸び"),
+            ]
+        ),
+    }
+
+
+def rotation_price_checks(
+    *,
+    distance: Fraction | None,
+    excess: Fraction | None,
+    industry: Fraction | None,
+    overextension: tuple[Fraction, Fraction] | None,
+) -> dict[str, Check]:
+    """乗換戦略の、株価の条件（強さ・上がりすぎていない）。
+
+    `industry` が None（同じ業種のほかの銘柄が 3 社未満）なら、業種の強さを数えない（設計 4 章）。
+    """
+    strength = [
+        at_least(distance, MIN_DISTANCE_FROM_HIGH, name="高値からの距離"),
+        _above_zero(excess, name="指数に対する上昇率"),
+    ]
+    if industry is not None:
+        strength.append(_above_zero(industry, name="業種の強さ"))
+    if overextension is None:
+        not_over = Check(Verdict.UNKNOWN, "上がりすぎ")
+    else:
+        not_over = all_of(
+            [
+                at_most(overextension[0], MAX_OVER_SMA, name="50 日移動平均からの距離"),
+                at_most(overextension[1], MAX_OVER_21_DAYS, name="直近 21 取引日の上昇率"),
+            ]
+        )
+    return {"strength": all_of(strength), NOT_OVEREXTENDED: not_over}
+
+
+def multibagger_checks(f: CompanyFigures) -> dict[str, Check]:
+    """育成戦略の条件。FCF 利回りがプラスかは、FCF の向きと同じ（時価総額は必ず正）。"""
+    return {
+        "fcf": _is_true(f.fcf_positive, name="FCF"),
+        "shares": _shares(f.share_change, MULTIBAGGER_MAX_SHARE_INCREASE),
+        "gap": _below_zero(f.asset_profit_gap, name="資産と利益の伸びの差"),
+        "revenue": _above_zero(f.revenue_growth, name="売上の伸び"),
+    }
+
+
+def core_checks(f: CompanyFigures) -> dict[str, Check]:
+    """長期保有の条件（増配の年数・損失でない・FCF で賄えている）。"""
+    years = None if f.dividend_streak_years is None else Fraction(f.dividend_streak_years)
+    return {
+        "streak": at_least(years, Fraction(MIN_STREAK_YEARS), name="増配の年数"),
+        "no_loss": _is_true(None if f.is_loss is None else not f.is_loss, name="損失"),
+        "covered": at_least(f.fcf_coverage, MIN_FCF_COVERAGE, name="FCF で賄えているか"),
+    }
+
+
+def candidate_state(checks: Mapping[str, Check]) -> CandidateState:
+    """条件を「かつ」で合わせた状態。上がりすぎだけがそろわないときは OVEREXTENDED。"""
+    over = checks.get(NOT_OVEREXTENDED)
+    if over is not None and over.verdict is Verdict.UNMET:
+        others = [c for key, c in checks.items() if key != NOT_OVEREXTENDED]
+        if all_of(others).verdict is Verdict.MET:
+            return CandidateState.OVEREXTENDED
+    return {
+        Verdict.MET: CandidateState.QUALIFIED,
+        Verdict.UNMET: CandidateState.REJECTED,
+        Verdict.UNKNOWN: CandidateState.UNKNOWN,
+    }[all_of(list(checks.values())).verdict]
+
+
+def rank_value(segment: Segment, value: Fraction | None) -> int | None:
+    """並べる値。乗換は指数に対する上昇率（1% 刻み）、育成は FCF 利回り（0.1% 刻み）。"""
+    return None if value is None else rank_int(value, step=_RANK_STEPS[segment])
+
+
+def core_rank(f: CompanyFigures) -> tuple[int | None, int | None]:
+    """長期保有の並べる値（増配の年数、FCF で賄えているか〔0.1 刻み〕）。"""
+    coverage = f.fcf_coverage
+    return (
+        f.dividend_streak_years,
+        None if coverage is None else rank_int(coverage, step=_COVERAGE_STEP),
+    )
+
+
+def rank_key(symbol: str, *values: int | None) -> tuple[Any, ...]:
+    """並べ替えの鍵。値の大きい順（値の無い行は後ろ）、同じなら ticker の順。"""
+    return (*((value is None, -(value or 0)) for value in values), symbol)

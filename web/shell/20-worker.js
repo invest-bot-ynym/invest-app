@@ -477,11 +477,15 @@ function onWorkerMessage(source, message) {
       setNotice("通信できません", [{ label: "再試行", onClick: () => restartWorker() }]);
       break;
     case "data-missing":
-      // 公開データを取れず、この端末にも前の版が無い（P3 判断 16）。起動を止める
+      // 公開データを取れず、この端末にも前の版が無い（P3 判断 16）。起動を止める。
+      // 版の違いは通信の問題ではない（配布の後、毎日の処理が公開データを作り直すまで続く）
       stopWorker();
-      setNotice("公開データを取得できません。通信を確かめてから、もう一度試してください", [
-        { label: "再試行", onClick: () => restartWorker() },
-      ]);
+      setNotice(
+        message.reason === "version"
+          ? "公開データが、まだこのアプリの版になっていません。アプリを新しくした後は、毎日の処理が終わるまで 2 時間ほどかかります"
+          : "公開データを取得できません。通信を確かめてから、もう一度試してください",
+        [{ label: "再試行", onClick: () => restartWorker() }],
+      );
       break;
     case "data-updated":
       // 公開データを替えた・上書きを当てた・判定を保存した。入力の途中でなければ今の画面を取り直し、
@@ -567,6 +571,8 @@ const UNLOCK_FAILED_TEXT = {
   unsure: "前回の書き込みが保存されたかを確かめています。通信できるときに開き直してから登録し直してください",
   "not-ready": "準備中です。少し待ってからもう一度送ってください",
   error: "解錠できませんでした。アプリを開けませんでした",
+  // 配布の直後の 1 回目の再読み込みは、サービスワーカーが古い一式を出す。もう 1 回で新しい一式になる
+  version: "アプリの版と、保存したデータの版が合いません。再読み込みしてください。直らないときは、もう 1 回再読み込みしてください",
 };
 
 function onUnlockFailed(reason) {
@@ -576,6 +582,7 @@ function onUnlockFailed(reason) {
   pendingPrf = null;
   const text = UNLOCK_FAILED_TEXT[reason] ?? "解錠できませんでした";
   restartNote = null;
+  if (reason === "version") setNotice(text, [{ label: "再読み込み", onClick: () => location.reload() }]);
   if (workerState === "unlocked") {
     // 開いた後の登録し直しの失敗。画面は登録の形のまま
     renderUnlock([text]);

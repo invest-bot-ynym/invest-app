@@ -148,10 +148,10 @@ def render_price_chart(
     ticker: str,
     bars: Sequence[PriceBarInput],
     period: ChartPeriod,
-    stop_price: Fraction | None,
+    lines: Sequence[tuple[str, Fraction]],
     markers: Sequence[Marker],
 ) -> PriceChart:
-    """価格チャートを組み立てる（計画 Task 3 の手順1〜11）。"""
+    """価格チャートを組み立てる（計画 Task 3 の手順1〜11）。`lines` は横の参照線（見出しと値）。"""
     points = price_points(bars)
     displayed = limit_points(points[-period.days :])
 
@@ -167,7 +167,7 @@ def render_price_chart(
     count = len(displayed)
     xs = [_x_for_index(i, count) for i in range(count)]
 
-    lo, hi = _price_domain(displayed, stop_price)
+    lo, hi = _price_domain(displayed, lines)
     ticks = nice_ticks(lo, hi)
     step = ticks[1] - ticks[0] if len(ticks) > 1 else Fraction(1)
     price_scale = LinearScale(lo, hi, _PRICE_Y_BOTTOM, _PRICE_Y_TOP)
@@ -194,10 +194,10 @@ def render_price_chart(
             if len(segment) >= 2:
                 body.append(polyline(segment, cls))
 
-    if stop_price is not None:
-        y = price_scale.map(stop_price)
-        body.append(line(_X_LEFT, y, _X_RIGHT, y, "chart__ref chart__ref--stop"))
-        body.append(text(_LABEL_X, y - 3, "逆指値候補", "chart__axis-text"))
+    for label, value in lines:
+        y = price_scale.map(value)
+        body.append(line(_X_LEFT, y, _X_RIGHT, y, "chart__ref chart__ref--line"))
+        body.append(text(_LABEL_X, y - 3, label, "chart__axis-text"))
 
     first_day = displayed[0].day
     last_day = displayed[-1].day
@@ -258,14 +258,13 @@ def _x_for_index(index: int, count: int) -> float:
 
 
 def _price_domain(
-    displayed: Sequence[PricePoint], stop_price: Fraction | None
+    displayed: Sequence[PricePoint], lines: Sequence[tuple[str, Fraction]]
 ) -> tuple[Fraction, Fraction]:
-    """縦軸（価格）の domain。終値・SMA（None を除く）・`stop_price` の最小〜最大に余白を足す。"""
+    """縦軸（価格）の domain。終値・SMA（None を除く）・参照線の値の最小〜最大に余白を足す。"""
     values: list[Fraction] = [p.close for p in displayed]
     values.extend(v for p in displayed if (v := p.sma50) is not None)
     values.extend(v for p in displayed if (v := p.sma200) is not None)
-    if stop_price is not None:
-        values.append(stop_price)
+    values.extend(value for _, value in lines)
     return padded(min(values), max(values))
 
 

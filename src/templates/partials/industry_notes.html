@@ -1,0 +1,9 @@
+{# 同じ業種の組（保有銘柄の節の見出しのすぐ下）。組が無ければ何も出さない #}
+{% if industry_lines %}
+<div data-section="same_industry">
+  {% for line in industry_lines %}
+  <p class="sub"><span aria-hidden="true">!</span> {{ line }}</p>
+  {% endfor %}
+  <p class="sub">資産の偏りではなく、銘柄の数です</p>
+</div>
+{% endif %}

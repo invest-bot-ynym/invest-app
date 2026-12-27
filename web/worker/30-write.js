@@ -459,6 +459,23 @@ async function afterReopenFailure(result) {
   }
 }
 
+// 今の画面を出した後に、裏の保存（判定・API キー）が最新を読み直してメモリの DB が替わったときの、替わる前の DB。無ければ null。
+// 入力の途中の画面は取り直さない（殻の onDataUpdated）ので、古い画面のフォームが、替わった後の DB に送られてくることがある。
+// 次に画面を出したら捨てる（40-requests.js の GET）
+let screenDb = null;
+
+// 送られてきた書き込みの対象が、画面を出した後に別の端末で変わっていたか（買い直した・枠を付け替えた・設定を変えた など）
+function changedSinceScreen(described) {
+  if (screenDb === null || described.policy !== "guarded") return false;
+  const now = py2.snapshotDb();
+  py2.restoreDb(screenDb);
+  try {
+    return py2.targetHash(described.target_key) !== described.base_hash;
+  } finally {
+    py2.restoreDb(now);
+  }
+}
+
 // 書き込みの要求 1 つ（判断 17 の待ち行列の中で、1 度に 1 つ）。戻り値は {response, keepInput?}
 async function writeRequest(method, target, headers, body) {
   if (state === "offline") return { response: screen(409, "保存していません", TEXT.offline) };
@@ -470,6 +487,7 @@ async function writeRequest(method, target, headers, body) {
   const upper = method.toUpperCase();
   const described = py2.describe(upper, path, headerValue(headers, "content-type"), body);
   if (!described) return { response: screen(405, "使えません", TEXT.excluded) };
+  if (changedSinceScreen(described)) return keep("保存していません", TEXT.conflict);
   const opId = crypto.randomUUID();
   post({ type: "save-status", kind: "sending" });
   let snapshot = py2.snapshotDb();
@@ -486,6 +504,8 @@ async function writeRequest(method, target, headers, body) {
     // 入力の検査に落ちた等。送らない（W2）
     py2.restoreDb(snapshot);
     await postSaveStatus(currentSaveKind());
+    // 書く先が手元の DB に無い: 画面を出した後に、別の端末の変更（全部売った・削除など）が手元へ入った
+    if (result.status === 404) return keep("保存していません", TEXT.conflict);
     return { response: result };
   }
   try {
@@ -597,7 +617,18 @@ async function sendLoop({ opId, label, snapshot, decide, reapply, beforeSend = n
       return end("reopen-failed", { outcome: await afterReopenFailure(reopened) });
     }
     reloaded = true;
+    if (screenDb === null) screenDb = snapshot;
     postResolved(reopened.resolved);
+    if (!reopened.info.expected_head) {
+      // 置き場が、この一式と違う版に進んでいた。当て直しの判定（古い列を読む SQL が落ちる）はしない。
+      // ⚠ 写し（snapshot）に戻さない: openVault は端末の「最後に確かめた版」を最新へ進め終えている。メモリの DB だけ
+      // 古い版に戻すと版の照合を通ってしまい、次の書き込みが古い中身を最新の続きとして送れる。"blocked" は二重の歯止め
+      await postSaveStatus("saved");
+      state = "blocked";
+      blockText = TEXT.versionMismatch;
+      postVersionMismatch();
+      return end("version-mismatch");
+    }
     if (reopened.info.applied_ids.includes(opId)) {
       await postSaveStatus("saved");
       return end("ok");
@@ -657,6 +688,9 @@ async function sendAndJudge({ described, opId, method, target, path, query, head
   });
   switch (done.kind) {
     case "ok":
+      // 判定が変わりうる書き込みは、開き直しを待たずに株価の取得と判定を起こす（どれが当たるかは operations.py の ROUTES）。
+      // 待たない（この手順が終わった後に、待ち行列の次の手順として動く）
+      if (described.judges) triggerRefresh("prices");
       return { response: result };
     case "local-failed":
       return keep("保存していません", TEXT.sealFailed, 500);

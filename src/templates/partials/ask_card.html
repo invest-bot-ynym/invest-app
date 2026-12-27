@@ -1,0 +1,19 @@
+{#
+  AI に聞くとよい場面（作り直し③ C 部）。今日の合図のすぐ下に、場面があるときだけ出る。
+  合図ではないので、件数の印は付けない。出す行と文は Python が決めている。
+#}
+<section class="section missing" data-section="ask_card">
+  <div class="card missing__card">
+    <div class="missing__head">
+      <h2 class="missing__title">AI に聞くとよい場面</h2>
+    </div>
+    <ul class="missing__list">
+      {% for row in view.ask.rows %}
+      <li class="missing__item sub">
+        {{ row.text }}
+        <p><a class="rule-edit-link" href="{{ row.link.href }}">{{ row.link.label }}</a></p>
+      </li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>

@@ -176,13 +176,23 @@ body {
   background-color: var(--core);
 }
 
-/* 戦略運用は破線。色覚に依存しない手掛かりを形で作る。
+/* rotation と multibagger は破線。色覚に依存しない手掛かりを形で作る。
    帯が縦なので、縞も縦に刻む（8px 塗り／4px 空き） */
-.holding-card--satellite .holding-card__spine,
-.list-row--satellite .list-row__spine {
+.holding-card--rotation .holding-card__spine,
+.list-row--rotation .list-row__spine {
   background-image: linear-gradient(
     180deg,
-    var(--satellite) 0 8px,
+    var(--rotation) 0 8px,
+    transparent 8px 12px
+  );
+  background-size: 100% 12px;
+}
+
+.holding-card--multibagger .holding-card__spine,
+.list-row--multibagger .list-row__spine {
+  background-image: linear-gradient(
+    180deg,
+    var(--multibagger) 0 8px,
     transparent 8px 12px
   );
   background-size: 100% 12px;
@@ -275,23 +285,14 @@ body {
   font-size: 13px;
 }
 
-/* ラベルと値の1行（Rotation のカードと詳細）。3c-6 で使い始めたが、ホームの .value-row
-   （home.css。金額の下へ注記を積む行）とは形が違い、Rotation 側には定義が無かったため
-   「含み益-11.1%」のようにラベルと値が詰まって表示されていた（2026-09-24 の実行確認で発見）。
-   ⚠ .value-row 全体へ掛けるとホームの金額の行が崩れるので、Rotation の節だけに絞る */
-[data-section^="rotation"] .value-row {
+/* 詳細の見出し部の、ラベルと値の1行。指定が無いと「種類個別株」のように詰まる。
+   ⚠ .value-row 全体へ掛けるとホームの行（home.css。値の下へ注記を積む形）が崩れるので、この節だけに絞る */
+[data-section="general_header"] .value-row {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 12px;
   margin: 4px 0;
-}
-
-/* 判定の保留の知らせは 1 文まるごとのバッジ（`? 2026-12-02 から判定を保留しています（日足が取れていません）`）。
-   home.css の `.value-row .badge` の nowrap（短い語のバッジ向け）が掛かると、360px 幅で 15px 横にはみ出した
-   （2026-12-19）。この行だけ折り返しを許す（詳細度を上げて home.css の指定に勝たせる） */
-.value-row[data-section="rotation_held"] .badge {
-  white-space: normal;
 }
 
 /* バー。幅と色は Python が決めた値をそのまま使う。地は surface-alt */
@@ -336,6 +337,13 @@ body {
   display: flex;
   align-items: center;
   min-height: var(--tap-min);
+}
+
+/* 折りたたみの見出し。flex にすると開閉の三角が消えるので、行の高さで押せる高さを取る */
+.card > summary.sub {
+  min-height: var(--tap-min);
+  line-height: var(--tap-min);
+  cursor: pointer;
 }
 
 /* 印章。金の二重丸をやめ、角印にする（角丸ゼロ。設計書3章の規則1）。
