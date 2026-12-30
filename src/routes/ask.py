@@ -1,5 +1,7 @@
 """「AI 解説」の入口（`/ask`）。GET だけで、DB には書かない。"""
 
+from datetime import UTC, datetime
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.exc import SQLAlchemyError
@@ -8,7 +10,9 @@ from sqlalchemy.orm import Session
 from src.ai.facts import is_etf
 from src.analysis.segments import Segment
 from src.domain.types import Holding
-from src.routes.common import templates
+from src.market.candidate_list import CandidateList, load_candidates
+from src.market.us_market_time import to_new_york
+from src.routes.common import _data_id, templates
 from src.storage.analysis_repo import answered_holdings
 from src.storage.ask_scenes import load_ask_scenes
 from src.storage.deps import get_db_session
@@ -57,6 +61,22 @@ def _stocks(session: Session, holdings: tuple[Holding, ...]) -> tuple[list[AskSt
     return stocks, has_etf
 
 
+def _candidates(session: Session) -> list[CandidateList]:
+    """3 つの枠の候補。候補の画面と同じ決まりと件数で選ぶ。"""
+    settings = load_settings(session)
+    return [
+        load_candidates(
+            session,
+            segment,
+            limit=settings.candidate_count,
+            today=to_new_york(datetime.now(UTC).replace(tzinfo=None)).date(),
+            risk_days=settings.earnings_risk_days,
+            data_id=_data_id(),
+        )
+        for segment in Segment
+    ]
+
+
 @router.get("/ask", response_class=HTMLResponse)
 def ask(request: Request, session: Session = Depends(get_db_session)) -> HTMLResponse:
     snapshot = build_portfolio_snapshot(session)
@@ -66,6 +86,7 @@ def ask(request: Request, session: Session = Depends(get_db_session)) -> HTMLRes
             stocks,
             load_ask_scenes(session, snapshot.holdings),
             today=today_jst(),
+            candidates=_candidates(session),
             has_etf=has_etf,
         )
     except SQLAlchemyError:

@@ -75,7 +75,8 @@ from src.storage.instruments_repo import StoredInstrument
 from src.storage.models import Security
 from src.storage.settings_repo import load_settings
 from src.view import format as fmt
-from src.view.screening import check_state_text, signed_whole_percent
+from src.view.scale import signed_whole_percent
+from src.view.screening import check_state_text
 from src.view.signal_text import rule_text
 from src.view.thesis_lines import break_lines, confirm_lines
 
@@ -641,8 +642,37 @@ def excess_return_fact(rank: int | None, day: date | None, missing: str = DATA_M
 
 
 def _ranked_fact(item: SegmentCandidate | None) -> list[Fact]:
-    """候補の一式の並べる値。端末に候補の株価は無いので、株価から決まる値はこれだけ（無ければ行ごと省く）。"""
-    if item is None or item.rank is None:
+    """候補の一式の並べる値と株価の位置。端末に候補の株価は無いので、株価から決まる値はこれだけ（無い値は行ごと省く）。"""
+    if item is None:
+        return []
+    return [*_rank_fact(item), *_position_facts(item)]
+
+
+def _position_facts(item: SegmentCandidate) -> list[Fact]:
+    """rotation の論点が結ぶ 2 つ。名前の式は、持っている銘柄の事実（`_price_facts`）とそろえる。"""
+    if item.segment is not Segment.ROTATION:
+        return []
+    values = (
+        (
+            "distance_from_high",
+            "高値からの距離（終値 ÷ 直近 252 取引日の終値の高値 − 1。0 から遠い側の 1% に丸めた値）",
+            item.position.from_high,
+        ),
+        (
+            "rise_from_low",
+            "安値からの上昇（終値 ÷ 直近 252 取引日の終値の安値 − 1。0 から遠い側の 1% に丸めた値）",
+            item.position.from_low,
+        ),
+    )
+    return [
+        Fact(key, name, signed_whole_percent(value), _ymd(item.trade_date))
+        for key, name, value in values
+        if value is not None
+    ]
+
+
+def _rank_fact(item: SegmentCandidate) -> list[Fact]:
+    if item.rank is None:
         return []
     if item.segment is Segment.ROTATION:
         return [excess_return_fact(item.rank, item.trade_date)]

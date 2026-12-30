@@ -32,7 +32,7 @@
     {% if view.input %}{{ part.go(view.input.href, "入力", view.input.line, "edit") }}{% endif %}
   </div>
   {% endif %}
-  {{ part.copy("copy-stock", view.copy_text, "銘柄名をコピーする", view.copy_text) }}
+  {{ part.copy("copy-stock", view.ticker, "ティッカーをコピーする", view.ticker) }}
 </div>
 
 {% if quarantine_text or view.cautions %}
@@ -65,6 +65,16 @@
   </section>
   {% endfor %}
 </div>
+{% endif %}
+
+{% if view.position %}
+<section class="part" data-section="price_position">
+  {{ part.title("株価の位置", end=view.position.end_text) }}
+  {% for item in view.position.scales %}
+  {{ part.scale(item) }}
+  {% endfor %}
+  {% if view.position.stop_text %}<p class="part__more">{{ view.position.stop_text }}</p>{% endif %}
+</section>
 {% endif %}
 
 {% if not view.is_etf %}

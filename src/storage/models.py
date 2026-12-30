@@ -817,7 +817,7 @@ class CandidateSet(Base):
 
 
 class CandidateRow(Base):
-    """候補の一式の 1 行（1 銘柄 × 1 つの枠）。checks は JSON。"""
+    """候補の一式の 1 行（1 銘柄 × 1 つの枠）。checks は、条件の結果と株価の位置の JSON。"""
 
     __tablename__ = "candidate_rows"
     __table_args__ = (

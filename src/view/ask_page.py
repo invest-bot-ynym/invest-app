@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import date
 
 from src.domain.gauge import Cell
+from src.domain.labels import SEGMENT_LABEL
+from src.market.candidate_list import CandidateList
 from src.storage.analysis_repo import StoredPrompt
 from src.storage.ask_scenes import AskReason, AskScene
 from src.view import format as fmt
@@ -20,6 +22,7 @@ NO_STOCK_TEXT = "解説を頼める銘柄がありません"
 ETF_TEXT = "ETF は、AI 解説の対象外です"
 ERROR_TEXT = "データを読めませんでした"
 MAX_NAMES = 3
+CANDIDATES_HEAD = "投資ダッシュボードの候補（条件がそろった銘柄。買いの合図ではない）"
 
 
 @dataclass(frozen=True)
@@ -50,7 +53,32 @@ class AskPageView:
     thesis_rows: tuple[AskRowView, ...]
     etf_text: str | None
     empty: bool  # 聞ける銘柄が無い
+    candidates_text: str  # 「候補をまとめてコピーする」で写る文。読めなければ空
     register_href: str = "/settings/instruments/new/holding"
+
+
+def candidates_text(lists: Sequence[CandidateList]) -> str:
+    """3 つの枠の候補を、1 回で AI に渡す文。1 行に 1 つの枠で、銘柄はティッカーだけ。
+
+    ⚠ 1 行目の頭は、3 社の専用の設定（`docs/ai/common-policy.md`）が見分ける目印。変えるときは両方を直す。
+    """
+    lines = [CANDIDATES_HEAD]
+    for found in lists:
+        # 銘柄の対応を確かめられない行は、別の会社を指しうるので写さない
+        symbols = [item.symbol for item in found.qualified if item.linked]
+        listed = sum(1 for item in found.qualified if not item.is_etf)
+        notes = [] if found.trade_date is None else [f"{found.trade_date.isoformat()} の終値"]
+        if found.qualified_total > listed:
+            notes.append(f"{found.qualified_total} 銘柄のうち上から {listed}")
+        # 除いたことを書かないと、「なし」や少ない数を、候補がそれだけだと読める
+        if len(symbols) < len(found.qualified):
+            notes.append(f"対応を確かめられない {len(found.qualified) - len(symbols)} 銘柄は除く")
+        head = SEGMENT_LABEL[found.segment] + (f"（{'・'.join(notes)}）" if notes else "")
+        if not found.available:
+            lines.append(f"{head}: データを読めない")
+        else:
+            lines.append(f"{head}: {', '.join(symbols) or 'なし'}")
+    return "\n".join(lines)
 
 
 def _is_asked(stock: AskStock) -> bool:
@@ -114,6 +142,7 @@ def build_ask_page(
     scenes: Sequence[AskScene],
     *,
     today: date,
+    candidates: Sequence[CandidateList] = (),
     has_etf: bool = False,
     failed: bool = False,
 ) -> AskPageView:
@@ -160,4 +189,5 @@ def build_ask_page(
         thesis_rows=thesis_rows,
         etf_text=ETF_TEXT if has_etf else None,
         empty=not rows and not failed,
+        candidates_text=candidates_text(candidates) if candidates else "",
     )

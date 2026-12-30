@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from src.analysis.segments import Segment
 from src.domain.labels import INSTRUMENT_FORM_TITLE, second_rotation_notice
-from src.domain.types import InstrumentStatus
+from src.domain.types import InstrumentStatus, SecurityKind
 from src.routes.common import templates
 from src.storage import positions_repo
 from src.storage.deps import get_db_session
@@ -24,6 +24,7 @@ from src.storage.instruments_repo import (
 )
 from src.view.inputs import input_path
 from src.view.instruments_form import (
+    KIND_FIELD,
     NAME_FIELD,
     PART_FIELD,
     SEGMENT_FIELD,
@@ -77,12 +78,15 @@ def _render_instrument_form(
 
 
 def _prefill(request: Request) -> dict[str, str]:
-    """持っていない銘柄の画面から来たときの初期値（検査は送るときにする）。知らない枠は入れない。"""
+    """持っていない銘柄の画面から来たときの初期値（検査は送るときにする）。知らない枠と種類は入れない。"""
     query = request.query_params
     values = {key: query[key] for key in (TICKER_FIELD, NAME_FIELD) if key in query}
     segment = query.get(SEGMENT_FIELD)
     if segment in {option.value for option in Segment}:
         values[SEGMENT_FIELD] = segment
+    kind = query.get(KIND_FIELD)
+    if kind in {option.value for option in SecurityKind}:
+        values[KIND_FIELD] = kind
     return values
 
 

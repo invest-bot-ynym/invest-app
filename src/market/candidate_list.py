@@ -23,6 +23,7 @@ from src.analysis.candidates import (
     CANDIDATES_VERSION,
     CandidateState,
     CompanyFigures,
+    PricePosition,
     candidate_state,
     core_checks,
     core_rank,
@@ -95,6 +96,7 @@ class CandidateItem:
     linked: bool  # 今の公開データで、銘柄と会社の両方が合ったか
     new_industry: bool  # core だけ。持っている銘柄に無い業種
     is_etf: bool = False
+    position: PricePosition = PricePosition()  # 株価の位置。core と、前の形の一式では空
 
 
 @dataclass(frozen=True)
@@ -465,6 +467,7 @@ def _overlay_list(
             passed_on=passed.get(row.symbol),
             linked=linked,
             new_industry=False,
+            position=row.position,
         )
 
     comparison: ComparisonState | None = None
@@ -555,6 +558,7 @@ class SegmentCandidate:
     trade_date: date | None  # 一式の取引日（core と、一式に無い銘柄は None）
     rules_version: str  # 一式の行があっても決まりの版が古ければ、その版（株価の要る条件は出さない）
     rank: int | None = None  # 一式の並べる値（乗換は 1 が 1%、育成は 1 が 0.1%）
+    position: PricePosition = PricePosition()  # 一式の株価の位置
 
 
 @dataclass(frozen=True)
@@ -609,6 +613,7 @@ def _segment_candidates(
                     current.trade_date,
                     current.rules_version,
                     row.rank_value,
+                    row.position,
                 )
             )
             continue
@@ -619,10 +624,16 @@ def _segment_candidates(
         }
         if current is not None and row is not None:
             # 前の版の決まりで決めた状態は使わない（今の基準の文と並ぶと、今の決まりで満たしたように読める）。
-            # 並べる値（上昇率・利回り）は決まりに依らないので残す
+            # 並べる値（上昇率・利回り）と株価の位置は決まりに依らないので残す
             found.append(
                 SegmentCandidate(
-                    segment, shown, None, current.trade_date, current.rules_version, row.rank_value
+                    segment,
+                    shown,
+                    None,
+                    current.trade_date,
+                    current.rules_version,
+                    row.rank_value,
+                    row.position,
                 )
             )
             continue

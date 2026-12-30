@@ -132,7 +132,8 @@ CONDITION_RULE: dict[str, str] = {
         f"上昇が直近 21 取引日で +{_percent(MAX_OVER_21_DAYS)} 以内、"
         f"直近 5 取引日で +{_percent(MAX_OVER_5_DAYS)} 以内。過去半年にも、"
         f"21 取引日で +{_percent(MAX_PEAK_21_DAYS)}・5 取引日で +{_percent(MAX_PEAK_5_DAYS)} を超える上昇が無い。"
-        f"1 年の安値からの上昇が +{_percent(MAX_RISE_FROM_LOW)} 以内"
+        f"1 年の安値からの上昇が +{_percent(MAX_RISE_FROM_LOW)} 以内。"
+        "この線は目安で、手前でも、上がるほど急に下げやすい"
     ),
     "price": "最新の株価を確かめられる",
     "fcf": "本業で残る現金（FCF）がプラス",

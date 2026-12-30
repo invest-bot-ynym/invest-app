@@ -1,10 +1,10 @@
-"""候補の一式（置き場③の形式 2）の形・検査・読み書き（作り直し② C 部 Task 5）。
+"""候補の一式（置き場③の形式 3）の形・検査・読み書き（作り直し② C 部 Task 5）。
 
 毎日の処理（Actions）が候補を判定し（`candidate_run`）、一式と一覧（`manifest.json`）を作って
 private の置き場③へ置く。置き場③に置く版は 1 つだけ。
 
-⚠ 一式に入れるのは、銘柄・CIK・枠・状態・並べる値（整数）・条件ごとの結果だけ。終値・日足・
-比率は置かない（Twelve Data の規約。行の欄は完全一致で確かめる）。
+⚠ 一式に入れるのは、銘柄・CIK・枠・状態・並べる値・条件ごとの結果と、株価の位置（丸めた整数）だけ。
+終値・日足と、丸めていない比率は置かない（置くのは元の株価に戻せない値だけ、と決めている。行の欄は完全一致で確かめる）。
 ⚠ ブラウザの中の Python も読むので、先頭の import は標準ライブラリと `src.analysis` だけ。
 判定側と SQLAlchemy は、使う関数の中で読む。
 """
@@ -19,7 +19,7 @@ import re
 import sys
 import zlib
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -28,6 +28,7 @@ from src.analysis.candidates import (
     CANDIDATES_VERSION,
     NOT_OVEREXTENDED,
     CandidateState,
+    PricePosition,
     candidate_state,
 )
 from src.analysis.judgement import RANK_LIMIT, Check, Verdict
@@ -36,7 +37,9 @@ from src.analysis.segments import Segment
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-OVERLAY_FORMAT = 2
+OVERLAY_FORMAT = 3
+# 読める形式。2 は株価の位置が無い前の形（配った後、次の毎日の処理が作り直すまで置き場③と端末に残る）
+_READABLE_FORMATS = frozenset({2, OVERLAY_FORMAT})
 MANIFEST_NAME = "manifest.json"
 GUIDES_NAME = "guides.json"
 MAX_OVERLAY_ROWS = 2000
@@ -54,6 +57,8 @@ _CHECK_KEYS = {
 }
 _VERDICTS = frozenset(verdict.value for verdict in Verdict)
 _ROW_KEYS = frozenset({"symbol", "cik", "segment", "state", "rank_value", "checks"})
+# 株価の位置の欄と、値の範囲（`PricePosition` の欄と同じ名前）
+_POSITION_RANGES = {"from_high": (-100, 0), "from_low": (0, RANK_LIMIT), "daily_move": (0, RANK_LIMIT)}
 _BODY_KEYS = frozenset(
     {"format", "base_data_id", "trade_date", "fetched_at", "rules_version", "materials_version", "rows"}
 )
@@ -85,6 +90,7 @@ class CandidateRow:
     state: str  # qualified・overextended・unknown
     rank_value: int | None
     checks: Mapping[str, str]  # 条件の鍵 → met・unmet・unknown
+    position: PricePosition = PricePosition()
 
 
 @dataclass(frozen=True)
@@ -191,8 +197,8 @@ def _checked_object(body: object, keys: frozenset[str], what: str) -> dict[str, 
     if not isinstance(body, dict):
         raise OverlayError(f"{what}が JSON のオブジェクトでない")
     found = body.get("format")
-    if type(found) is not int or found != OVERLAY_FORMAT:
-        raise OverlayFormatError(f"{what}の format が {OVERLAY_FORMAT} でない")
+    if type(found) is not int or found not in _READABLE_FORMATS:
+        raise OverlayFormatError(f"{what}の format が読める番号でない")
     if set(body) != keys:
         raise OverlayError(f"{what}の欄が決めた形と違う")
     return body
@@ -229,8 +235,18 @@ def _decompress(data: bytes | bytearray | memoryview) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-def _checked_row(raw: object) -> CandidateRow:
-    if not isinstance(raw, dict) or set(raw) != _ROW_KEYS:
+def _checked_position(raw: Mapping[str, object]) -> PricePosition:
+    return PricePosition(
+        **{
+            name: None if raw[name] is None else _checked_int(raw[name], low, high, name)
+            for name, (low, high) in _POSITION_RANGES.items()
+        }
+    )
+
+
+def _checked_row(raw: object, *, has_position: bool) -> CandidateRow:
+    keys = _ROW_KEYS | _POSITION_RANGES.keys() if has_position else _ROW_KEYS
+    if not isinstance(raw, dict) or set(raw) != keys:
         raise OverlayError("行の欄が決めた形と違う")
     symbol = _checked_text(raw["symbol"], _SYMBOL_RE, "symbol")
     cik = _checked_int(raw["cik"], 1, MAX_CIK, "cik")
@@ -254,7 +270,8 @@ def _checked_row(raw: object) -> CandidateRow:
         rank_value = _checked_int(rank_value, -RANK_LIMIT, RANK_LIMIT, "rank_value")
     elif derived is not CandidateState.UNKNOWN:
         raise OverlayError("rank_value が null でよいのは unknown の行だけ")
-    return CandidateRow(symbol, cik, segment, derived.value, rank_value, dict(checks))
+    position = _checked_position(raw) if has_position else PricePosition()
+    return CandidateRow(symbol, cik, segment, derived.value, rank_value, dict(checks), position)
 
 
 def parse_overlay(data: bytes | bytearray | memoryview, *, today: date | None = None) -> Overlay:
@@ -276,7 +293,8 @@ def parse_overlay(data: bytes | bytearray | memoryview, *, today: date | None = 
         raise OverlayError("rows が配列でない")
     if len(raw_rows) > MAX_OVERLAY_ROWS:
         raise OverlayError(f"rows が上限（{MAX_OVERLAY_ROWS}）を超える")
-    rows = tuple(_checked_row(raw) for raw in raw_rows)
+    has_position = body["format"] != 2
+    rows = tuple(_checked_row(raw, has_position=has_position) for raw in raw_rows)
     if len({(row.segment, row.symbol) for row in rows}) != len(rows):
         raise OverlayError("同じ枠の同じ銘柄が 2 回ある")
     return Overlay(base_data_id, trade_date, fetched_at, rules_version, materials_version, rows)
@@ -301,6 +319,7 @@ def build_overlay(candidates: CandidateSet, *, base_data_id: str, fetched_at: da
                 "state": row.state,
                 "rank_value": row.rank_value,
                 "checks": dict(row.checks),
+                **asdict(row.position),
             }
             for row in candidates.rows
         ],

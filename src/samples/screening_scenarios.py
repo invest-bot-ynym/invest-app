@@ -3,7 +3,7 @@
 from dataclasses import replace
 from datetime import date
 
-from src.analysis.candidates import CandidateState
+from src.analysis.candidates import CandidateState, PricePosition
 from src.analysis.judgement import Check, Verdict
 from src.analysis.segments import Segment
 from src.market.candidate_list import (
@@ -24,6 +24,9 @@ _CHECKS: dict[Segment, dict[str, str]] = {
     Segment.MULTIBAGGER: dict.fromkeys(("fcf", "shares", "gap", "revenue"), "met"),
 }
 
+# 株価の位置（core には無い）
+_POSITIONS = {"SMPA": PricePosition(-4, 85, 21), "ACME": PricePosition(-7, 34, 14)}
+
 
 def _item(segment: Segment, symbol: str, name: str, rank: int | None, **changes: object) -> CandidateItem:
     item = CandidateItem(
@@ -37,6 +40,7 @@ def _item(segment: Segment, symbol: str, name: str, rank: int | None, **changes:
         passed_on=None,
         linked=True,
         new_industry=segment is Segment.CORE,
+        position=PricePosition() if segment is Segment.CORE else _POSITIONS.get(symbol, PricePosition()),
     )
     return replace(item, **changes)  # type: ignore[arg-type]
 

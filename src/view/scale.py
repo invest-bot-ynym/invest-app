@@ -24,6 +24,7 @@ from src.analysis.candidates import (
     MIN_STREAK_YEARS,
     MULTIBAGGER_MAX_SHARE_INCREASE,
     MULTIBAGGER_MIN_REVENUE_GROWTH,
+    PricePosition,
 )
 from src.analysis.segments import Segment
 from src.domain.labels import streak_text
@@ -149,13 +150,14 @@ def _signed(
     side: Side,
     span: tuple[int, int],
     note: str,
+    text: str | None = None,
 ) -> ScaleView:
-    """増減を表す % のものさし。`span` は左右の端の %。"""
+    """増減を表す % のものさし。`span` は左右の端の %。`text` は、値の文を小数 1 桁の % にしないとき。"""
     shown = _pct(base) if base <= 0 else f"+{_pct(base)}"
     return scale(
         name,
         value,
-        percent_text(value, signed=True),
+        percent_text(value, signed=True) if text is None else text,
         base=base,
         base_name=shown,
         side=side,
@@ -165,16 +167,60 @@ def _signed(
     )
 
 
+def _from_high(value: Fraction | None, text: str | None = None) -> ScaleView:
+    return _signed(
+        "高値比",
+        value,
+        base=MIN_DISTANCE_FROM_HIGH,
+        side=Side.AT_LEAST,
+        span=(-40, 0),
+        note="直近 1 年",
+        text=text,
+    )
+
+
+def _from_low(value: Fraction | None, text: str | None = None) -> ScaleView:
+    return _signed(
+        "安値比",
+        value,
+        base=MAX_RISE_FROM_LOW,
+        side=Side.AT_MOST,
+        span=(0, 180),
+        note="直近 1 年",
+        text=text,
+    )
+
+
+def signed_whole_percent(value: int) -> str:
+    """1% 刻みの整数の、符号つきの文。"""
+    if value == 0:
+        return "0%"
+    sign = fmt.MINUS if value < 0 else "+"
+    return f"{sign}{abs(value)}%"
+
+
+def position_scales(found: PricePosition, *, has_lines: bool) -> tuple[ScaleView, ...]:
+    """候補の株価の位置。基準の線があるのは rotation だけ（`has_lines`）で、ほかの枠では名前と値だけにする。"""
+    rows = []
+    for name, value, draw in (
+        ("安値比", found.from_low, _from_low),
+        ("高値比", found.from_high, _from_high),
+    ):
+        if value is None:
+            continue
+        text = signed_whole_percent(value)
+        rows.append(
+            draw(Fraction(value, 100), text) if has_lines else plain(name, text, note="直近 1 年")
+        )
+    if found.daily_move is not None:
+        move = percent_text(Fraction(found.daily_move, 1000))
+        rows.append(plain("1 日の値動き", move, note="20 日平均"))
+    return tuple(rows)
+
+
 def price_scales(price: PriceValues) -> tuple[ScaleView, ...]:
     return (
-        _signed(
-            "高値比",
-            price.distance_from_high,
-            base=MIN_DISTANCE_FROM_HIGH,
-            side=Side.AT_LEAST,
-            span=(-40, 0),
-            note="直近 1 年",
-        ),
+        _from_high(price.distance_from_high),
         _signed(
             "対 S&P 500", price.excess_return, base=_ZERO, side=Side.ABOVE, span=(-30, 30), note="半年"
         ),
@@ -218,14 +264,7 @@ def price_scales(price: PriceValues) -> tuple[ScaleView, ...]:
             span=(0, 50),
             note="過去半年",
         ),
-        _signed(
-            "安値比",
-            price.rise_from_low,
-            base=MAX_RISE_FROM_LOW,
-            side=Side.AT_MOST,
-            span=(0, 180),
-            note="直近 1 年",
-        ),
+        _from_low(price.rise_from_low),
     )
 
 

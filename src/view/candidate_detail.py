@@ -10,12 +10,12 @@ from decimal import Decimal
 from fractions import Fraction
 from urllib.parse import quote, urlencode
 
-from src.analysis.candidates import CANDIDATES_VERSION, CandidateState
+from src.analysis.candidates import CANDIDATES_VERSION, CandidateState, PricePosition
 from src.analysis.judgement import Verdict
 from src.analysis.segments import Segment
 from src.domain.gauge import Cell
 from src.domain.labels import CONDITION_RULE, SEGMENT_CONDITIONS, SEGMENT_LABEL
-from src.domain.types import InstrumentStatus
+from src.domain.types import InstrumentStatus, SecurityKind
 from src.market.candidate_list import (
     CandidateDetail,
     Earnings,
@@ -35,11 +35,11 @@ from src.view.hero import HeroLine, HeroView, count_gauge
 from src.view.inputs import InputLinkView, input_link
 from src.view.nav import ASK_LABEL, ASK_PATH, FrameView, Tab, prompt_href
 from src.view.prompt_page import compare_path
-from src.view.scale import ScaleState, ScaleView, company_scales
+from src.view.scale import ScaleState, ScaleView, company_scales, position_scales
 from src.view.screening import (
+    NEAR_LIMIT_TEXT,
     SHORT_CONDITION_LABEL,
     earnings_reason_text,
-    stock_line,
     today_new_york,
 )
 from src.view.signal_evidence import FilingView, filing_notes, filing_views
@@ -93,6 +93,15 @@ class SegmentConditionsView:
 
 
 @dataclass(frozen=True)
+class PositionView:
+    """株価の位置。値段は出さない（候補の一式に終値を置かない）。"""
+
+    end_text: str  # いつの終値か
+    scales: tuple[ScaleView, ...]
+    stop_text: str | None  # rotation の損切り線が、1 日の値動きの何倍か
+
+
+@dataclass(frozen=True)
 class EarningsView:
     days: int | None  # あと何日か。日が分からない・過ぎたときは None
     date_text: str | None
@@ -129,6 +138,7 @@ class CandidateDetailView:
     error_text: str | None
     cautions: tuple[str, ...]
     conditions: tuple[SegmentConditionsView, ...]
+    position: PositionView | None  # 候補の一式に無い銘柄は None
     scales: tuple[ScaleView, ...]
     basis_text: str | None
     financial_trends: FinancialTrendsView
@@ -138,7 +148,6 @@ class CandidateDetailView:
     earnings: EarningsView | None  # ETF は None
     asks: tuple[OperationView, ...]  # 主役のすぐ下の「AI 解説」の板（ETF には無い）
     input: InputLinkView | None  # 登録してある銘柄の「入力」の板
-    copy_text: str  # 「銘柄名をコピーする」で写る文
     main_operations: tuple[OperationView, ...]  # 登録が無い銘柄の、候補の登録・購入の記録
     research_operations: tuple[OperationView, ...]  # 決算の資料
     other_operations: tuple[OperationView, ...]  # 仮説・比べ
@@ -169,13 +178,33 @@ def _conditions(found: CandidateDetail) -> tuple[SegmentConditionsView, ...]:
             else:
                 mark, cell = _MARKS[state]
                 over = key == "not_overextended" and state == Verdict.UNMET.value
-                note = _OVEREXTENDED_NOTE if over else ""
+                near = key == "not_overextended" and item.position.is_near_limit
+                note = _OVEREXTENDED_NOTE if over else NEAR_LIMIT_TEXT if near else ""
             lines.append(
                 ConditionLineView(mark, SHORT_CONDITION_LABEL[key], CONDITION_RULE[key], cell, note)
             )
         views.append(SegmentConditionsView(SEGMENT_LABEL[item.segment], tuple(lines)))
     return tuple(
         sorted(views, key=lambda v: -Fraction(v.met, len(v.lines)) if v.lines else Fraction(0))
+    )
+
+
+def _position(found: CandidateDetail, *, stop_pct: int, today: date) -> PositionView | None:
+    """一式の株価の位置。どの枠の行も同じ株価から作るので、最初に見つかった行のものを出す。"""
+    item = next((s for s in found.segments if s.trade_date and s.position != PricePosition()), None)
+    if item is None or item.trade_date is None:
+        return None
+    in_rotation = any(
+        s.segment is Segment.ROTATION and s.position != PricePosition() for s in found.segments
+    )
+    stop_text = None
+    if in_rotation and item.position.daily_move:
+        times = Decimal(stop_pct * 10) / item.position.daily_move
+        stop_text = f"損切り線（買値の {fmt.MINUS}{stop_pct}%）は、1 日の値動きの {times:.1f} 倍です"
+    return PositionView(
+        f"{fmt.day_label(item.trade_date, today=today)}の終値",
+        position_scales(item.position, has_lines=in_rotation),
+        stop_text,
     )
 
 
@@ -266,6 +295,7 @@ def _main_operations(
     segment = _default_segment(found, instrument)
     if segment is not None:
         query["segment"] = segment.value
+    query["kind"] = (SecurityKind.ETF if found.is_etf else SecurityKind.STOCK).value
     params = urlencode(query)
     buy_line = "買った日と値段を残します"
     if instrument is None:
@@ -398,6 +428,7 @@ def build_candidate_detail(
     found: CandidateDetail,
     *,
     risk_days: int,
+    stop_pct: int,
     instrument: StoredInstrument | None,
     report: CompanyReport,
     trends: FinancialTrendsView,
@@ -407,7 +438,7 @@ def build_candidate_detail(
     error: str | None = None,
     today: date | None = None,
 ) -> CandidateDetailView:
-    """`held_rotation` は、今持っている rotation の個別株の ticker。"""
+    """`held_rotation` は、今持っている rotation の個別株の ticker。`stop_pct` は rotation の損切り線の設定値。"""
     day = today_new_york() if today is None else today
     base = f"/candidates/{quote(found.ticker, safe='')}/pass"
     conditions = _conditions(found)
@@ -453,6 +484,7 @@ def build_candidate_detail(
         error_text=error,
         cautions=cautions,
         conditions=conditions,
+        position=_position(found, stop_pct=stop_pct, today=day),
         scales=_scales(materials, instrument),
         basis_text=_basis_text(materials, day),
         financial_trends=trends,
@@ -464,7 +496,6 @@ def build_candidate_detail(
         earnings=None if found.earnings is None else _earnings_view(found.earnings, day),
         asks=_asks(found, instrument),
         input=None if instrument is None else input_link(instrument, InputFacts(), today=day),
-        copy_text=stock_line(found.ticker, found.name),
         main_operations=_main_operations(found, instrument),
         research_operations=_research_operations(found, instrument),
         other_operations=_other_operations(found, instrument, held_rotation),

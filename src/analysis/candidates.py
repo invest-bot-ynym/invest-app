@@ -12,9 +12,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from fractions import Fraction
+from math import ceil, floor
 from typing import Any
 
-from src.analysis.judgement import Check, Verdict, all_of, at_least, at_most, rank_int
+from src.analysis.judgement import (
+    RANK_LIMIT,
+    Check,
+    Verdict,
+    all_of,
+    at_least,
+    at_most,
+    rank_int,
+)
 from src.analysis.segments import Segment
 
 # 条件の式か閾値を変えたら上げる（候補の一式と見送りの記録に残る）
@@ -36,6 +45,8 @@ MAX_PEAK_5_DAYS = Fraction(20, 100)
 # 1 年の安値からの上昇。急騰しなくても、じわじわ 2 倍近くまで上がった銘柄を外す（2026-12-31 に ynym の指摘で足した。
 # 線の決め方は上の 3 つと同じ。設計 26 章）
 MAX_RISE_FROM_LOW = Fraction(90, 100)
+# 上の線に近いと印を付ける所。損切りになる割合は線で急に変わらず、手前から少しずつ増える（設計 27 章）
+NEAR_RISE_FROM_LOW = Fraction(80, 100)
 # multibagger（設計 6-3）
 MULTIBAGGER_MAX_SHARE_INCREASE = Fraction(5, 100)
 # 売上の伸びの線（前は「プラス」）。手元の試しで、15% 以上の会社だけにすると、8 か月以内に 2 倍に届いた割合が
@@ -151,6 +162,35 @@ def rotation_price_checks(
         ]
     )
     return {"strength": all_of(strength), NOT_OVEREXTENDED: not_over}
+
+
+@dataclass(frozen=True)
+class PricePosition:
+    """候補の株価の位置。丸めた整数だけを持ち、値段は持たない（一式に終値を置かない決まり。設計 27 章）。"""
+
+    from_high: int | None = None  # 1 年の高値から。1 が 1%。0 以下
+    from_low: int | None = None  # 1 年の安値から。1 が 1%。0 以上
+    daily_move: int | None = None  # ふつうの 1 日の値動き。1 が 0.1%。0 以上
+
+    @property
+    def is_near_limit(self) -> bool:
+        """1 年の安値からの上昇が、上がりすぎの線の手前まで来ている（線を超えたものは数えない）。"""
+        rise = self.from_low
+        return rise is not None and NEAR_RISE_FROM_LOW <= Fraction(rise, 100) <= MAX_RISE_FROM_LOW
+
+
+def price_position(
+    *, distance: Fraction | None, rise: Fraction | None, move: Fraction | None
+) -> PricePosition:
+    """高値と安値からの位置は、0 から遠い側の 1% へ丸める。
+
+    四捨五入だと、線を少し超えて外れた +90.4% が「+90%」になり、線の内側に見える。
+    """
+    return PricePosition(
+        from_high=None if distance is None else max(-RANK_LIMIT, floor(distance * 100)),
+        from_low=None if rise is None else min(RANK_LIMIT, ceil(rise * 100)),
+        daily_move=None if move is None else rank_int(move, step=Fraction(1, 1000)),
+    )
 
 
 def multibagger_checks(f: CompanyFigures) -> dict[str, Check]:

@@ -1,17 +1,21 @@
 """端末が当てた候補の一式の読み書き（作り直し② C 部 Task 6）。
 
-置き場③の一式（`src/market/candidate_overlay.py` の形式 2）を、市場データの `candidate_sets`・`candidate_rows` に
+置き場③の一式（`src/market/candidate_overlay.py`）を、市場データの `candidate_sets`・`candidate_rows` に
 入れる。持つのは 1 つの一式だけ。
+
+株価の位置は、条件の結果と同じ JSON の列（`checks`）に入れる。この表は端末だけが書くが、列を足すと市場の版が上がり、
+公開データを作り直すまでアプリを開けなくなるため。列を分けるのは、次に市場の版を上げるときにする。
 """
 
 import json
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
+from src.analysis.candidates import PricePosition
 from src.market.candidate_overlay import Overlay
 from src.storage.models import CandidateRow, CandidateSet, Security
 
@@ -26,6 +30,7 @@ class StoredCandidate:
     state: str  # qualified・overextended・unknown
     rank_value: int | None
     checks: dict[str, str]  # 条件の鍵 → met・unmet・unknown
+    position: PricePosition
     security_id: int | None
     name: str | None
 
@@ -67,7 +72,11 @@ def replace_set(session: Session, overlay: Overlay) -> None:
                     segment=row.segment,
                     state=row.state,
                     rank_value=row.rank_value,
-                    checks=json.dumps(dict(row.checks), sort_keys=True, separators=(",", ":")),
+                    checks=json.dumps(
+                        {"checks": dict(row.checks), "position": asdict(row.position)},
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
                 )
                 for row in overlay.rows
             ]
@@ -129,6 +138,7 @@ def current_set(session: Session) -> StoredCandidateSet | None:
             Security.symbol.in_([row.symbol for row in rows]), Security.eligibility == "eligible"
         )
     ).all()
+    stored = [(row, json.loads(row.checks)) for row in rows]
     linked = {(symbol, cik): (security_id, name) for symbol, cik, security_id, name in found}
     return StoredCandidateSet(
         trade_date=record.trade_date,
@@ -143,9 +153,10 @@ def current_set(session: Session) -> StoredCandidateSet | None:
                 row.segment,
                 row.state,
                 row.rank_value,
-                json.loads(row.checks),
+                values["checks"],
+                PricePosition(**values["position"]),
                 *linked.get((row.symbol, row.cik), (None, None)),
             )
-            for row in rows
+            for row, values in stored
         ),
     )

@@ -19,6 +19,7 @@
       <span class="stock__end">{% if row.value_name %}<span class="sr-only">{{ row.value_name }}</span>{% endif %}{{ row.value_text or "" }}{% if row.href %}{{ part.icon("next") }}{% endif %}</span>
     </p>
     {% if row.coverage_text %}<p class="part__more">{{ row.coverage_text }}</p>{% endif %}
+    {% if row.position_text %}<p class="part__more">{{ row.position_text }}</p>{% endif %}
     {% if row.new_industry_text %}<p class="stock__line">{{ row.new_industry_text }}</p>{% endif %}
     {% if row.issues %}<p class="stock__line">{% for issue in row.issues %}<span class="issue">{{ issue }}</span>{% endfor %}</p>{% endif %}
     {% if row.note_text %}<p class="part__more">{{ row.note_text }}</p>{% endif %}
@@ -51,7 +52,7 @@
   <ul>
     {% for row in view.rows %}{{ candidate(row) }}{% endfor %}
   </ul>
-  {% if view.copy_text %}{{ part.copy("copy-stocks", view.copy_text, "銘柄名をコピーする", view.copy_line) }}{% endif %}
+  {% if view.copy_text %}{{ part.copy("copy-stocks", view.copy_text, "ティッカーをコピーする", view.copy_line) }}{% endif %}
 </section>
 {% endif %}
 

@@ -92,6 +92,18 @@ def recent_surge(closes: Bars) -> tuple[Fraction, Fraction] | None:
     )
 
 
+MOVE_BARS = 21  # ふつうの 1 日の値動きを見る足の本数（20 日ぶんの上げ下げ）
+
+
+def average_daily_move(closes: Bars) -> Fraction | None:
+    """直近 20 取引日の、前の日の終値からの上げ下げの幅（向きは見ない）の平均。足が 21 本に満たなければ None。"""
+    values = [close for _, close in closes[-MOVE_BARS:]]
+    if len(values) < MOVE_BARS or any(value <= 0 for value in values):
+        return None
+    moves = [abs(now / before - 1) for before, now in zip(values, values[1:], strict=False)]
+    return sum(moves, Fraction(0)) / len(moves)
+
+
 def split_ratios(adjusted: Bars, raw: Bars) -> dict[date, Fraction]:
     """両方に足がある日の「調整なしの終値 ÷ 分割だけ調整した終値」（設計 5-1）。"""
     raw_by_day = dict(raw)

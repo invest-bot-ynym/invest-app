@@ -11,6 +11,7 @@ from decimal import Decimal
 from fractions import Fraction
 from urllib.parse import urlencode
 
+from src.analysis.candidates import PricePosition
 from src.analysis.judgement import Verdict
 from src.analysis.segments import Segment
 from src.domain.gauge import Cell
@@ -35,7 +36,7 @@ from src.market.us_market_time import to_new_york
 from src.view import format as fmt
 from src.view.hero import HeroLine, HeroView, count_gauge
 from src.view.nav import FrameView, Tab
-from src.view.scale import PairRowView, bars
+from src.view.scale import PairRowView, bars, signed_whole_percent
 from src.view.sections import LinkChipView, LinkView
 
 PATH = "/screening"
@@ -100,6 +101,7 @@ _STATE_TEXT: dict[str, str] = {
     Verdict.UNKNOWN.value: "? 判定できない",
 }
 _OVEREXTENDED_TEXT = "! 上がりすぎ"
+NEAR_LIMIT_TEXT = "上がりすぎに近い"
 _ISSUE_MARK = {Verdict.UNMET.value: "×", Verdict.UNKNOWN.value: "?"}
 
 
@@ -111,6 +113,7 @@ class CandidateRowView:
     value_name: str | None = None
     value_text: str | None = None
     coverage_text: str | None = None
+    position_text: str | None = None  # 1 年の安値と高値からの位置
     new_industry_text: str | None = None
     note_text: str | None = None
     issues: tuple[str, ...] = ()  # そろわない・判定できない条件
@@ -160,18 +163,13 @@ class ScreeningView:
     order_text: str | None = None
     order_note: str | None = None
     rows: tuple[CandidateRowView, ...] = ()
-    copy_text: str = ""  # 「銘柄名をコピーする」で写る文。1 行に 1 銘柄。無ければ空
+    copy_text: str = ""  # 「ティッカーをコピーする」で写る文。1 行に 1 つ。無ければ空
     copy_line: str = ""  # その板の 2 行目
     held_bars: tuple[PairRowView, ...] = ()
     held_note: str | None = None
     value_name: str | None = None  # 行の右端の値の名前
     unknown: UnknownView | None = None  # 候補のデータを読めないときは None
     rules: tuple[RuleLineView, ...] = ()
-
-
-def stock_line(symbol: str, name: str | None) -> str:
-    """コピーで写る 1 銘柄ぶんの文。ほかの AI や検索に、そのまま貼れる形。"""
-    return f"{symbol} {name or ''}".strip()
 
 
 def today_new_york() -> date:
@@ -228,14 +226,6 @@ def _hero(found: CandidateList) -> HeroView:
         number_label="銘柄",
         is_part=True,
     )
-
-
-def signed_whole_percent(value: int) -> str:
-    """指数に対する上昇率（1% 刻みの整数）。"""
-    if value == 0:
-        return "0%"
-    sign = fmt.MINUS if value < 0 else "+"
-    return f"{sign}{abs(value)}%"
 
 
 def _value_text(segment: Segment, item: CandidateItem) -> str | None:
@@ -306,9 +296,19 @@ def check_state_text(key: str, state: str) -> str:
     return _STATE_TEXT[state]
 
 
-def _issues(item: CandidateItem) -> tuple[str, ...]:
-    """そろわない条件と判定できない条件。そろった条件は、どの行も同じになるので出さない。"""
+def _position_text(position: PricePosition) -> str | None:
+    if position.from_low is None or position.from_high is None:
+        return None
+    low, high = signed_whole_percent(position.from_low), signed_whole_percent(position.from_high)
+    return f"安値比 {low}・高値比 {high}（直近 1 年）"
+
+
+def _issues(segment: Segment, item: CandidateItem) -> tuple[str, ...]:
+    """そろわない条件と判定できない条件、上がりすぎの線に近い印。そろった条件は、どの行も同じになるので出さない。"""
     issues = []
+    # 外す線があるのは rotation だけ
+    if segment is Segment.ROTATION and item.position.is_near_limit:
+        issues.append(f"! {NEAR_LIMIT_TEXT}")
     for key in CONDITION_LABEL:
         state = item.checks.get(key)
         if state is None or state == Verdict.MET.value:
@@ -341,7 +341,8 @@ def _row(segment: Segment, item: CandidateItem, risk_days: int, today: date) -> 
         coverage_text=None if item.is_etf else _coverage_text(segment, item),
         new_industry_text=_NEW_INDUSTRY_TEXT if item.new_industry else None,
         note_text=_ETF_TEXT if item.is_etf else (None if item.linked else _UNLINKED_TEXT),
-        issues=_issues(item),
+        position_text=_position_text(item.position),
+        issues=_issues(segment, item),
         earnings_text=None if earnings is None else earnings_day_text(earnings, today=today),
         reason_text=None if earnings is None else earnings_reason_text(earnings, risk_days),
         passed_text=passed,
@@ -413,10 +414,8 @@ def build_screening(
         value_name=_VALUE_NAME[segment],
         rows=tuple(_row(segment, item, risk_days, day) for item in found.qualified),
         # 銘柄の対応を確かめられない行は、別の会社を指しうるので写さない
-        copy_text="\n".join(
-            stock_line(item.symbol, item.name) for item in found.qualified if item.linked
-        ),
-        copy_line="上の候補を、1 行に 1 銘柄ずつ"
+        copy_text="\n".join(item.symbol for item in found.qualified if item.linked),
+        copy_line="上の候補を、1 行に 1 つずつ"
         if all(item.linked for item in found.qualified)
         else "対応を確かめられない銘柄は写しません",
         held_bars=held_bars,

@@ -19,6 +19,7 @@ from src.analysis.candidates import (
     CandidateState,
     candidate_state,
     multibagger_checks,
+    price_position,
     rank_key,
     rank_value,
     rotation_company_checks,
@@ -191,6 +192,11 @@ def judge_candidates(session: Session) -> CandidateSet:
                 state=state.value,
                 rank_value=rank_value(segment, value),
                 checks={key: check.verdict.value for key, check in checks.items()},
+                position=price_position(
+                    distance=materials[symbol].distance,
+                    rise=materials[symbol].rise,
+                    move=materials[symbol].move,
+                ),
             )
         )
     rows.sort(key=lambda r: (_SEGMENT_ORDER.index(r.segment), rank_key(r.symbol, r.rank_value)))

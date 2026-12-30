@@ -205,7 +205,8 @@ def candidate_page(
     status_code: int = 200,
 ) -> HTMLResponse:
     """持っていない銘柄の画面。銘柄の一覧にも登録にも無ければ 404 の画面。"""
-    risk_days = load_settings(session).earnings_risk_days
+    settings = load_settings(session)
+    risk_days = settings.earnings_risk_days
     found = load_candidate(session, ticker, today=today_new_york(), risk_days=risk_days)
     if found is None:
         return templates.TemplateResponse(
@@ -230,6 +231,7 @@ def candidate_page(
     view = build_candidate_detail(
         found,
         risk_days=risk_days,
+        stop_pct=settings.rotation_stop_pct,
         instrument=instrument,
         report=load_company_report(session, cik=found.cik, is_etf=found.is_etf),
         trends=_financial_trends_view(session, ticker, is_etf=found.is_etf),

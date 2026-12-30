@@ -290,6 +290,13 @@ _CANDIDATES: tuple[tuple[str, str, str, int | None, dict[str, str]], ...] = (
     ("SMPS", "multibagger", "unknown", None, {**_MULTIBAGGER_MET, "fcf": "unknown"}),
 )
 
+# 架空の株価の位置（ticker → 高値から・安値から〔1 が 1%〕・ふつうの 1 日の値動き〔1 が 0.1%〕）。ACME は株価が無い銘柄の形
+_POSITIONS: dict[str, tuple[int, int, int]] = {
+    "SMPB": (-4, 85, 21),
+    "SMPA": (-7, 34, 14),
+    "SMPS": (0, 128, 38),
+}
+
 
 def build_fake_public_data(out: Path) -> PublicData:
     """架空の market から、公開データを `out/data/` に作る（`tools.build_data` と同じ切り出し）。
@@ -315,13 +322,16 @@ def fake_overlay_files(base_data_id: str, *, trade_date: date = FAKE_OVERLAY_TRA
     `base_data_id` は、一式の元にした公開データの版（`build_fake_public_data` の `data_id`）。
     """
     _ensure_repo_on_path()
+    from src.analysis.candidates import PricePosition
     from src.market import candidate_overlay
 
     ciks = {symbol: _CIK_BASE + i + 1 for i, (symbol, *_rest) in enumerate(_SECURITIES)}
     candidates = candidate_overlay.CandidateSet(
         trade_date=trade_date,
         rows=tuple(
-            candidate_overlay.CandidateRow(symbol, ciks[symbol], segment, state, rank_value, checks)
+            candidate_overlay.CandidateRow(
+                symbol, ciks[symbol], segment, state, rank_value, checks, PricePosition(*_POSITIONS.get(symbol, ()))
+            )
             for symbol, segment, state, rank_value, checks in _CANDIDATES
         ),
     )

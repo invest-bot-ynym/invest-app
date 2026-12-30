@@ -11,8 +11,10 @@ from datetime import date, timedelta
 from fractions import Fraction
 
 from src.analysis.price_materials import (
+    MOVE_BARS,
     SURGE_BARS,
     Bar,
+    average_daily_move,
     distance_from_high,
     excess_return,
     overextension,
@@ -35,6 +37,7 @@ class PriceMaterials:
     over: tuple[Fraction, Fraction, Fraction] | None = None
     surge: tuple[Fraction, Fraction] | None = None  # 過去半年の急騰
     rise: Fraction | None = None  # 1 年の安値からの上昇
+    move: Fraction | None = None  # ふつうの 1 日の値動き
 
 
 def window(bars: SeriesBars, end: date, count: int) -> tuple[Bar, ...] | None:
@@ -71,10 +74,12 @@ def price_materials(bars: SeriesBars, day: date, index: SeriesBars) -> PriceMate
     year = window(bars, day, HIGH_BARS)
     short = window(bars, day, OVER_BARS)
     half_year = window(bars, day, SURGE_BARS)
+    month = window(bars, day, MOVE_BARS)
     return PriceMaterials(
         distance=None if year is None else distance_from_high(year),
         excess=price_excess(bars, day, index),
         over=None if short is None else overextension(short),
         surge=None if half_year is None else recent_surge(half_year),
         rise=None if year is None else rise_from_low(year),
+        move=None if month is None else average_daily_move(month),
     )
