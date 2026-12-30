@@ -37,6 +37,7 @@ from src.routes import (
     home,
     inputs,
     instruments,
+    market,
     performance,
     positions,
     prompts,
@@ -333,6 +334,7 @@ app.include_router(instruments.router)
 app.include_router(positions.router)
 app.include_router(screening.router)
 app.include_router(candidates.router)
+app.include_router(market.router)
 app.include_router(history.router)
 app.include_router(performance.router)
 app.include_router(signals.router)

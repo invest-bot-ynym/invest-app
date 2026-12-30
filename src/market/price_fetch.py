@@ -16,6 +16,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
+from src.analysis.market_figures import SECTOR_SYMBOLS
 from src.market.credit_limiter import CreditLimiter
 from src.market.price_selection import (
     BENCHMARK_SYMBOL,
@@ -130,7 +131,7 @@ def price_bar_rows(
 
 
 class InsufficientCreditsError(Exception):
-    """SPY だけで当日のクレジット残（予備を除く）を超える。新規 run は作らない。"""
+    """SPY と業種の ETF だけで当日のクレジット残（予備を除く）を超える。新規 run は作らない。"""
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,17 @@ def _benchmark_id(session: Session) -> int:
     if spy_id is None:
         raise ValueError(f"{BENCHMARK_SYMBOL} が securities にありません")
     return spy_id
+
+
+def sector_targets(session: Session) -> tuple[tuple[str, int], ...]:
+    """業種の ETF（ticker, security_id）。securities に無い ticker は入れない。"""
+    ids: dict[str, int] = {
+        symbol: security_id
+        for symbol, security_id in session.execute(
+            select(Security.symbol, Security.id).where(Security.symbol.in_(SECTOR_SYMBOLS))
+        )
+    }
+    return tuple((symbol, ids[symbol]) for symbol in SECTOR_SYMBOLS if symbol in ids)
 
 
 def browser_targets(session: Session) -> tuple[SelectionItem, ...]:
@@ -272,7 +284,7 @@ def _trim_to_budget(
 ) -> tuple[SelectionItem, ...]:
     """`budget`（credits）に収まるよう、候補の `selected` を、取る順の後ろから間引く。
 
-    候補をすべて間引いても収まらない（＝SPY だけで budget を超える）ときは
+    候補をすべて間引いても収まらない（＝SPY と業種の ETF だけで budget を超える）ときは
     `InsufficientCreditsError`（run を作らない安全装置。ynym 要望「未更新は避けたい」）。
     """
     items_list = list(items)
@@ -527,7 +539,12 @@ def run_price_fetch(
             session.commit()
     else:
         rotation, multibagger, spy_id = load_targets(session, as_of=now())
-        items = select_price_targets(rotation, multibagger, benchmark_security_id=spy_id)
+        items = select_price_targets(
+            rotation,
+            multibagger,
+            benchmark_security_id=spy_id,
+            sectors=sector_targets(session),
+        )
         items = _apply_candidate_cap(items, max_candidates)
         # 選抜を保存する前に予算を計算し、収まらない候補は excluded_by_cap で間引く
         # （SPY だけで budget を超えるなら run を作らず InsufficientCreditsError）

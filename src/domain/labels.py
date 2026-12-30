@@ -33,6 +33,21 @@ SEGMENT_LABEL: dict[Segment, str] = {
     Segment.MULTIBAGGER: "multibagger",
 }
 
+# 業種の ETF（`src/analysis/market_figures.py` の `SECTOR_SYMBOLS`）の業種の名前
+SECTOR_LABEL: dict[str, str] = {
+    "XLE": "エネルギー",
+    "XLB": "素材",
+    "XLI": "資本財",
+    "XLY": "一般消費財",
+    "XLP": "生活必需品",
+    "XLV": "ヘルスケア",
+    "XLF": "金融",
+    "XLK": "情報技術",
+    "XLC": "通信サービス",
+    "XLU": "公益",
+    "XLRE": "不動産",
+}
+
 # 枠を選ぶ行に添える役割の 1 行
 SEGMENT_ROLE: dict[Segment, str] = {
     Segment.CORE: "配当を受け取りながら、長く持つ",

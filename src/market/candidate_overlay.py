@@ -1,9 +1,10 @@
-"""候補の一式（置き場③の形式 3）の形・検査・読み書き（作り直し② C 部 Task 5）。
+"""候補の一式（置き場③の形式 4）の形・検査・読み書き（作り直し② C 部 Task 5）。
 
 毎日の処理（Actions）が候補を判定し（`candidate_run`）、一式と一覧（`manifest.json`）を作って
 private の置き場③へ置く。置き場③に置く版は 1 つだけ。
 
-⚠ 一式に入れるのは、銘柄・CIK・枠・状態・並べる値・条件ごとの結果と、株価の位置（丸めた整数）だけ。
+⚠ 一式に入れるのは、銘柄・CIK・枠・状態・並べる値・条件ごとの結果・株価の位置（丸めた整数）と、
+市場の数字（丸めた整数。設計 28 章）だけ。
 終値・日足と、丸めていない比率は置かない（置くのは元の株価に戻せない値だけ、と決めている。行の欄は完全一致で確かめる）。
 ⚠ ブラウザの中の Python も読むので、先頭の import は標準ライブラリと `src.analysis` だけ。
 判定側と SQLAlchemy は、使う関数の中で読む。
@@ -19,7 +20,7 @@ import re
 import sys
 import zlib
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -32,14 +33,23 @@ from src.analysis.candidates import (
     candidate_state,
 )
 from src.analysis.judgement import RANK_LIMIT, Check, Verdict
+from src.analysis.market_figures import (
+    MIN_BREADTH_STOCKS,
+    SECTOR_SYMBOLS,
+    Breadth,
+    IndexPosition,
+    MarketFigures,
+    SectorStrength,
+)
 from src.analysis.segments import Segment
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-OVERLAY_FORMAT = 3
-# 読める形式。2 は株価の位置が無い前の形（配った後、次の毎日の処理が作り直すまで置き場③と端末に残る）
-_READABLE_FORMATS = frozenset({2, OVERLAY_FORMAT})
+OVERLAY_FORMAT = 4
+# 読める形式。前の形は、配った後、次の毎日の処理が作り直すまで置き場③と端末に残る（2 は株価の位置が無く、
+# 3 は市場の数字が無い）
+_READABLE_FORMATS = frozenset({2, 3, OVERLAY_FORMAT})
 MANIFEST_NAME = "manifest.json"
 GUIDES_NAME = "guides.json"
 MAX_OVERLAY_ROWS = 2000
@@ -62,6 +72,9 @@ _POSITION_RANGES = {"from_high": (-100, 0), "from_low": (0, RANK_LIMIT), "daily_
 _BODY_KEYS = frozenset(
     {"format", "base_data_id", "trade_date", "fetched_at", "rules_version", "materials_version", "rows"}
 )
+_MARKET_KEYS = frozenset({"week_date", "index", "breadth", "sectors"})
+_PERCENT_FIELDS = tuple(field.name for field in fields(Breadth) if field.name != "stocks")
+_SPAN_FIELDS = tuple(field.name for field in fields(SectorStrength) if field.name != "symbol")
 _MANIFEST_KEYS = frozenset(
     {"format", "trade_date", "fetched_at", "base_data_id", "file", "sha256", "rows"}
 )
@@ -97,6 +110,7 @@ class CandidateRow:
 class CandidateSet:
     trade_date: date
     rows: tuple[CandidateRow, ...]
+    market: MarketFigures | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +123,7 @@ class Overlay:
     rules_version: str
     materials_version: str
     rows: tuple[CandidateRow, ...]
+    market: MarketFigures | None = None
 
 
 @dataclass(frozen=True)
@@ -193,12 +208,14 @@ def _loads(raw: bytes, what: str) -> object:
 
 
 def _checked_object(body: object, keys: frozenset[str], what: str) -> dict[str, object]:
-    """形式の番号を先に見てから、欄の集合を確かめる。"""
+    """形式の番号を先に見てから、欄の集合を確かめる。市場の数字の欄（`market`）は、一式の形式 4 だけが持つ。"""
     if not isinstance(body, dict):
         raise OverlayError(f"{what}が JSON のオブジェクトでない")
     found = body.get("format")
     if type(found) is not int or found not in _READABLE_FORMATS:
         raise OverlayFormatError(f"{what}の format が読める番号でない")
+    if keys is _BODY_KEYS and found == OVERLAY_FORMAT:
+        keys = keys | {"market"}
     if set(body) != keys:
         raise OverlayError(f"{what}の欄が決めた形と違う")
     return body
@@ -274,6 +291,57 @@ def _checked_row(raw: object, *, has_position: bool) -> CandidateRow:
     return CandidateRow(symbol, cik, segment, derived.value, rank_value, dict(checks), position)
 
 
+def _checked_fields(raw: object, keys: frozenset[str], name: str) -> dict[str, object]:
+    if not isinstance(raw, dict) or set(raw) != keys:
+        raise OverlayError(f"{name} の欄が決めた形と違う")
+    return raw
+
+
+def _checked_market(raw: object, trade_date: date) -> MarketFigures | None:
+    if raw is None:
+        return None
+    body = _checked_fields(raw, _MARKET_KEYS, "market")
+    week_date = _parse_date(body["week_date"], "week_date")
+    if week_date >= trade_date:
+        raise OverlayError("week_date が trade_date より前でない")
+    index = None
+    if body["index"] is not None:
+        found = _checked_fields(body["index"], frozenset({"now", "week"}), "index")
+        index = IndexPosition(
+            _checked_int(found["now"], -1000, RANK_LIMIT, "now"),
+            _checked_int(found["week"], -1000, RANK_LIMIT, "week"),
+        )
+    spread = None
+    if body["breadth"] is not None:
+        found = _checked_fields(body["breadth"], frozenset({"stocks", *_PERCENT_FIELDS}), "breadth")
+        spread = Breadth(
+            stocks=_checked_int(found["stocks"], MIN_BREADTH_STOCKS, MAX_OVERLAY_ROWS, "stocks"),
+            **{name: _checked_int(found[name], 0, 100, name) for name in _PERCENT_FIELDS},
+        )
+    raw_sectors = body["sectors"]
+    if not isinstance(raw_sectors, list):
+        raise OverlayError("sectors が配列でない")
+    sectors = []
+    for item in raw_sectors:
+        found = _checked_fields(item, frozenset({"symbol", *_SPAN_FIELDS}), "sectors")
+        values = {
+            name: None
+            if found[name] is None
+            else _checked_int(found[name], -RANK_LIMIT, RANK_LIMIT, name)
+            for name in _SPAN_FIELDS
+        }
+        sectors.append(SectorStrength(_checked_text(found["symbol"], _SYMBOL_RE, "symbol"), **values))
+    if tuple(item.symbol for item in sectors) != SECTOR_SYMBOLS:
+        raise OverlayError("sectors の並びが、決めた業種と違う")
+    return MarketFigures(week_date, index, spread, tuple(sectors))
+
+
+def _market_body(market: MarketFigures | None) -> dict[str, object] | None:
+    if market is None:
+        return None
+    return {**asdict(market), "week_date": market.week_date.isoformat()}
+
+
 def parse_overlay(data: bytes | bytearray | memoryview, *, today: date | None = None) -> Overlay:
     """一式を検査して読む。外れたら `OverlayError`。
 
@@ -297,7 +365,10 @@ def parse_overlay(data: bytes | bytearray | memoryview, *, today: date | None = 
     rows = tuple(_checked_row(raw, has_position=has_position) for raw in raw_rows)
     if len({(row.segment, row.symbol) for row in rows}) != len(rows):
         raise OverlayError("同じ枠の同じ銘柄が 2 回ある")
-    return Overlay(base_data_id, trade_date, fetched_at, rules_version, materials_version, rows)
+    market = _checked_market(body.get("market"), trade_date)
+    return Overlay(
+        base_data_id, trade_date, fetched_at, rules_version, materials_version, rows, market
+    )
 
 
 def build_overlay(candidates: CandidateSet, *, base_data_id: str, fetched_at: datetime) -> bytes:
@@ -323,6 +394,7 @@ def build_overlay(candidates: CandidateSet, *, base_data_id: str, fetched_at: da
             }
             for row in candidates.rows
         ],
+        "market": _market_body(candidates.market),
     }
     data = gzip.compress(_canonical(body), compresslevel=9, mtime=0)
     # 作った本体が、読む側の検査を通ることを確かめる（取った日より後の取引日は無い）

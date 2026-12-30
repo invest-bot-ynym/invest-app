@@ -47,13 +47,16 @@ def select_price_targets(
     multibagger: Sequence[PriceCandidate],
     *,
     benchmark_security_id: int,
+    sectors: Sequence[tuple[str, int]] = (),
     rotation_cap: int = ROTATION_CAP,
     multibagger_cap: int = MULTIBAGGER_CAP,
 ) -> tuple[SelectionItem, ...]:
-    """SPY → 育成（株式数の増加の少ない順）→ 乗換（売上の伸びの高い順）→ 上限に入らなかった銘柄。
+    """SPY → 業種の ETF → 育成（株式数の増加の少ない順）→ 乗換（売上の伸びの高い順）→ 上限に入らなかった銘柄。
 
     同じ値は ticker の順。両方の枠に入る銘柄は 1 行にまとめ、取る種類は両方を合わせたもの。
     育成を先に置くのは、途中でクレジットが尽きても 2 種類がそろうようにするため。
+    `sectors` は（ticker, security_id）。SPY と同じ `benchmark` にする（枠が足りない日も間引かれない。
+    新しい種類の名前を足すと、株価 DB の制約が変わって版が上がる）。
     """
     growth = sorted(rotation, key=lambda c: (-c.order_value, c.symbol, c.security_id))
     dilution = sorted(multibagger, key=lambda c: (c.order_value, c.symbol, c.security_id))
@@ -74,13 +77,16 @@ def select_price_targets(
 
     items = [
         SelectionItem(
-            symbol=BENCHMARK_SYMBOL,
-            security_id=benchmark_security_id,
+            symbol=symbol,
+            security_id=security_id,
             basis="benchmark",
-            rank=1,
+            rank=rank,
             status="selected",
             reason="",
             modes=BENCHMARK_MODES,
+        )
+        for rank, (symbol, security_id) in enumerate(
+            ((BENCHMARK_SYMBOL, benchmark_security_id), *sectors), start=1
         )
     ]
     for status, group in (("selected", ordered), ("excluded_by_cap", left_out)):

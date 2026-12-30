@@ -79,6 +79,8 @@ def _candidates(session: Session) -> list[CandidateList]:
 
 @router.get("/ask", response_class=HTMLResponse)
 def ask(request: Request, session: Session = Depends(get_db_session)) -> HTMLResponse:
+    from src.browser import market_entry
+
     snapshot = build_portfolio_snapshot(session)
     try:
         stocks, has_etf = _stocks(session, snapshot.holdings)
@@ -87,6 +89,7 @@ def ask(request: Request, session: Session = Depends(get_db_session)) -> HTMLRes
             load_ask_scenes(session, snapshot.holdings),
             today=today_jst(),
             candidates=_candidates(session),
+            market=market_entry.current_market(),  # ブラウザの外（PC の開発用）では常に None
             has_etf=has_etf,
         )
     except SQLAlchemyError:

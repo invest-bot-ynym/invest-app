@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
+from src.analysis.market_figures import MarketFigures
 from src.domain.gauge import Cell
 from src.domain.labels import SEGMENT_LABEL
 from src.market.candidate_list import CandidateList
@@ -15,6 +16,7 @@ from src.storage.analysis_repo import StoredPrompt
 from src.storage.ask_scenes import AskReason, AskScene
 from src.view import format as fmt
 from src.view.hero import MAX_CELLS, HeroLine, HeroView, count_gauge
+from src.view.market_page import market_text
 from src.view.nav import ASK_LABEL, FrameView, Tab
 
 TITLE = ASK_LABEL
@@ -54,6 +56,7 @@ class AskPageView:
     etf_text: str | None
     empty: bool  # 聞ける銘柄が無い
     candidates_text: str  # 「候補をまとめてコピーする」で写る文。読めなければ空
+    candidates_line: str  # そのボタンの 2 行目
     register_href: str = "/settings/instruments/new/holding"
 
 
@@ -143,6 +146,7 @@ def build_ask_page(
     *,
     today: date,
     candidates: Sequence[CandidateList] = (),
+    market: tuple[date, MarketFigures] | None = None,
     has_etf: bool = False,
     failed: bool = False,
 ) -> AskPageView:
@@ -182,6 +186,9 @@ def build_ask_page(
             sentence=ERROR_TEXT,
             is_part=True,
         )
+    copied = candidates_text(candidates) if candidates else ""
+    if copied and market is not None:
+        copied = f"{copied}\n\n{market_text(*market)}"
     return AskPageView(
         frame=FrameView(Tab.ASK, TITLE, has_hero=True),
         hero=hero,
@@ -189,5 +196,8 @@ def build_ask_page(
         thesis_rows=thesis_rows,
         etf_text=ETF_TEXT if has_etf else None,
         empty=not rows and not failed,
-        candidates_text=candidates_text(candidates) if candidates else "",
+        candidates_text=copied,
+        candidates_line="3 つの枠のティッカーを 1 回で写します"
+        if market is None
+        else "3 つの枠のティッカーと、市場の数字を 1 回で写します",
     )

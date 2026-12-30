@@ -114,7 +114,7 @@
 </div>
 
 <section class="part" data-section="market_tabs">
-  <div class="acts">{{ part.go(view.other_market.href, view.other_market.label, view.other_market_note, "list") }}</div>
+  <div class="acts">{{ part.go("/market", "市場", "S&P 500 の位置・業種の強さ・広がり", "scales") }}{{ part.go(view.other_market.href, view.other_market.label, view.other_market_note, "list") }}</div>
   {% include "_data_source.html" %}
 </section>
 {% endif %}

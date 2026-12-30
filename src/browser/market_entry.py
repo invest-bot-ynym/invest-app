@@ -38,6 +38,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.analysis.candidates import CANDIDATES_VERSION
+from src.analysis.market_figures import MarketFigures
 from src.market import candidate_overlay
 from src.market.candidate_overlay import OverlayError, OverlayFormatError
 from src.market.guide_numbers import Guides, parse_guides
@@ -145,6 +146,7 @@ class _State:
     loaded_ciks: set[int] = field(default_factory=set)  # facts を足した会社
     overlay_trade_date: date | None = None
     overlay_rules: str = ""  # 使っている候補の一式の、候補の決まりの版
+    market: MarketFigures | None = None  # 使っている候補の一式の、市場の数字
     core_state: str = "fresh"
     overlay_source: str = "none"
     overlay_error: str = ""
@@ -593,6 +595,7 @@ def _apply_overlay(data: bytes, version_json: str, source: str) -> str:
         candidates_repo.replace_set(session, overlay)
     _state.overlay_trade_date = overlay.trade_date
     _state.overlay_rules = overlay.rules_version
+    _state.market = overlay.market
     _state.overlay_source = source
     return json.dumps({"trade_date": overlay.trade_date.isoformat(), "rows": len(overlay.rows)})
 
@@ -632,7 +635,23 @@ def clear_overlay() -> None:
         raise OverlayError(failure)
     _state.overlay_trade_date = None
     _state.overlay_rules = ""
+    _state.market = None
     _state.overlay_source = "none"
+
+
+# ---- 市場の数字 ----
+
+
+def current_market() -> tuple[date, MarketFigures] | None:
+    """使っている候補の一式の（取引日, 市場の数字）。無ければ None（前の形式の一式・ブラウザの外）。"""
+    if _state.overlay_trade_date is None or _state.market is None:
+        return None
+    return _state.overlay_trade_date, _state.market
+
+
+def has_overlay() -> bool:
+    """候補の一式を当ててあるか（開いた直後の読み込み中・置き場③に届かず控えも無いときは偽）。"""
+    return _state.overlay_trade_date is not None
 
 
 # ---- 合図の説明の数字 ----

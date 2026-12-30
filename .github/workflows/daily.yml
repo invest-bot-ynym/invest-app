@@ -375,7 +375,7 @@ jobs:
             sleep "$wait_seconds"
           fi
 
-      - name: 候補の株価を取る
+      - name: 候補と業種の ETF の株価を取る
         env:
           TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
         run: python -m src.market.cli prices --credit-limit 720 --per-minute 7 --usage-from-api

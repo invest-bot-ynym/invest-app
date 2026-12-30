@@ -415,6 +415,12 @@ def _store(
 # ---------------------------------------------------------------------------
 
 
+def business_days_behind(done: date, target: date) -> int:
+    """`done` の翌日から `target` までの、EDGAR が開いている日の数。"""
+    days = (done + timedelta(days=n) for n in range(1, (target - done).days + 1))
+    return sum(1 for day in days if day.weekday() < 5 and not is_edgar_closed(day))
+
+
 def catch_up(
     session: Session,
     *,

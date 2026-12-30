@@ -36,6 +36,7 @@ from src.market.candidate_companies import (
     rotation_companies,
 )
 from src.market.candidate_overlay import PRICE_CHECK, CandidateRow, CandidateSet
+from src.market.market_run import market_figures
 from src.market.price_selection import BENCHMARK_SYMBOL
 from src.market.price_windows import price_materials
 from src.market.shares_outstanding import SharesAvailable, shares_outstanding_at
@@ -132,7 +133,7 @@ def _sic2(session: Session, companies: Sequence[CandidateCompany]) -> dict[str, 
 
 
 def judge_candidates(session: Session) -> CandidateSet:
-    """この run で株価を取った銘柄を、枠ごとに判定する。見送り（rejected）の行は入れない。
+    """この run で株価を取った銘柄を、枠ごとに判定する。見送り（rejected）の行は入れない。市場の数字も添える。
 
     最新の価格 run が完了していない・指数の足が無いと ValueError。
     """
@@ -200,4 +201,8 @@ def judge_candidates(session: Session) -> CandidateSet:
             )
         )
     rows.sort(key=lambda r: (_SEGMENT_ORDER.index(r.segment), rank_key(r.symbol, r.rank_value)))
-    return CandidateSet(trade_date=day, rows=tuple(rows))
+    return CandidateSet(
+        trade_date=day,
+        rows=tuple(rows),
+        market=market_figures(session, run.id, day, index_bars, bars.values()),
+    )

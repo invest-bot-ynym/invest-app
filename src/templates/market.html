@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% import "macros/parts.html" as part %}
+{# 「市場」の画面（src/view/market_page.py の MarketPageView）。文と並びは Python が決める。 #}
+{% block title %}{{ view.frame.title }}{% endblock %}
+{% block sheet_kind %} sheet--place{% endblock %}
+
+{% macro sector(row) %}
+<tr>
+  <th scope="row">{{ row.name }}</th>
+  {% for value in row["values"] %}<td>{{ value }}</td>{% endfor %}
+</tr>
+{% endmacro %}
+
+{% block content %}
+{{ part.opening(view.frame.title, view.line) }}
+{% if view.day_text %}
+{% if view.index_text %}
+<section class="part" data-section="market_index">
+  {{ part.title("S&P 500", end=view.day_text) }}
+  <p class="count"><b>{{ view.index_text }}</b><span>200 日平均比</span></p>
+  <p class="part__more">{{ view.index_note }}</p>
+</section>
+{% endif %}
+
+<section class="part" data-section="market_sectors">
+  {{ part.title("業種", end="上昇率の、S&P 500 との差") }}
+  <p class="part__more">{{ view.sector_order }}</p>
+  <table class="sectors">
+    <thead>
+      <tr><th scope="col"><span class="sr-only">業種</span></th><th scope="col">5 日</th><th scope="col">20 日</th><th scope="col">60 日</th></tr>
+    </thead>
+    {% if view.stronger %}<tbody>{% for row in view.stronger %}{{ sector(row) }}{% endfor %}</tbody>{% endif %}
+    <tbody class="sectors__line"><tr><th scope="row">S&amp;P 500</th><td></td><td>基準</td><td></td></tr></tbody>
+    {% if view.weaker %}<tbody>{% for row in view.weaker %}{{ sector(row) }}{% endfor %}</tbody>{% endif %}
+  </table>
+  {% if view.sector_missing %}<p class="part__more">{{ view.sector_missing }}</p>{% endif %}
+  <p class="part__more">{{ view.sector_note }}</p>
+</section>
+
+<section class="part" data-section="market_spread">
+  {{ part.title("市場の広がり") }}
+  <p class="part__more">{{ view.spread_note }}</p>
+  {% for item in view.spreads %}
+  <div class="gap">
+    <p class="part__name">{{ item.name }}{% if item.note %}<small>{{ item.note }}</small>{% endif %}</p>
+    {{ part.pair(item.rows) }}
+  </div>
+  {% endfor %}
+</section>
+
+<section class="part" data-section="market_copy">
+  {{ part.copy("copy-market", view.copy_text, "市場の数字をコピーする", "GPT などに、日付つきで渡せます") }}
+</section>
+
+<div class="part folds">
+  <section data-section="market_rules">
+    <details class="open">
+      <summary>数え方</summary>
+      <div>
+        {% for name, text in view.rules %}
+        <p class="part__name">{{ name }}</p>
+        <p class="part__more">{{ text }}</p>
+        {% endfor %}
+      </div>
+    </details>
+  </section>
+</div>
+{% else %}
+<section class="part" data-section="market_missing">
+  <p class="part__line">{{ view.next_text }}</p>
+</section>
+{% endif %}
+<script src="{{ static_prefix }}/js/copy_prompt.js" defer></script>
+{% endblock %}

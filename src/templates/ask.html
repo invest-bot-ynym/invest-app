@@ -47,7 +47,7 @@
 {% if view.candidates_text %}
 <section class="part" data-section="ask_candidates">
   {{ part.title("候補") }}
-  {{ part.copy("copy-candidates", view.candidates_text, "候補をまとめてコピーする", "3 つの枠のティッカーを 1 回で写します") }}
+  {{ part.copy("copy-candidates", view.candidates_text, "候補をまとめてコピーする", view.candidates_line) }}
 </section>
 {% endif %}
 <script src="{{ static_prefix }}/js/copy_prompt.js" defer></script>

@@ -75,3 +75,74 @@
 .pair + .part__more {
   margin-top: 8px;
 }
+
+/* 市場の画面: 業種ごとの、S&P 500 との差。並べ替えに使う 20 日の列だけを白く大きくする */
+.sectors {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.sectors th {
+  text-align: left;
+  vertical-align: baseline;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.sectors td {
+  width: 23%;
+  padding: 10px 0;
+  text-align: right;
+  vertical-align: baseline;
+  font: 500 16px/1.4 var(--digits);
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.sectors td:nth-child(3) {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sectors thead th {
+  padding-bottom: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--sub);
+}
+
+.sectors thead th:not(:first-child) {
+  text-align: right;
+}
+
+.sectors tbody tr + tr {
+  border-top: 1px solid var(--rule);
+}
+
+/* S&P 500 の行。上が、S&P 500 より強い業種 */
+.sectors .sectors__line > tr > * {
+  padding: 7px 0;
+  border-block: 1px solid var(--label);
+  font-size: 14px;
+  color: var(--label);
+}
+
+.sectors .sectors__line td {
+  font-family: var(--words);
+}
+
+.sectors + .part__more {
+  margin-top: 14px;
+}
+
+.part__more + .sectors {
+  margin-top: 12px;
+}
+
+/* 割合の棒。右の端が 100% だと分かるように、棒の通り道を見せる */
+[data-section="market_spread"] .bar2 {
+  border-radius: var(--round-tube);
+  box-shadow: var(--bar-was);
+}

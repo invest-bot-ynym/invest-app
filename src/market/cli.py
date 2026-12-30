@@ -82,6 +82,7 @@ from src.market.sec_daily.ingest import (
     SHARES_OK,
     STOPPED_MAX_DAYS,
     STOPPED_UNPUBLISHED,
+    business_days_behind,
     catch_up,
     fill_shares,
     shares_ready,
@@ -681,13 +682,19 @@ def _counts_text(counts: Mapping[str, int], names: tuple[str, ...]) -> str:
     return "・".join(f"{name} {counts.get(name, 0)}" for name in names)
 
 
+# SEC の一覧の遅れを、株価の更新を止めずに待てる営業日の数
+MAX_SEC_DELAY_DAYS = 1
+
+
 def _run_sec_daily(
     session: Session, fetch: Callable[[str], str], args: argparse.Namespace
 ) -> int:
     """毎日の決算の取り込み（P3 Task 5）。`--through` まで追いつき、`--fill-shares` なら株式数も取る。
 
     件数だけを出し、銘柄・値は出さない。最後の行は `caught_up=true|false`（`sec_daily_state.through` が
-    `--through` に届き、かつ `shares_ready`）。追いついていないだけなら 0、失敗（取得・一覧の形・起点が無い）は 1。
+    `--through` に届き、かつ `shares_ready`）。SEC の一覧がまだ出ていないだけなら、1 営業日の遅れまでは届いたとみなす
+    （止めると、決算が 1 日遅れるだけの日に、株価の更新まで 1 日飛ぶ。2026-12-31 の朝に起きた）。
+    追いついていないだけなら 0、失敗（取得・一覧の形・起点が無い）は 1。
     """
     if args.through is None:
         print("sec-daily には --through が要ります", file=sys.stderr)
@@ -724,7 +731,13 @@ def _run_sec_daily(
     ready = shares_ready(session)
     if not ready:
         print("  株式数の記録が無い、または failed の適格な銘柄が残っています")
-    caught_up = result.through >= args.through and ready
+    waiting_for_sec = (
+        result.stopped == STOPPED_UNPUBLISHED
+        and business_days_behind(result.through, args.through) <= MAX_SEC_DELAY_DAYS
+    )
+    if waiting_for_sec and ready:
+        print("  遅れは 1 営業日までなので、今ある決算で株価の更新へ進みます")
+    caught_up = (result.through >= args.through or waiting_for_sec) and ready
     print(f"caught_up={'true' if caught_up else 'false'}")
     return 0
 

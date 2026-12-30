@@ -18,13 +18,14 @@ import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, timedelta
 from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from src.analysis.market_figures import MarketFigures
     from src.analysis.thesis_checks import ThesisNumbers
     from tools.build_data.extract import PublicData
 
@@ -335,6 +336,7 @@ def fake_overlay_files(base_data_id: str, *, trade_date: date = FAKE_OVERLAY_TRA
             for symbol, segment, state, rank_value, checks in _CANDIDATES
         ),
     )
+    candidates = replace(candidates, market=fake_market_figures(trade_date))
     body = candidate_overlay.build_overlay(candidates, base_data_id=base_data_id, fetched_at=FAKE_OVERLAY_FETCHED_AT)
     digest = hashlib.sha256(body).hexdigest()
     manifest = candidate_overlay.OverlayManifest(
@@ -349,6 +351,29 @@ def fake_overlay_files(base_data_id: str, *, trade_date: date = FAKE_OVERLAY_TRA
         candidate_overlay.MANIFEST_NAME: candidate_overlay.build_manifest(manifest),
         manifest.file: body,
     }
+
+
+def fake_market_figures(trade_date: date) -> MarketFigures:
+    """架空の市場の数字。いちばん長い値・0・値の無い期間が、画面で 1 度に見える形にする。"""
+    from src.analysis.market_figures import (
+        SECTOR_SYMBOLS,
+        Breadth,
+        IndexPosition,
+        MarketFigures,
+        SectorStrength,
+    )
+
+    values = {
+        "XLE": (-21, -124, -103), "XLB": (4, -8, 27), "XLI": (12, 31, 46), "XLY": (-3, 0, -15),
+        "XLP": (-9, -26, -58), "XLV": (7, 14, -112), "XLF": (-5, 22, 38), "XLK": (18, 47, 126),
+        "XLC": (2, 9, None), "XLU": (-14, -35, 5), "XLRE": (6, -17, -41),
+    }  # fmt: skip
+    return MarketFigures(
+        week_date=trade_date - timedelta(days=7),
+        index=IndexPosition(now=62, week=48),
+        breadth=Breadth(512, above_average=58, above_average_week=51, near_high=44, near_high_week=46),
+        sectors=tuple(SectorStrength(symbol, *values[symbol]) for symbol in SECTOR_SYMBOLS),
+    )
 
 
 def fake_guides_files() -> dict[str, bytes]:
