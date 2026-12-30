@@ -170,6 +170,7 @@ def judge_candidates(session: Session) -> CandidateSet:
                     industry=industry_strength(symbol, sic2, excess) if usable else None,
                     overextension=materials[symbol].over,
                     surge=materials[symbol].surge,
+                    rise=materials[symbol].rise,
                 ),
             }
         else:

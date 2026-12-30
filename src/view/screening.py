@@ -55,6 +55,10 @@ _ORDER_TEXT: dict[Segment, str] = {
     Segment.ROTATION: "対 S&P 500 の強い順",
     Segment.MULTIBAGGER: "FCF 利回りの高い順",
 }
+# 並び順の断り。上から順に良い銘柄だと読めてしまう枠にだけ出す（試しの結果は設計 26 章）
+_ORDER_NOTE: dict[Segment, str] = {
+    Segment.ROTATION: "良い順ではありません。上の銘柄ほど大きく上がった後で、買ってすぐ損切りになりやすい傾向があります",
+}
 # 行の右端の値が何か。節の題の右と上がりすぎの行の頭に 1 回だけ見せ、行では読み上げにだけ使う
 _VALUE_NAME: dict[Segment, str] = {
     Segment.CORE: "連続増配",
@@ -154,12 +158,20 @@ class ScreeningView:
     rebound_text: str | None = None
     limit_text: str | None = None
     order_text: str | None = None
+    order_note: str | None = None
     rows: tuple[CandidateRowView, ...] = ()
+    copy_text: str = ""  # 「銘柄名をコピーする」で写る文。1 行に 1 銘柄。無ければ空
+    copy_line: str = ""  # その板の 2 行目
     held_bars: tuple[PairRowView, ...] = ()
     held_note: str | None = None
     value_name: str | None = None  # 行の右端の値の名前
     unknown: UnknownView | None = None  # 候補のデータを読めないときは None
     rules: tuple[RuleLineView, ...] = ()
+
+
+def stock_line(symbol: str, name: str | None) -> str:
+    """コピーで写る 1 銘柄ぶんの文。ほかの AI や検索に、そのまま貼れる形。"""
+    return f"{symbol} {name or ''}".strip()
 
 
 def today_new_york() -> date:
@@ -397,8 +409,16 @@ def build_screening(
         rebound_text=_REBOUND_NOTE if rebound else None,
         limit_text=f"上から {listed} 銘柄を出しています" if found.qualified_total > listed else None,
         order_text=_ORDER_TEXT[segment] if found.qualified else None,
+        order_note=_ORDER_NOTE.get(segment) if found.qualified else None,
         value_name=_VALUE_NAME[segment],
         rows=tuple(_row(segment, item, risk_days, day) for item in found.qualified),
+        # 銘柄の対応を確かめられない行は、別の会社を指しうるので写さない
+        copy_text="\n".join(
+            stock_line(item.symbol, item.name) for item in found.qualified if item.linked
+        ),
+        copy_line="上の候補を、1 行に 1 銘柄ずつ"
+        if all(item.linked for item in found.qualified)
+        else "対応を確かめられない銘柄は写しません",
         held_bars=held_bars,
         held_note=held_note,
         unknown=_unknown(found) if found.available else None,

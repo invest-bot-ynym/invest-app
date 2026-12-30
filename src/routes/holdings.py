@@ -1,5 +1,6 @@
 """保有一覧（`/holdings`）と銘柄詳細（`/holdings/{ticker}`。持っていない銘柄を含む）。"""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from fractions import Fraction
 
@@ -222,7 +223,10 @@ def candidate_page(
     instrument = _instrument_by_ticker(session, ticker)
     ai_readings = None
     if instrument is not None and not found.is_etf:
-        ai_readings = load_ai_readings(session, instrument, is_etf=False)
+        # 頼む入口は、主役のすぐ下の板だけにする
+        ai_readings = replace(
+            load_ai_readings(session, instrument, is_etf=False), prompt_href=None
+        )
     view = build_candidate_detail(
         found,
         risk_days=risk_days,

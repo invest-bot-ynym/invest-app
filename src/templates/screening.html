@@ -47,9 +47,11 @@
 {% if view.rows %}
 <section class="part" data-section="results_section">
   {{ part.title("候補", end=view.order_text) }}
+  {% if view.order_note %}<p class="part__more">{{ view.order_note }}</p>{% endif %}
   <ul>
     {% for row in view.rows %}{{ candidate(row) }}{% endfor %}
   </ul>
+  {% if view.copy_text %}{{ part.copy("copy-stocks", view.copy_text, "銘柄名をコピーする", view.copy_line) }}{% endif %}
 </section>
 {% endif %}
 
@@ -115,4 +117,5 @@
   {% include "_data_source.html" %}
 </section>
 {% endif %}
+<script src="{{ static_prefix }}/js/copy_prompt.js" defer></script>
 {% endblock %}

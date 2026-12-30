@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Sequence
 from datetime import date
 from fractions import Fraction
@@ -26,6 +27,14 @@ def distance_from_high(closes: Bars, *, window: int = 252) -> Fraction | None:
     if high <= 0:
         return None
     return closes[-1][1] / high - 1
+
+
+def rise_from_low(closes: Bars, *, window: int = 252) -> Fraction | None:
+    """終値 ÷ 直近 window 取引日の終値の最小 − 1。足が window 本に満たなければ None。"""
+    if len(closes) < window:
+        return None
+    low = min(c for _, c in closes[-window:])
+    return None if low <= 0 else closes[-1][1] / low - 1
 
 
 def _close_on(bars: Bars, day: date) -> Fraction | None:
@@ -180,8 +189,16 @@ def rebound_state(closes: Bars) -> Check:
     values = [close for _, close in closes]
     low: Fraction | None = None  # 下げが始まってからの最安値（始まっていなければ None）
     rebounding = False
+    # 直近の高値になりうる足の番号（値は大きい順）。先頭がいつも、その日までの 252 本の最大
+    # （日ごとに 252 本の最大を取り直すと、端末の候補の画面で目立って遅い）
+    peaks: deque[int] = deque()
     for i, close in enumerate(values):
-        high = max(values[max(0, i + 1 - REBOUND_WINDOW) : i + 1])
+        while peaks and values[peaks[-1]] <= close:
+            peaks.pop()
+        peaks.append(i)
+        if peaks[0] <= i - REBOUND_WINDOW:
+            peaks.popleft()
+        high = values[peaks[0]]
         if low is None:
             if close <= high * (1 - REBOUND_FALL):
                 low = close

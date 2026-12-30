@@ -13,6 +13,7 @@ from src.ai.filing_questions import is_not_an_answer, question_label
 from src.ai.private_words import private_hits
 from src.domain.types import InstrumentStatus
 from src.market.filing_documents import FilingDocument, documents_for
+from src.market.holding_materials import is_filings_unread
 from src.market.sec_daily.filings_8k import _ACCN_RE
 from src.market.sec_daily.report_documents import full_text_url, index_url
 from src.routes.common import _instrument_by_ticker, templates
@@ -91,6 +92,7 @@ def _page(
     status_code: int = 200,
 ) -> HTMLResponse:
     etf = is_etf(session, instrument)
+    cik = None if etf else cik_for_symbol(session, instrument.ticker)
     return templates.TemplateResponse(
         request=request,
         name="filings.html",
@@ -107,6 +109,7 @@ def _page(
                 doc=doc,
                 rejected=rejected,
                 registered=registered,
+                is_filings_unread=cik is not None and is_filings_unread(cik),
             )
         },
         status_code=status_code,

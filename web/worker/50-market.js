@@ -302,8 +302,9 @@ async function refreshPublicData() {
 
 // ---- facts（銘柄の詳細・プロンプトの前）----
 
-// 分割 `part` を読み込む。端末の控え（manifest の sha256 と同じもの）を先に使い、無ければ取って控える。読み込めたか
-async function loadFacts(part) {
+// 分割 `part` から、`target` の画面が使う会社の行を読み込む（空なら全部の会社）。
+// 端末の控え（manifest の sha256 と同じもの）を先に使い、無ければ取って控える。読み込めたか
+async function loadFacts(part, target = "") {
   const dataId = helpers.currentDataId(); // 取り始める前に控える（読み込む直前に、今の core と同じかを Python が確かめる。M5）
   const name = `facts-${String(part).padStart(2, "0")}.db.gz`;
   const key = name.replace(".db.gz", "");
@@ -316,11 +317,11 @@ async function loadFacts(part) {
     cached = null;
   }
   if (cached && cached.sha256 === sha && cached.bytes instanceof Uint8Array) {
-    if (market("loadFactsPart", part, cached.bytes, dataId).ok) return true;
+    if (market("loadFactsPart", part, cached.bytes, dataId, target).ok) return true;
   }
   const got = await fetchPublic(`data/${dataId}/${name}`, DATA_FILE_TIMEOUT_MS);
   if (!got.ok) return false;
-  if (!market("loadFactsPart", part, got.bytes, dataId).ok) return false; // 取っている間に core が替わった・sha256 が違う
+  if (!market("loadFactsPart", part, got.bytes, dataId, target).ok) return false; // 取っている間に core が替わった・sha256 が違う
   if (helpers.currentDataId() === dataId) {
     try {
       await writeMarket(new Map([[key, { sha256: sha, bytes: got.bytes }]]));
@@ -343,7 +344,7 @@ async function ensureFacts(method, target) {
   }
   for (const part of needed) {
     try {
-      await loadFacts(part);
+      await loadFacts(part, target);
     } catch (error) {
       console.error("facts を読み込めません", error && error.name);
     }

@@ -5,6 +5,16 @@
   border-bottom: 0;
 }
 
+/* 並び順の断りと 1 行目の間 */
+[data-section="results_section"] > .part__title + .part__more {
+  margin-bottom: 16px;
+}
+
+/* 入力の板のすぐ下に続く、コピーの板。同じまとまりの間隔にする */
+[data-section="first_operations"] > .acts + .acts {
+  margin-top: 12px;
+}
+
 .acts + .data-source {
   margin-top: 22px;
 }

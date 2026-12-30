@@ -39,6 +39,7 @@ from src.view.scale import ScaleState, ScaleView, company_scales
 from src.view.screening import (
     SHORT_CONDITION_LABEL,
     earnings_reason_text,
+    stock_line,
     today_new_york,
 )
 from src.view.signal_evidence import FilingView, filing_notes, filing_views
@@ -135,16 +136,17 @@ class CandidateDetailView:
     filings: tuple[FilingView, ...]
     filings_notes: tuple[str, ...]
     earnings: EarningsView | None  # ETF は None
+    asks: tuple[OperationView, ...]  # 主役のすぐ下の「AI 解説」の板（ETF には無い）
     input: InputLinkView | None  # 登録してある銘柄の「入力」の板
+    copy_text: str  # 「銘柄名をコピーする」で写る文
     main_operations: tuple[OperationView, ...]  # 登録が無い銘柄の、候補の登録・購入の記録
-    research_operations: tuple[OperationView, ...]  # 決算の資料・AI 解説
+    research_operations: tuple[OperationView, ...]  # 決算の資料
     other_operations: tuple[OperationView, ...]  # 仮説・比べ
     register_action: str
     pass_action: str
     pass_buttons: tuple[PassButtonView, ...]
     undo_action: str | None
     ai_readings: AiReadingsView | None  # 登録してある個別株だけ
-    ask_note: str | None  # どの枠の候補として聞くか（登録してある個別株だけ）
     thesis_rows: tuple[tuple[str, str], ...]
     thesis_empty_text: str | None  # この画面では、書いてあるときだけメモを出す
     trade_lines: tuple[str, ...]
@@ -284,10 +286,7 @@ def _main_operations(
 def _research_operations(
     found: CandidateDetail, instrument: StoredInstrument | None
 ) -> tuple[OperationView, ...]:
-    """決算の資料と AI 解説への入口。登録の無い個別株は、候補に登録してから開く。
-
-    登録してある銘柄の AI 解説の入口は、「AI 解説」の節の下にあるので、ここには出さない。
-    """
+    """決算の資料への入口。登録の無い個別株は、候補に登録してから開く。"""
     if found.is_etf:
         return ()
     base = f"/holdings/{quote(found.ticker, safe='')}"
@@ -295,22 +294,33 @@ def _research_operations(
         if instrument.status is not InstrumentStatus.CANDIDATE:
             return ()
         return (OperationView("決算の資料", "質問と答えのメモ", "file", href=f"{base}/filings"),)
-    operations = [OperationView("決算の資料", _REGISTER_LINE, "file", next_page="filings")]
-    # 枠で論点が変わるので、どの枠の目で聞くかを押すときに選んでもらう
+    return (OperationView("決算の資料", _REGISTER_LINE, "file", next_page="filings"),)
+
+
+def _asks(
+    found: CandidateDetail, instrument: StoredInstrument | None
+) -> tuple[OperationView, ...]:
+    """AI 解説への入口。登録の無い個別株は、候補に登録してから開く。
+
+    枠で論点が変わるので、どの枠の候補として頼むかを板に書く。登録の前は、枠ごとに板を分けて選んでもらう。
+    そろった枠が無いときは、3 つの枠を全部並べる（1 つに決めると、rotation の一覧から開いた銘柄が multibagger で登録される）。
+    """
+    if found.is_etf:
+        return ()
+    if instrument is not None:
+        line = f"{SEGMENT_LABEL[instrument.segment]} の候補として頼みます"
+        return (OperationView(ASK_LABEL, line, "ask", href=prompt_href(instrument.ticker)),)
     asked = [item.segment for item in found.segments if item.state in PASSABLE_STATES]
-    for segment in asked or [register_segment(found)]:
-        line = f"{SEGMENT_LABEL[segment]} の候補に登録して開きます"
-        operations.append(
-            OperationView(ASK_LABEL, line, "ask", next_page="prompt", segment=segment.value)
+    return tuple(
+        OperationView(
+            ASK_LABEL,
+            f"{SEGMENT_LABEL[segment]} の候補に登録して開きます",
+            "ask",
+            next_page="prompt",
+            segment=segment.value,
         )
-    return tuple(operations)
-
-
-def _ask_note(found: CandidateDetail, instrument: StoredInstrument | None) -> str | None:
-    if found.is_etf or instrument is None:
-        return None
-    label = SEGMENT_LABEL[instrument.segment]
-    return f"AI には {label} の候補として頼みます。枠は「入力」で変えられます"
+        for segment in asked or Segment
+    )
 
 
 def _compare_operations(
@@ -367,9 +377,11 @@ def _trade_lines(trade: ClosedTrade | None, today: date) -> tuple[str, ...]:
     return tuple(lines)
 
 
-def _scales(materials: HoldingMaterials) -> tuple[ScaleView, ...]:
+def _scales(
+    materials: HoldingMaterials, instrument: StoredInstrument | None
+) -> tuple[ScaleView, ...]:
     """会社の材料。全部の値が無いときは、空のものさしを並べず、呼び出し側が 1 文にする。"""
-    scales = company_scales(materials)
+    scales = company_scales(materials, None if instrument is None else instrument.segment)
     return () if all(item.state is ScaleState.UNKNOWN for item in scales) else scales
 
 
@@ -441,7 +453,7 @@ def build_candidate_detail(
         error_text=error,
         cautions=cautions,
         conditions=conditions,
-        scales=_scales(materials),
+        scales=_scales(materials, instrument),
         basis_text=_basis_text(materials, day),
         financial_trends=trends,
         filings_since_text=None
@@ -450,7 +462,9 @@ def build_candidate_detail(
         filings=filings,
         filings_notes=notes,
         earnings=None if found.earnings is None else _earnings_view(found.earnings, day),
+        asks=_asks(found, instrument),
         input=None if instrument is None else input_link(instrument, InputFacts(), today=day),
+        copy_text=stock_line(found.ticker, found.name),
         main_operations=_main_operations(found, instrument),
         research_operations=_research_operations(found, instrument),
         other_operations=_other_operations(found, instrument, held_rotation),
@@ -463,7 +477,6 @@ def build_candidate_detail(
         ),
         undo_action=f"{base}/{found.passes[0].id}/undo" if found.passes else None,
         ai_readings=ai_readings,
-        ask_note=_ask_note(found, instrument),
         thesis_rows=() if instrument is None else thesis_rows(instrument),
         thesis_empty_text=None,
         trade_lines=_trade_lines(found.trade, day),

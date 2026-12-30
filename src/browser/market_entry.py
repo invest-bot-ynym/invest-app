@@ -140,7 +140,9 @@ _VERSION_MESSAGE = "manifest の schema_head が、一式の schema_heads.json �
 class _State:
     data_id: str = ""
     manifest: dict[str, Any] = field(default_factory=dict)
-    loaded_parts: set[int] = field(default_factory=set)
+    loaded_parts: set[int] = field(default_factory=set)  # 1 社でも facts を足した分割
+    whole_parts: set[int] = field(default_factory=set)  # 全部の会社を足した分割
+    loaded_ciks: set[int] = field(default_factory=set)  # facts を足した会社
     overlay_trade_date: date | None = None
     overlay_rules: str = ""  # 使っている候補の一式の、候補の決まりの版
     core_state: str = "fresh"
@@ -416,18 +418,24 @@ def facts_needed(method: str, target: str) -> str:
     """この要求の前に読み込む facts の分割の番号（JSON の配列。要らなければ `[]`）。
 
     `GET /holdings/{ticker}` と、その下の `/prompt`・`/filings`・`/thesis`・`/thesis/prompt`（クエリは無視）で、
-    その銘柄の CIK の分割がまだ読み込まれていなければ、その番号を返す。比べの画面と本文（`/compare/{other}`・
+    その銘柄の会社の行がまだ読み込まれていなければ、CIK の分割の番号を返す。比べの画面と本文（`/compare/{other}`・
     `/compare/{other}/prompt`）では 2 銘柄ぶん（同じ分割なら 1 つ）。core に無い・CIK が無い銘柄の分は含めない。
     """
     if method.upper() != "GET" or not _state.data_id:
         return "[]"
+    parts = [facts_part(cik) for cik in _target_ciks(target) if not _is_loaded(cik)]
+    return json.dumps(list(dict.fromkeys(parts)))
+
+
+def _target_ciks(target: str) -> list[int]:
+    """`facts_needed` の対象の画面が使う会社の CIK（画面の順。対象の画面でない・core に無い銘柄は含めない）。"""
     found = _DETAIL_RE.fullmatch(target.split("?", 1)[0].split("#", 1)[0])
     if found is None:
-        return "[]"
+        return []
     tickers = [unquote(raw) for raw in found.groups() if raw is not None]
     from src.storage.securities_repo import cik_for_symbol
 
-    parts: list[int] = []
+    ciks: list[int] = []
     try:
         with _session() as session:
             for ticker in tickers:
@@ -435,14 +443,29 @@ def facts_needed(method: str, target: str) -> str:
                 if cik is None and ticker != ticker.upper():
                     cik = cik_for_symbol(session, ticker.upper())
                 if cik is not None:
-                    parts.append(facts_part(cik))
+                    ciks.append(cik)
     except SQLAlchemyError:
-        return "[]"
-    return json.dumps([part for part in dict.fromkeys(parts) if part not in _state.loaded_parts])
+        return []
+    return ciks
 
 
-def load_facts_part(part: int, db_gz: bytes, data_id: str) -> None:
-    """facts の分割 1 つを、`market.db` の facts の表へ足す。同じ分割を 2 度足さない。
+def _is_loaded(cik: int) -> bool:
+    return cik in _state.loaded_ciks or facts_part(cik) in _state.whole_parts
+
+
+def is_facts_missing(cik: int) -> bool:
+    """この会社の facts（財務の値と 8-K の一覧）を、まだ読めていないか。通信が切れているときに起きる。
+
+    公開データを置いていないとき（PC のサーバー・手元の DB）は、いつも False。
+    """
+    return bool(_state.data_id) and not _is_loaded(cik)
+
+
+def load_facts_part(part: int, db_gz: bytes, data_id: str, target: str = "") -> None:
+    """facts の分割 1 つから、`target` の画面が使う会社の行だけを、`market.db` の facts の表へ足す。
+
+    分割には約 130 社・4 万行が入っていて、全部を足すと詳細の画面の初回が遅い（2026-12-31 に本物のデータで測った）。
+    `target` が空・この分割の会社が無いときは、まだ足していない会社の全部を足す。同じ会社を 2 度足さない。
 
     取り始めたときの `data_id` が今の core と違えば `PublicDataError`（M5）。分割の sha256 が今の manifest と合わないもの・
     表や列が許可リストと違うものも読み込まない。足すのは 1 つのトランザクションで、失敗したら何も足さない。
@@ -453,7 +476,9 @@ def load_facts_part(part: int, db_gz: bytes, data_id: str) -> None:
         raise PublicDataError(_NO_CORE)
     if data_id != _state.data_id:
         raise PublicDataError("公開データの版が替わったので、取った facts は読み込まない")
-    if part in _state.loaded_parts:
+    wanted = {cik for cik in _target_ciks(target) if facts_part(cik) == part}
+    missing = {cik for cik in wanted if not _is_loaded(cik)}
+    if part in _state.whole_parts or (wanted and not missing):
         return
     body = _as_bytes(db_gz, "facts ")
     entry = _state.manifest["files"].get(facts_file_name(part))
@@ -470,13 +495,20 @@ def load_facts_part(part: int, db_gz: bytes, data_id: str) -> None:
     work = path.with_name(f"facts-{part:02d}.tmp")
     try:
         work.write_bytes(raw)
-        _insert_facts(path, work)
+        _insert_facts(path, work, only=missing, skip=_state.loaded_ciks)
     finally:
         work.unlink(missing_ok=True)
     _state.loaded_parts.add(part)
+    if missing:
+        _state.loaded_ciks.update(missing)
+    else:
+        _state.whole_parts.add(part)
 
 
-def _insert_facts(market: Path, part_db: Path) -> None:
+def _insert_facts(market: Path, part_db: Path, *, only: set[int], skip: set[int]) -> None:
+    """`only` の会社の行だけを足す。空なら、`skip`（もう足した会社）のほかの全部。"""
+    ciks = sorted(only or skip)
+    where = f"cik {'IN' if only else 'NOT IN'} ({', '.join('?' * len(ciks))})"
     conn = sqlite3.connect(market, timeout=30)
     try:
         conn.execute("ATTACH DATABASE ? AS part", (str(part_db),))
@@ -484,7 +516,8 @@ def _insert_facts(market: Path, part_db: Path) -> None:
             for table, columns in FACTS_TABLES.items():
                 names = ", ".join(_quoted(column) for column in columns)
                 conn.execute(
-                    f"INSERT INTO main.{_quoted(table)} ({names}) SELECT {names} FROM part.{_quoted(table)}"
+                    f"INSERT INTO main.{_quoted(table)} ({names}) SELECT {names} FROM part.{_quoted(table)} WHERE {where}",
+                    ciks,
                 )
             conn.commit()
         except sqlite3.Error:

@@ -311,8 +311,8 @@ def _shell_facts_needed(method, target):
     return _shell_market("facts_needed", str(method), str(target))
 
 
-def _shell_load_facts_part(part, db_gz, data_id):
-    return _shell_market("load_facts_part", int(part), _shell_bytes(db_gz), str(data_id))
+def _shell_load_facts_part(part, db_gz, data_id, target):
+    return _shell_market("load_facts_part", int(part), _shell_bytes(db_gz), str(data_id), str(target))
 
 
 def _shell_pick_overlay(manifest):

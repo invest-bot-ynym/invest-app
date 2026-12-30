@@ -30,6 +30,7 @@ NOT_ANSWER_ERROR = "質問か URL が貼られています。Notebook の答え�
 PLACE_ERROR = f"{PLACE_MAX} 字までです"
 ETF_TEXT = "ETF には、会社の資料を読む質問がありません"
 NO_DOCUMENTS_TEXT = "? 書類の一覧がありません"
+FILINGS_UNREAD_TEXT = "? 会社の発表（8-K）を取得できていません"
 
 
 def too_long_text(length: int) -> str:
@@ -108,6 +109,7 @@ class FilingsPageView:
     back_href: str
     etf_text: str | None
     empty_text: str | None
+    missing_text: str | None  # 8-K の一覧を読めていないとき
     documents: tuple[DocumentView, ...]
     selected: SelectedView | None
     memo_action: str
@@ -210,6 +212,7 @@ def build_filings_page(
     doc: str | None = None,
     rejected: RejectedMemo | None = None,
     registered: bool = False,
+    is_filings_unread: bool = False,
     today: date | None = None,
 ) -> FilingsPageView:
     """`doc` は選んだ書類の番号。一覧に無ければ先頭（10-K、無ければ 10-Q、無ければ新しい 8-K）を選ぶ。"""
@@ -230,6 +233,7 @@ def build_filings_page(
         back_href=f"/holdings/{ticker}",
         etf_text=ETF_TEXT if is_etf else None,
         empty_text=None if documents else NO_DOCUMENTS_TEXT,
+        missing_text=FILINGS_UNREAD_TEXT if is_filings_unread else None,
         documents=tuple(
             DocumentView(
                 label=_form_name(d.form),

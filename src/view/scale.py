@@ -16,12 +16,14 @@ from src.analysis.candidates import (
     MAX_OVER_SMA,
     MAX_PEAK_5_DAYS,
     MAX_PEAK_21_DAYS,
+    MAX_RISE_FROM_LOW,
     MAX_SHARE_INCREASE,
     MIN_DISTANCE_FROM_HIGH,
     MIN_FCF_COVERAGE,
     MIN_GROSS_PROFIT_TO_ASSETS,
     MIN_STREAK_YEARS,
     MULTIBAGGER_MAX_SHARE_INCREASE,
+    MULTIBAGGER_MIN_REVENUE_GROWTH,
 )
 from src.analysis.segments import Segment
 from src.domain.labels import streak_text
@@ -216,18 +218,30 @@ def price_scales(price: PriceValues) -> tuple[ScaleView, ...]:
             span=(0, 50),
             note="過去半年",
         ),
+        _signed(
+            "安値比",
+            price.rise_from_low,
+            base=MAX_RISE_FROM_LOW,
+            side=Side.AT_MOST,
+            span=(0, 180),
+            note="直近 1 年",
+        ),
     )
 
 
-def growth_scales(company: CompanyValues, segment: Segment) -> tuple[ScaleView, ...]:
+def growth_scales(
+    company: CompanyValues, segment: Segment, *, is_undecided: bool = False
+) -> tuple[ScaleView, ...]:
+    """`is_undecided` は、枠の決まっていない銘柄。売上は、multibagger の線ではなくプラスかどうかで見せる。"""
     multibagger = segment is Segment.MULTIBAGGER
+    fast = multibagger and not is_undecided
     share_limit = MULTIBAGGER_MAX_SHARE_INCREASE if multibagger else MAX_SHARE_INCREASE
     rows = [
         _signed(
             "売上成長率",
             company.revenue_growth,
-            base=_ZERO,
-            side=Side.ABOVE,
+            base=MULTIBAGGER_MIN_REVENUE_GROWTH if fast else _ZERO,
+            side=Side.AT_LEAST if fast else Side.ABOVE,
             span=(-50, 50),
             note="前年同期比",
         ),
@@ -327,11 +341,17 @@ def dividend_scales(company: CompanyValues, *, with_yield: bool = True) -> tuple
     return tuple(rows)
 
 
-def company_scales(materials: HoldingMaterials) -> tuple[ScaleView, ...]:
-    """枠の決まっていない銘柄の会社の材料。株価の要る値（配当利回り）は入れない。"""
+def company_scales(
+    materials: HoldingMaterials, registered: Segment | None = None
+) -> tuple[ScaleView, ...]:
+    """持っていない銘柄の会社の材料。どの枠でも全部の値を並べ、株価の要る値（配当利回り）は入れない。
+
+    売上の線は、multibagger の候補に登録してあるときだけ multibagger の決まりにする。
+    """
     if materials.is_etf:
         return ()
+    undecided = registered is not Segment.MULTIBAGGER
     return (
-        *growth_scales(materials.company, Segment.MULTIBAGGER),
+        *growth_scales(materials.company, Segment.MULTIBAGGER, is_undecided=undecided),
         *dividend_scales(materials.company, with_yield=False),
     )

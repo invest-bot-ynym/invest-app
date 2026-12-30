@@ -14,8 +14,9 @@ from datetime import date, timedelta
 from enum import StrEnum
 from fractions import Fraction
 from typing import Any
+from weakref import WeakKeyDictionary
 
-from sqlalchemy import or_, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 
 from src.analysis.candidates import (
@@ -34,11 +35,12 @@ from src.analysis.judgement import Check, Verdict
 from src.analysis.price_materials import rebound_state
 from src.analysis.segments import Segment
 from src.domain.types import InstrumentStatus, SecurityKind
-from src.market.price_windows import price_materials
+from src.market.price_windows import price_excess
 from src.market.signal_inputs import (
     BENCHMARK_SYMBOL,
     COMPARE_SYMBOL,
     PriceRun,
+    SeriesBars,
     load_bars,
     load_run,
 )
@@ -207,22 +209,41 @@ def _figures(values: Mapping[str, Any], *, fcf_positive: bool | None) -> Company
     )
 
 
-def _company_rows(session: Session, segment: Segment, *conditions: Any) -> list[Mapping[str, Any]]:
-    """適格で ETF でない銘柄の、その枠の条件が読む列だけ（全社を読むので、行をモデルにしない）。"""
-    columns = [getattr(CompanyMaterials, name) for name in _READS[segment]]
-    rows = session.execute(
-        select(Security.symbol, Security.name, CompanyMaterials.cik, *columns)
+def _companies(segment: Segment, *columns: Any) -> Select[Any]:
+    """適格で ETF でない銘柄の、`columns` とその枠の条件が読む列だけ（全社を読むので、行をモデルにしない）。"""
+    return (
+        select(*columns, *(getattr(CompanyMaterials, name) for name in _READS[segment]))
         .join(Security, Security.cik == CompanyMaterials.cik)
-        .where(Security.eligibility == "eligible", Security.is_etf.is_(False), *conditions)
+        .where(Security.eligibility == "eligible", Security.is_etf.is_(False))
     )
-    return [dict(row) for row in rows.mappings()]
 
 
-def _unknown_companies(session: Session, segment: Segment) -> tuple[int, tuple[tuple[str, int], ...]]:
+def _company_rows(session: Session, segment: Segment, *conditions: Any) -> list[Mapping[str, Any]]:
+    query = _companies(segment, Security.symbol, Security.name, CompanyMaterials.cik)
+    return [dict(row) for row in session.execute(query.where(*conditions)).mappings()]
+
+
+UnknownCompanies = tuple[int, tuple[tuple[str, int], ...]]
+# 端末の公開データの版ごとの、`_unknown_companies` の結果。元の表は、版を置き直すまで変わらない。
+# 置き直すと共有エンジンが新しくなる（`market_entry.place_core`）ので、エンジンごとに持つ
+_unknown_cache: WeakKeyDictionary[Any, dict[tuple[str, Segment], UnknownCompanies]] = WeakKeyDictionary()
+
+
+def _unknown_companies(session: Session, segment: Segment, data_id: str | None) -> UnknownCompanies:
     """財務の条件で判定できない会社の数と、足りない値ごとの数（1 社が複数の値に数えられることがある）。
 
-    育成の FCF は公開データに無いので数えない（財務のほかの条件だけで決める）。
+    全社を数えるので、端末では公開データの版ごとに 1 回だけ数える（`data_id` が None の PC では毎回数える）。
     """
+    if data_id is None:
+        return _count_unknown(session, segment)
+    known = _unknown_cache.setdefault(session.get_bind(), {})
+    if (data_id, segment) not in known:
+        known[data_id, segment] = _count_unknown(session, segment)
+    return known[data_id, segment]
+
+
+def _count_unknown(session: Session, segment: Segment) -> UnknownCompanies:
+    """育成の FCF は公開データに無いので数えない（財務のほかの条件だけで決める）。"""
     columns = [getattr(CompanyMaterials, name) for name in _READS[segment]]
     maybe = [column.is_(None) for column in columns]
     if segment is not Segment.CORE:
@@ -234,16 +255,22 @@ def _unknown_companies(session: Session, segment: Segment) -> tuple[int, tuple[t
         Segment.MULTIBAGGER: multibagger_checks,
         Segment.CORE: core_checks,
     }[segment]
-    for row in _company_rows(session, segment, or_(*maybe)):
-        if row["cik"] in seen:
+    # 値の組 → 足りない値の名前（判定できないのでなければ None）。同じ組（多くは全部が空）の会社が多い
+    missing: dict[tuple[Any, ...], list[str] | None] = {}
+    for cik, *values in session.execute(_companies(segment, CompanyMaterials.cik).where(or_(*maybe))):
+        if cik in seen:
             continue
-        checks = checks_of(_figures(row, fcf_positive=True))
-        if candidate_state(checks) is not CandidateState.UNKNOWN:
+        key = tuple(values)
+        if key not in missing:
+            checks = checks_of(_figures(dict(zip(_READS[segment], values, strict=True)), fcf_positive=True))
+            unknown = [set(c.reason.split("、")) for c in checks.values() if c.verdict is Verdict.UNKNOWN]
+            is_unknown = candidate_state(checks) is CandidateState.UNKNOWN
+            missing[key] = [name for names in unknown for name in names] if is_unknown else None
+        names = missing[key]
+        if names is None:
             continue
-        seen.add(row["cik"])
-        for check in checks.values():
-            if check.verdict is Verdict.UNKNOWN:
-                reasons.update(set(check.reason.split("、")))
+        seen.add(cik)
+        reasons.update(names)
     return len(seen), tuple(sorted(reasons.items(), key=lambda item: (-item[1], item[0])))
 
 
@@ -269,6 +296,7 @@ def _core_list(
     limit: int,
     today: date,
     risk_days: int,
+    data_id: str | None,
 ) -> CandidateList:
     sic2 = _industries(session)
     owned = _held_industries(session, held, sic2)
@@ -327,7 +355,7 @@ def _core_list(
                 new_industry=not not_new,
             )
         )
-    unknown_count, reasons = _unknown_companies(session, Segment.CORE)
+    unknown_count, reasons = _unknown_companies(session, Segment.CORE, data_id)
     return CandidateList(
         segment=Segment.CORE,
         available=True,
@@ -349,7 +377,10 @@ def _comparison(
     current: StoredCandidateSet,
     symbols: Sequence[str],
     data_id: str | None,
+    *,
+    index: SeriesBars | None = None,
 ) -> tuple[ComparisonState, tuple[HeldValue, ...]]:
+    """`index` は、呼ぶ側がもう読んだ `run` の SPY の足（無ければここで読む）。"""
     if not symbols:
         return ComparisonState.NO_HOLDING, ()
     if (
@@ -359,14 +390,14 @@ def _comparison(
         or (data_id is not None and current.base_data_id != data_id)
     ):
         return ComparisonState.NOT_ALIGNED, ()
-    index = load_bars(session, run.run_id, run.security_ids[BENCHMARK_SYMBOL])
+    if index is None:
+        index = load_bars(session, run.run_id, run.security_ids[BENCHMARK_SYMBOL])
     values = []
     for symbol in symbols:
         security_id = run.security_ids.get(symbol)
         excess = None
         if security_id is not None:
-            bars = load_bars(session, run.run_id, security_id)
-            excess = price_materials(bars, run.latest, index).excess
+            excess = price_excess(load_bars(session, run.run_id, security_id), run.latest, index)
         values.append(HeldValue(symbol, rank_value(Segment.ROTATION, excess)))
     return ComparisonState.READY, tuple(values)
 
@@ -382,9 +413,10 @@ def _overlay_list(
     risk_days: int,
     data_id: str | None,
 ) -> CandidateList:
-    unknown_count, reasons = _unknown_companies(session, segment)
+    unknown_count, reasons = _unknown_companies(session, segment, data_id)
     run = load_run(session) if segment is Segment.ROTATION else None
     rebound = None
+    spy: SeriesBars | None = None
     if segment is Segment.ROTATION and run is not None:
         spy = load_bars(session, run.run_id, run.security_ids[BENCHMARK_SYMBOL])
         rebound = rebound_state([(day, spy.splits[day]) for day in spy.days])
@@ -443,7 +475,7 @@ def _overlay_list(
             for i in instruments
             if i.status is InstrumentStatus.HOLDING and i.segment is Segment.ROTATION
         )
-        comparison, values = _comparison(session, run, current, mine, data_id)
+        comparison, values = _comparison(session, run, current, mine, data_id, index=spy)
     return CandidateList(
         segment=segment,
         available=True,
@@ -492,7 +524,9 @@ def load_candidates(
     instruments = list_instruments(session)
     held = {i.ticker for i in instruments if i.status is InstrumentStatus.HOLDING}
     if segment is Segment.CORE:
-        return _core_list(session, instruments, held, limit=limit, today=today, risk_days=risk_days)
+        return _core_list(
+            session, instruments, held, limit=limit, today=today, risk_days=risk_days, data_id=data_id
+        )
     return _overlay_list(
         session,
         segment,

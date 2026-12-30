@@ -12,11 +12,13 @@ from src.analysis.candidates import (
     MAX_OVER_SMA,
     MAX_PEAK_5_DAYS,
     MAX_PEAK_21_DAYS,
+    MAX_RISE_FROM_LOW,
     MAX_SHARE_INCREASE,
     MIN_DISTANCE_FROM_HIGH,
     MIN_GROSS_PROFIT_TO_ASSETS,
     MIN_STREAK_YEARS,
     MULTIBAGGER_MAX_SHARE_INCREASE,
+    MULTIBAGGER_MIN_REVENUE_GROWTH,
     NOT_OVEREXTENDED,
 )
 from src.analysis.segments import Segment
@@ -129,13 +131,14 @@ CONDITION_RULE: dict[str, str] = {
         f"終値が 50 日平均の +{_percent(MAX_OVER_SMA)} 以内で、"
         f"上昇が直近 21 取引日で +{_percent(MAX_OVER_21_DAYS)} 以内、"
         f"直近 5 取引日で +{_percent(MAX_OVER_5_DAYS)} 以内。過去半年にも、"
-        f"21 取引日で +{_percent(MAX_PEAK_21_DAYS)}・5 取引日で +{_percent(MAX_PEAK_5_DAYS)} を超える上昇が無い"
+        f"21 取引日で +{_percent(MAX_PEAK_21_DAYS)}・5 取引日で +{_percent(MAX_PEAK_5_DAYS)} を超える上昇が無い。"
+        f"1 年の安値からの上昇が +{_percent(MAX_RISE_FROM_LOW)} 以内"
     ),
     "price": "最新の株価を確かめられる",
     "fcf": "本業で残る現金（FCF）がプラス",
     "shares": f"株式数の増加が 1 年で {_percent(MULTIBAGGER_MAX_SHARE_INCREASE)} 以下",
     "gap": "総資産の伸びが、利益の伸びより小さい",
-    "revenue": "売上が、前の年の同じ四半期より増えている",
+    "revenue": f"売上が、前の年の同じ四半期より {_percent(MULTIBAGGER_MIN_REVENUE_GROWTH)} 以上増えている",
     "streak": f"増配が {MIN_STREAK_YEARS} 年以上続いている",
     "no_loss": "直近 4 四半期の純利益が赤字でない",
     "covered": "本業で残る現金（FCF）が、配当の支払い以上ある（銀行と保険には当てはまらないことがあります）",

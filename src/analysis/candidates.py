@@ -18,7 +18,7 @@ from src.analysis.judgement import Check, Verdict, all_of, at_least, at_most, ra
 from src.analysis.segments import Segment
 
 # 条件の式か閾値を変えたら上げる（候補の一式と見送りの記録に残る）
-CANDIDATES_VERSION = "candidates-2"
+CANDIDATES_VERSION = "candidates-3"
 
 # rotation（設計 5-3）
 MIN_GROSS_PROFIT_TO_ASSETS = Fraction(1, 10)
@@ -33,8 +33,14 @@ MAX_OVER_5_DAYS = Fraction(8, 100)
 # 高くなった銘柄を外す
 MAX_PEAK_21_DAYS = Fraction(30, 100)
 MAX_PEAK_5_DAYS = Fraction(20, 100)
+# 1 年の安値からの上昇。急騰しなくても、じわじわ 2 倍近くまで上がった銘柄を外す（2026-12-31 に ynym の指摘で足した。
+# 線の決め方は上の 3 つと同じ。設計 26 章）
+MAX_RISE_FROM_LOW = Fraction(90, 100)
 # multibagger（設計 6-3）
 MULTIBAGGER_MAX_SHARE_INCREASE = Fraction(5, 100)
+# 売上の伸びの線（前は「プラス」）。手元の試しで、15% 以上の会社だけにすると、8 か月以内に 2 倍に届いた割合が
+# 前半・後半の両方で全体よりはっきり高かった（2026-12-31。設計 26 章。当てられるという意味ではない）
+MULTIBAGGER_MIN_REVENUE_GROWTH = Fraction(15, 100)
 # core（設計 7-2）
 MIN_STREAK_YEARS = 5
 MIN_FCF_COVERAGE = Fraction(1)
@@ -120,6 +126,7 @@ def rotation_price_checks(
     industry: Fraction | None,
     overextension: tuple[Fraction, Fraction, Fraction] | None,
     surge: tuple[Fraction, Fraction] | None,
+    rise: Fraction | None,
 ) -> dict[str, Check]:
     """rotation の、株価の条件（強さ・上がりすぎていない）。
 
@@ -140,6 +147,7 @@ def rotation_price_checks(
             at_most(week, MAX_OVER_5_DAYS, name="直近 5 取引日の上昇率"),
             at_most(month_peak, MAX_PEAK_21_DAYS, name="過去半年の 21 取引日の上昇率の最大"),
             at_most(week_peak, MAX_PEAK_5_DAYS, name="過去半年の 5 取引日の上昇率の最大"),
+            at_most(rise, MAX_RISE_FROM_LOW, name="1 年の安値からの上昇"),
         ]
     )
     return {"strength": all_of(strength), NOT_OVEREXTENDED: not_over}
@@ -151,7 +159,7 @@ def multibagger_checks(f: CompanyFigures) -> dict[str, Check]:
         "fcf": _is_true(f.fcf_positive, name="FCF"),
         "shares": _shares(f.share_change, MULTIBAGGER_MAX_SHARE_INCREASE),
         "gap": _below_zero(f.asset_profit_gap, name="資産と利益の伸びの差"),
-        "revenue": _above_zero(f.revenue_growth, name="売上の伸び"),
+        "revenue": at_least(f.revenue_growth, MULTIBAGGER_MIN_REVENUE_GROWTH, name="売上の伸び"),
     }
 
 

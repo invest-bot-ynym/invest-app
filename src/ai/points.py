@@ -13,7 +13,7 @@ from typing import Any
 
 from src.analysis.segments import Segment
 
-POINTS_VERSION = 2
+POINTS_VERSION = 3
 
 
 class Condition(StrEnum):
@@ -136,7 +136,15 @@ POINTS: tuple[PointSpec, ...] = (
         "上がりすぎ",
         "上がりすぎの状態を免れているか",
         "免れている",
-        ("above_average", "month_return", "week_return", "month_peak", "week_peak", "condition:not_overextended"),
+        (
+            "above_average",
+            "month_return",
+            "week_return",
+            "month_peak",
+            "week_peak",
+            "rise_from_low",
+            "condition:not_overextended",
+        ),
         _ROTATION,
         compare_question="上がりすぎの状態から遠いのは、A と B のどちらか",
         compare_good="「上がりすぎていない」の条件がそろっている",

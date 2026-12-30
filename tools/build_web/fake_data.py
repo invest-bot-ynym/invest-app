@@ -50,6 +50,11 @@ _CLOSES: dict[str, tuple[int, int, tuple[str, int] | None]] = {
     "SMPE": (294_900_000, 295_400_000, None),
     "SPY": (600_000_000, 601_000_000, None),
 }
+# 成績と見直しの合図で比べる ETF（`src.market.signal_inputs.COMPARE_SYMBOL`）の行と終値（値は架空）。
+# このファイルと確認用の DB は公開の一式に入り、保有の名前が無いことを試験で見る（tests/test_p5_public_names.py）。
+# だから記号と正式名はここに書かず、定数から読む。確認用の DB（`build_check_market`）にはこの行を入れない
+_COMPARE_SECURITY = ("Total Market ETF", "NYSE Arca", 1)
+_COMPARE_CLOSES = (300_000_000, 300_600_000, None)
 
 # docs/design/SAMPLE_DATA.md の ticker（ACME は架空の銘柄）。id は 1 から並べる
 _SECURITIES = (
@@ -147,8 +152,8 @@ def _compact_into(build: Callable[[Path], None], path: Path) -> None:
 
 
 def build_check_market(path: Path) -> None:
-    """一式に入れる確認用の market（`data/check-market.db`）を作る。`build_fake_market` を詰め直したもの。"""
-    _compact_into(build_fake_market, path)
+    """一式に入れる確認用の market（`data/check-market.db`）を作る。`build_fake_market` から比べる ETF を除き、詰め直したもの。"""
+    _compact_into(lambda raw: build_fake_market(raw, compare=False), path)
 
 
 def build_check_personal(path: Path) -> None:
@@ -164,9 +169,13 @@ def _insert(conn: sqlite3.Connection, table: str, columns: Sequence[str], rows: 
     )
 
 
-def build_fake_market(path: Path) -> None:
-    """市場データ（market.db）に、架空の銘柄と会社の材料を入れる。`path` はまだ無いパス。"""
+def build_fake_market(path: Path, *, compare: bool = True) -> None:
+    """市場データ（market.db）に、架空の銘柄と会社の材料を入れる。`path` はまだ無いパス。
+
+    `compare` が False なら、比べる ETF の行を入れない（公開の一式に入る確認用の DB）。
+    """
     _empty_dbs(path, None)
+    securities = (*_SECURITIES, (_compare_symbol(), *_COMPARE_SECURITY)) if compare else _SECURITIES
     conn = sqlite3.connect(path)
     try:
         _insert(
@@ -176,7 +185,7 @@ def build_fake_market(path: Path) -> None:
              "eligibility", "reason", "updated_at"),
             [
                 (i + 1, symbol, _CIK_BASE + i + 1, name, exchange, is_etf, 0, None, "eligible", None, _TS)
-                for i, (symbol, name, exchange, is_etf) in enumerate(_SECURITIES)
+                for i, (symbol, name, exchange, is_etf) in enumerate(securities)
             ],
         )  # fmt: skip
         ids = {symbol: i + 1 for i, (symbol, *_rest) in enumerate(_SECURITIES)}
@@ -201,7 +210,7 @@ _MATERIALS = {
              None, None, None, None, 1, 0, 1, "unknown"),
     "SMPA": ("0.020000", "0.010000", "0.210000", "0.640000", "0.000000", "-0.010000", "0.880000", "1.100000",
              "1.720000", "0.430000", "0.000000", 12, 0, 0, 0, "unmet"),
-    "SMPB": ("0.090000", "0.110000", "0.260000", "0.410000", "-0.010000", "-0.030000", "0.420000", "1.800000",
+    "SMPB": ("0.180000", "0.210000", "0.260000", "0.410000", "-0.010000", "-0.030000", "0.420000", "1.800000",
              "0.960000", "0.240000", "0.000000", 7, 0, 0, 0, "unmet"),
 }  # fmt: skip
 # 1 つ前の四半期の売上の伸び（仮説の合図に使う）
@@ -355,13 +364,22 @@ def fake_guides_files() -> dict[str, bytes]:
 
 
 # 架空の株価で日足を持つ銘柄（id は `_SECURITIES` の並びの id。SPY は並びの最後）。
-# 並びは端末の取得の対象（`price_fetch.browser_targets`）と同じ（rotation → multibagger → core → SPY）
+# 並びは端末の取得の対象（`price_fetch.browser_targets`）と同じ（rotation → multibagger → core → SPY）。
+# 比べる ETF は、この後ろ（id は `_SECURITIES` の次）に `build_fake_prices` が足す
 _PRICE_SYMBOLS = (("SMPS", 3), ("ACME", 4), ("SMPA", 1), ("SMPE", 2), ("SPY", len(_SECURITIES)))
+
+
+def _compare_symbol() -> str:
+    """比べる ETF の記号。"""
+    _ensure_repo_on_path()
+    from src.market.signal_inputs import COMPARE_SYMBOL
+
+    return COMPARE_SYMBOL
 
 
 def _fake_close(symbol: str, i: int, day: str, count: int) -> int:
     """`i` 本目（古い順）の終値（マイクロドル）。最後の 2 本と高値の日は `_CLOSES` の値にする。"""
-    before, latest, peak = _CLOSES[symbol]
+    before, latest, peak = _CLOSES.get(symbol, _COMPARE_CLOSES)
     if day == _RUN_DATE:
         return latest
     if day == _PREV_DATE:
@@ -373,9 +391,10 @@ def _fake_close(symbol: str, i: int, day: str, count: int) -> int:
 
 
 def build_fake_prices(path: Path) -> None:
-    """株価の DB（prices.db）に、架空の完了した価格 run 1 つと、保有 4 つと SPY の日足を入れる。`path` はまだ無いパス。
+    """株価の DB（prices.db）に、架空の完了した価格 run 1 つと、保有 4 つと SPY・比べる ETF の日足を入れる。`path` はまだ無いパス。
 
-    日足は `_BAR_START` から基準の日までの取引日 × 調整の 2 通り（`splits`・`none`。SPY は `splits` だけ）。
+    日足は `_BAR_START` から基準の日までの取引日 × 調整の種類（保有は `splits`・`none`、core は `all` も。
+    SPY は `splits`。比べる ETF は `splits` と、core を持っているので成績に使う `all`）。
     表は `ensure_prices_schema` で作る（本物と同じ形）。日時はすべて固定の値。
     """
     _ensure_repo_on_path()
@@ -402,22 +421,27 @@ def build_fake_prices(path: Path) -> None:
     # core は配当込みの足も取る（値は架空なので、分割だけ調整した足と同じにする）
     core = {row[1] for row in _INSTRUMENTS if row[4] == "core" and row[5] == "holding"}
 
+    compare = _compare_symbol()
+    benchmarks: dict[str, tuple[str, ...]] = {"SPY": ("splits",), compare: ("splits", "all")}
+
     def modes(symbol: str) -> tuple[str, ...]:
-        if symbol == "SPY":
-            return ("splits",)
+        if symbol in benchmarks:
+            return benchmarks[symbol]
         return ("splits", "none", "all") if symbol in core else ("splits", "none")
 
     items = tuple(
         SelectionItem(
             symbol=symbol,
             security_id=security_id,
-            basis="benchmark" if symbol == "SPY" else "holding",
+            basis="benchmark" if symbol in benchmarks else "holding",
             rank=rank,
             status="selected",
             reason="",
             modes=modes(symbol),
         )
-        for rank, (symbol, security_id) in enumerate(_PRICE_SYMBOLS, start=1)
+        for rank, (symbol, security_id) in enumerate(
+            (*_PRICE_SYMBOLS, (compare, len(_SECURITIES) + 1)), start=1
+        )
     )
     series = [(item, mode) for item in items for mode in item.modes]
     days = [

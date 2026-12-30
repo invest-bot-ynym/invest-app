@@ -17,9 +17,11 @@ from src.analysis.price_materials import (
     excess_return,
     overextension,
     recent_surge,
+    rise_from_low,
     to_eval_basis,
 )
 from src.analysis.signals import SignalKind, SignalState
+from src.browser.runtime import is_browser
 from src.domain.signal_board import HoldingSignals
 from src.domain.types import SecurityKind
 from src.market.sec_daily.filings_8k import KEEP_DAYS
@@ -57,6 +59,7 @@ class PriceValues:
     week_return: Fraction | None = None  # 直近 5 取引日の上昇率
     month_peak: Fraction | None = None  # 過去半年の、21 取引日の上昇率の最大
     week_peak: Fraction | None = None  # 過去半年の、5 取引日の上昇率の最大
+    rise_from_low: Fraction | None = None  # 終値 ÷ 直近 252 取引日の終値の最小 − 1
 
 
 @dataclass(frozen=True)
@@ -105,6 +108,26 @@ def filings_covered_from(filings_from: date | None, sec_through: date | None) ->
     return max(filings_from, sec_through - timedelta(days=KEEP_DAYS))
 
 
+def is_filings_unread(cik: int) -> bool:
+    """ブラウザが、この会社の 8-K の一覧をまだ読めていない（通信が切れているとき）。"""
+    if not is_browser():
+        return False
+    from src.browser.market_entry import is_facts_missing
+
+    return is_facts_missing(cik)
+
+
+def filings_start(row: CompanyMaterials | None) -> date | None:
+    """8-K の一覧がそろっている初日。ブラウザが一覧をまだ読めていない会社は、分からない（None）。
+
+    日付は公開データの本体に、一覧は会社ごとに後から読む分割に入っている。日付だけを見ると、
+    通信が切れているだけの会社に「8-K はありません」と書いてしまう。
+    """
+    if row is None or is_filings_unread(row.cik):
+        return None
+    return row.filings_8k_from
+
+
 def _ratio(text: str | None) -> Fraction | None:
     return None if text is None else Fraction(text)
 
@@ -126,6 +149,7 @@ def _price_values(
         week_return=None if over is None else over[2],
         month_peak=None if surge is None else surge[0],
         week_peak=None if surge is None else surge[1],
+        rise_from_low=rise_from_low(closes),
     )
 
 
@@ -197,7 +221,7 @@ def load_company_report(session: Session, *, cik: int | None, is_etf: bool) -> C
     return CompanyReport(
         materials=HoldingMaterials(is_etf=is_etf, price=PriceValues(), company=company),
         filings=filings,
-        filings_from=None if row is None else row.filings_8k_from,
+        filings_from=filings_start(row),
         cik=cik,
     )
 
@@ -288,7 +312,7 @@ def _drawdown(
         trade_date=row.trade_date,
         spy_change=spy_change,
         filings=filings,
-        filings_from=None if materials is None else materials.filings_8k_from,
+        filings_from=filings_start(materials),
         cik=cik,
     )
 

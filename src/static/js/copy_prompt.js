@@ -1,4 +1,4 @@
-// プロンプト画面のコピーボタン（設計 2026-09-25 3-3）と、手順の「いま」を画面の中で進める処理。
+// コピーのボタン（プロンプト・決算の資料・候補の画面。設計 2026-09-25 3-3）と、手順の「いま」を画面の中で進める処理。
 // ① navigator.clipboard（HTTPS / localhost だけ）→ ② execCommand("copy")（HTTP の LAN 経由の本命）
 // → ③ どちらも駄目なら文字で案内する。JS が無くても本文は見えている。
 // 手順（data-steps）の中で data-step-done="n" を持つ物を使うと、n までを済み、次をいまにする。戻しはしない。
@@ -6,6 +6,7 @@
   "use strict";
   var OK = "✓ コピーしました";
   var NG = "! コピーできません。文を長押しして全部選んでください";
+  var NG_UNSEEN = "! コピーできません";    // 写す文が画面に出ていない板（銘柄名）
   function show(result, text, ok) {
     result.textContent = text;
     result.classList.toggle("prompt-copy__result--ok", ok);
@@ -49,7 +50,7 @@
       : document.querySelector('[data-section="copy_result"]');
     if (!textarea || !result) { return; }
     var finish = function (ok) {
-      show(result, ok ? OK : NG, ok);
+      show(result, ok ? OK : textarea.classList.contains("sr-only") ? NG_UNSEEN : NG, ok);
       if (ok) { advance(button); }
     };
     if (navigator.clipboard && navigator.clipboard.writeText) {

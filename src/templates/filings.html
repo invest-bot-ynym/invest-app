@@ -38,6 +38,7 @@
       {% endfor %}
     </ul>
     {% endif %}
+    {% if view.missing_text %}<p>{{ view.missing_text }}</p>{% endif %}
   </section>
 
   {% if view.selected %}

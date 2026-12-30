@@ -25,11 +25,15 @@
 {% block content %}
 {{ part.wrong(view.error_text, "pass_error") }}
 
-{% if view.input %}
-<div class="part" data-section="input_link">
-  <div class="acts">{{ part.go(view.input.href, "入力", view.input.line, "edit") }}</div>
+<div class="part" data-section="first_operations">
+  {% if view.asks or view.input %}
+  <div class="acts">
+    {% for item in view.asks %}{{ operation(item, view.register_action) }}{% endfor %}
+    {% if view.input %}{{ part.go(view.input.href, "入力", view.input.line, "edit") }}{% endif %}
+  </div>
+  {% endif %}
+  {{ part.copy("copy-stock", view.copy_text, "銘柄名をコピーする", view.copy_text) }}
 </div>
-{% endif %}
 
 {% if quarantine_text or view.cautions %}
 <section class="part" data-section="cautions">
@@ -145,7 +149,6 @@
 {% endif %}
 
 {% if view.ai_readings %}{% include "partials/ai_readings_block.html" %}{% endif %}
-{% if view.ask_note %}<p class="part part__more">{{ view.ask_note }}</p>{% endif %}
 
 {% include "partials/thesis_section.html" %}
 
@@ -166,4 +169,5 @@
   {% endfor %}
 </section>
 {% endif %}
+<script src="{{ static_prefix }}/js/copy_prompt.js" defer></script>
 {% endblock %}

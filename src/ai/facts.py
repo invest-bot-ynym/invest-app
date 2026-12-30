@@ -58,6 +58,7 @@ from src.market.holding_materials import (
     PriceValues,
     PublicMaterials,
     filings_covered_from,
+    filings_start,
     load_filings,
     load_public_materials,
 )
@@ -204,6 +205,12 @@ def _price_facts(materials: PublicMaterials) -> list[Fact]:
         Fact("week_return", "直近 5 取引日の上昇率", _percent(price.week_return), day),
         Fact("month_peak", "過去半年の間の、21 取引日の上昇率の最大", _percent(price.month_peak), day),
         Fact("week_peak", "過去半年の間の、5 取引日の上昇率の最大", _percent(price.week_peak), day),
+        Fact(
+            "rise_from_low",
+            "安値からの上昇（終値 ÷ 直近 252 取引日の終値の安値 − 1）",
+            _percent(price.rise_from_low),
+            day,
+        ),
     ]
 
 
@@ -397,6 +404,7 @@ def price_verdicts(price: PriceValues, fcf_yield: Decimal | None = None) -> dict
         industry=None,
         overextension=over,
         surge=None if price.month_peak is None or price.week_peak is None else (price.month_peak, price.week_peak),
+        rise=price.rise_from_low,
     )
     found = {NOT_OVEREXTENDED: checks[NOT_OVEREXTENDED].verdict.value}
     if checks["strength"].verdict is Verdict.UNMET:
@@ -451,7 +459,7 @@ def _filings_fact(session: Session, materials: PublicMaterials, since: date, tod
     if materials.cik is None or materials.row is None:
         return Fact("filings", name, DATA_MISSING)
     filings = load_filings(session, materials.cik, after=since)
-    covered = filings_covered_from(materials.row.filings_8k_from, today)
+    covered = filings_covered_from(filings_start(materials.row), today)
     shown = [
         f"{fmt.ymd(f.filed)} {'・'.join(item_labels(f.items)) or '項目は分からない'}"
         for f in filings[:_MAX_FILINGS]

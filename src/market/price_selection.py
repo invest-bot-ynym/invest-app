@@ -13,7 +13,9 @@ from fractions import Fraction
 BENCHMARK_SYMBOL = "SPY"
 
 ROTATION_CAP = 500
-MULTIBAGGER_CAP = 50
+# 条件がそろった会社を全部取れる数（2026-12-29 の公開データで多くても 188 社）。50 のときは、株式数の減りが小さい
+# 会社が、判定の前に落ちていた。枠を超えるときは `price_fetch._trim_to_budget` が乗換の後ろから減らす
+MULTIBAGGER_CAP = 200
 # 乗換の材料は「分割だけ調整」だけで出る。育成は時価総額に、調整なしの終値と分割の比率も要る（判断 4）
 ROTATION_MODES = ("splits",)
 MULTIBAGGER_MODES = ("splits", "none")

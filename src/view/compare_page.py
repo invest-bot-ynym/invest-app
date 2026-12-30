@@ -39,6 +39,7 @@ _NAMES: dict[str, str] = {
     "week_return": "1 週間上昇率",
     "month_peak": "半年内の最大 1 か月上昇",
     "week_peak": "半年内の最大 1 週間上昇",
+    "rise_from_low": "1 年の安値比",
     "revenue_growth": "売上成長率",
     "gross_profit_growth": "粗利益成長率",
     "gross_profit_to_assets": "粗利益／総資産",

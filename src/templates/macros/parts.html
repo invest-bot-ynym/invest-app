@@ -105,6 +105,15 @@
   {%- if icon_name %}{{ icon(icon_name) }}{% endif %}<span class="act__text">{{ text }}{% if line %}<small>{{ line }}</small>{% endif %}</span></button>
 {%- endmacro %}
 
+{# 文を写す板（copy_prompt.js）。写す文は、読み上げだけに出す欄に置く。acts の外に、結果の行が付く #}
+{% macro copy(key, value, text, line="") %}
+<div class="acts">
+  {{ do(text, line, "copy", (("data-copy-target", key), ("data-copy-result", key ~ "-result")), "button") }}
+</div>
+<p class="prompt-copy__result" id="{{ key }}-result" aria-live="polite"></p>
+<textarea class="sr-only" id="{{ key }}" readonly tabindex="-1" aria-label="コピーする文">{{ value }}</textarea>
+{% endmacro %}
+
 {# 選ぶ帯（LinkChipView の列。4 つまで） #}
 {% macro pick(chips, label) %}
 <div class="pick" role="group" aria-label="{{ label }}">
