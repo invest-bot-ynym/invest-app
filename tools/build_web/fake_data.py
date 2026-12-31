@@ -191,6 +191,7 @@ def build_fake_market(path: Path, *, compare: bool = True) -> None:
         )  # fmt: skip
         ids = {symbol: i + 1 for i, (symbol, *_rest) in enumerate(_SECURITIES)}
         _insert_company_data(conn, ids)
+        _insert_annual_reports(conn, ids)
         conn.commit()
         conn.execute("VACUUM")
     finally:
@@ -232,6 +233,74 @@ _NEXT_REPORTS = {
 
 # 会社の業種（SIC）。架空の会社に付けた番号。保有している銘柄に同じ上 2 桁の組は無い
 _SIC = {"SMPA": 2834, "SMPB": 2834, "SMPS": 3674, "ACME": 3569}
+
+
+# 年度ごとの決算（銘柄 → 項目 → 2022〜2025 年。金額は百万ドル）。値はすべて架空。
+# SMPS は稼ぐ力が続く会社、ACME は赤字から黒字になった借金の多い会社、SMPB は長期負債の値が無く、負債の合計で出す会社
+_FY_YEARS = (2022, 2023, 2024, 2025)
+_FY_TAGS = {
+    "revenue": ("Revenues", 4),
+    "operating": ("OperatingIncomeLoss", 4),
+    "net": ("NetIncomeLoss", 4),
+    "cash": ("NetCashProvidedByUsedInOperatingActivities", 4),
+    "capex": ("PaymentsToAcquirePropertyPlantAndEquipment", 4),
+    "equity": ("StockholdersEquity", 0),
+    "assets": ("Assets", 0),
+    "debt": ("LongTermDebtNoncurrent", 0),
+}
+_FY_FACTS: dict[str, dict[str, tuple[int, ...]]] = {
+    "SMPA": {
+        "revenue": (8100, 8200, 8350, 8500), "operating": (1900, 1850, 1900, 1950),
+        "net": (1400, 1350, 1390, 1420), "cash": (1750, 1700, 1800, 1790), "capex": (300, 310, 300, 320),
+        "equity": (9400, 9300, 9200, 9100), "debt": (5200, 5600, 6100, 6400),
+    },
+    "SMPB": {
+        "revenue": (2100, 2400, 2700, 3150), "operating": (420, 510, 600, 730),
+        "net": (310, 380, 450, 560), "cash": (390, 450, 560, 640), "capex": (90, 100, 120, 130),
+        "equity": (1900, 2150, 2450, 2800), "assets": (3900, 4200, 4600, 5100),
+    },
+    "SMPS": {
+        "revenue": (3000, 3300, 3700, 4200), "operating": (900, 1020, 1180, 1390),
+        "net": (700, 790, 920, 1080), "cash": (850, 960, 1100, 1310), "capex": (200, 210, 240, 260),
+        "equity": (3500, 3800, 4200, 4700), "debt": (1200, 1150, 1100, 1000),
+    },
+    "ACME": {
+        "revenue": (210, 330, 520, 760), "operating": (-60, -30, 25, 90),
+        "net": (-70, -45, 10, 60), "cash": (-40, -15, 20, 35), "capex": (20, 30, 45, 60),
+        "equity": (380, 340, 350, 410), "debt": (300, 380, 460, 540),
+    },
+}  # fmt: skip
+
+
+def _insert_annual_reports(conn: sqlite3.Connection, ids: Mapping[str, int]) -> None:
+    """年度ごとの決算と、その 10-K の記録。"""
+    facts, filings = [], []
+    for symbol, items in _FY_FACTS.items():
+        cik = _CIK_BASE + ids[symbol]
+        for index, year in enumerate(_FY_YEARS):
+            accn, end = f"{cik:010d}-{(year + 1) % 100:02d}-000003", f"{year}-12-31"
+            filings.append(
+                (cik, accn, "10-K", f"{year + 1}-02-20", f"{year + 1}-02-20 21:00:00", end, 0, _TS, year, "FY",
+                 "1231", "fsds")
+            )  # fmt: skip
+            facts += [
+                (cik, "us-gaap", tag, "USD", end, qtrs, items[name][index] * 1_000_000, 1, accn, _TS)
+                for name, (tag, qtrs) in _FY_TAGS.items()
+                if name in items
+            ]
+    _insert(
+        conn,
+        "financial_facts",
+        ("cik", "taxonomy", "tag", "unit", "end", "qtrs", "val", "scale", "accn", "fetched_at"),
+        facts,
+    )
+    _insert(
+        conn,
+        "submission_meta",
+        ("cik", "accn", "form", "filing_date", "acceptance_datetime", "report_date", "is_amendment",
+         "fetched_at", "filing_fy", "filing_fp", "fye", "metadata_source"),
+        filings,
+    )  # fmt: skip
 
 
 def _insert_company_data(conn: sqlite3.Connection, ids: Mapping[str, int]) -> None:

@@ -413,13 +413,15 @@ function onWorkerMessage(source, message) {
         queuedNote = null;
         if (note) setNotice(note);
         else clearNotice();
-        navigate(routeFromHash(), { first: true, note });
+        const opened = navigate(routeFromHash(), { first: true, note });
+        readDeviceInfo()
+          .then(async (info) => {
+            deviceInfo = info;
+            await opened; // 画面を出すと知らせが消えるので、出た後にする
+            await offerPasskey();
+          })
+          .catch(() => {});
       }
-      readDeviceInfo()
-        .then((info) => {
-          deviceInfo = info;
-        })
-        .catch(() => {});
       break;
     case "unlock-failed":
       onUnlockFailed(message.reason);

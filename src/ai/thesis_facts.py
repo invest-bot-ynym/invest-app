@@ -11,6 +11,7 @@ from decimal import Decimal
 from sqlalchemy.orm import Session
 
 from src.ai.facts import (
+    EARNING_KEYS,
     company_facts,
     financial_facts,
     is_etf,
@@ -81,7 +82,8 @@ def collect_thesis_source(
             growth,
             _prior_growth_fact(materials),
             *others,
-            *financial_facts(session, materials, now),
+            # 仮説の下書きには、稼ぐ力と借金を入れない（見張れる数字に無い）
+            *(f for f in financial_facts(session, materials, now) if f.key not in EARNING_KEYS),
         ),
         memos=tuple(memos),
         notes=period_notes(materials),

@@ -52,6 +52,7 @@
   <ul>
     {% for row in view.rows %}{{ candidate(row) }}{% endfor %}
   </ul>
+  {% if view.top_text %}{{ part.copy("copy-stocks-top", view.top_text, "上位 10 銘柄をコピーする", view.top_line) }}{% endif %}
   {% if view.copy_text %}{{ part.copy("copy-stocks", view.copy_text, "ティッカーをコピーする", view.copy_line) }}{% endif %}
 </section>
 {% endif %}

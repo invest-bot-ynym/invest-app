@@ -13,8 +13,9 @@ function fromB64url(text) {
 const prfInput = async () => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(PRF_INPUT_TEXT)));
 
 // 登録したパスキーで PRF の出力（32 バイト）を取る。取れなければ null
-async function getPrf(credentialId) {
+async function getPrf(credentialId, signal) {
   const assertion = await navigator.credentials.get({
+    signal,
     publicKey: {
       rpId: location.hostname,
       challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -45,15 +46,25 @@ async function createPasskey() {
   return toB64url(credential.rawId);
 }
 
-async function unlockWithPasskey() {
+let passkeyAsk = null; // 指紋の確認を出している間の AbortController（同時に 2 つは出せない）
+
+// atStart: 開いてすぐ、押さなくても出す確認。やめたとき・出せないときは何も言わず、合言葉の画面のままにする
+async function unlockWithPasskey({ atStart = false } = {}) {
   if (!deviceInfo || !deviceInfo.passkey || ownerGen === null) return;
+  passkeyAsk?.abort();
+  const ask = new AbortController();
+  passkeyAsk = ask;
   let prf = null;
   try {
-    prf = await getPrf(deviceInfo.passkey.credentialId);
+    prf = await getPrf(deviceInfo.passkey.credentialId, ask.signal);
   } catch (error) {
-    console.error("パスキーで PRF を取れません", error);
+    if (!ask.signal.aborted && !atStart) console.error("パスキーで PRF を取れません", error);
   }
+  if (passkeyAsk !== ask) return; // 後から出した確認に譲った
+  passkeyAsk = null;
+  if (pendingUnlock || unlockSent) return; // 待つ間に、合言葉で開き始めた
   if (!prf) {
+    if (atStart) return;
     renderUnlock([UNLOCK_FAILED_TEXT.passkey]);
     return;
   }
@@ -70,19 +81,66 @@ async function unlockWithPasskey() {
   }
 }
 
-async function registerPasskey() {
-  let message = "指紋で開けるようにしました";
+// 登録して、結果の文を返す
+async function enrollPasskey() {
   try {
     const credentialId = await createPasskey();
     const prf = await getPrf(credentialId);
     if (!prf) throw new Error("PRF を取れません");
     const result = await requestOp("passkey-wrap", { prf, credentialId }, [prf]);
     if (!result.ok) throw new Error("端末に保存できません");
+    return "指紋で開けるようにしました";
   } catch (error) {
     console.error("パスキーを登録できません", error);
-    message = "指紋で開けるようにできませんでした";
+    return "指紋で開けるようにできませんでした";
   }
-  await renderShellPage("/_shell/storage", [message]);
+}
+
+async function registerPasskey() {
+  await renderShellPage("/_shell/storage", [await enrollPasskey()]);
+}
+
+const PASSKEY_LATER = "passkey-later"; // 「今はしない」を押した端末の印（秘密ではない）
+
+let passkeyOffered = false; // 開いてから、もう勧めた（アプリを再起動した後に、また出さない）
+
+// 合言葉で開いた後、指紋で開く形を勧める。指紋の無い端末・「今はしない」を押した端末・ほかの知らせがあるときは出さない
+async function offerPasskey() {
+  if (passkeyOffered || !deviceInfo?.registered || deviceInfo.passkey || !("PublicKeyCredential" in window)) return;
+  try {
+    if (localStorage.getItem(PASSKEY_LATER)) return;
+    if (!(await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())) return;
+  } catch {
+    return;
+  }
+  if (workerState !== "unlocked" || !noticeEl.hidden) return;
+  passkeyOffered = true;
+  setNotice("次から、合言葉を打たずに指紋で開けます", [
+    {
+      label: "指紋で開けるようにする",
+      onClick: async () => {
+        for (const button of noticeEl.querySelectorAll("button")) button.disabled = true;
+        const message = await enrollPasskey();
+        deviceInfo = await readDeviceInfo();
+        setNotice(deviceInfo.passkey ? message : `${message}。「入力」→「システム」→「保存と端末」から、後でもできます`);
+      },
+    },
+    {
+      label: "今はしない",
+      onClick: () => {
+        clearNotice();
+        refusePasskeyOffer();
+      },
+    },
+  ]);
+}
+
+function refusePasskeyOffer() {
+  try {
+    localStorage.setItem(PASSKEY_LATER, "1");
+  } catch {
+    // 覚えられない端末では、次に開いたときにまた出る
+  }
 }
 
 // ---- P2: 控えの書き出し ----
@@ -201,6 +259,7 @@ async function onShellAction(action, button) {
       button.disabled = true;
       {
         const result = await requestOp("passkey-remove");
+        if (result && result.ok) refusePasskeyOffer(); // 自分でやめた端末に、また勧めない
         await renderShellPage("/_shell/storage", [
           result && result.ok ? "指紋で開くのをやめました" : "指紋で開くのをやめられませんでした。開き直してからもう一度試してください",
         ]);
@@ -576,6 +635,7 @@ async function startPersonal(steal = false) {
   }
   renderUnlock();
   if (workerState === "ready") setProgress("準備ができました");
+  await unlockWithPasskey({ atStart: true });
 }
 
 document.addEventListener("click", (event) => {

@@ -13,7 +13,7 @@ from typing import Any
 
 from src.analysis.segments import Segment
 
-POINTS_VERSION = 3
+POINTS_VERSION = 4
 
 
 class Condition(StrEnum):
@@ -109,7 +109,15 @@ POINTS: tuple[PointSpec, ...] = (
         "負債と現金の向き",
         "負債と営業キャッシュフローの向きは、配当を続ける妨げになっていないか",
         "妨げになっていない",
-        ("debt", "operating_cf"),
+        ("debt", "operating_cf", "fy_debt_to_equity"),
+        _CORE,
+    ),
+    PointSpec(
+        "earning_power",
+        "稼ぐ力",
+        "自分の資本で稼ぐ力（ROE）は、現金を伴って年度ごとに続いているか",
+        "続いている",
+        ("fy_roe", "fy_cash_backing", "fy_cash_margin", "fy_debt_to_equity"),
         _CORE,
     ),
     PointSpec(
@@ -206,7 +214,15 @@ POINTS: tuple[PointSpec, ...] = (
         "現金を生む力",
         "現金を生む力（FCF）は、年度ごとに育っているか",
         "育っている",
-        ("fy_fcf", "condition:fcf", "fcf_yield"),
+        ("fy_fcf", "condition:fcf", "fcf_yield", "fy_cash_backing", "fy_cash_margin"),
+        _MULTIBAGGER,
+    ),
+    PointSpec(
+        "leverage",
+        "負債の重さ",
+        "株主資本に対する負債は、年度ごとに重くなっていないか",
+        "重くなっていない",
+        ("fy_debt_to_equity",),
         _MULTIBAGGER,
     ),
     PointSpec(

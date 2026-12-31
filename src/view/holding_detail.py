@@ -24,6 +24,7 @@ from src.charts.price_chart import LineKind, RefLine
 from src.charts.types import PriceBarInput
 from src.domain.clock import JST
 from src.domain.labels import SEGMENT_LABEL, SIGNAL_KIND_LABEL
+from src.domain.scene_questions import SIGNAL_QUESTION
 from src.domain.signal_board import (
     ASKABLE_KINDS,
     Action,
@@ -98,6 +99,7 @@ class DecisionView:
     is_sold: bool  # 「売る」と決めてあり、あとは売却を記録するだけ
     current_text: str | None  # いまの判断
     ask: LinkView | None = None  # AI に聞く画面か、もう聞いた読みへ
+    question: str | None = None  # 決める前の、自分への質問
 
 
 @dataclass(frozen=True)
@@ -306,6 +308,7 @@ def _decision(action: Action, ask: LinkView | None, *, is_hero: bool) -> Decisio
     text = action_text(action)
     head = f"{action.ticker}："
     current = _DECISION_TEXT.get(action.event.decision or "")
+    is_sold = action.rank is ActionRank.SELL_DECIDED
     return DecisionView(
         name=SIGNAL_KIND_LABEL[action.event.kind],
         is_hero=is_hero,
@@ -314,9 +317,10 @@ def _decision(action: Action, ask: LinkView | None, *, is_hero: bool) -> Decisio
         reason=text.reason,
         note=text.note,
         path=f"/holdings/{action.ticker}/signals/{action.event.event_id}/decision",
-        is_sold=action.rank is ActionRank.SELL_DECIDED,
+        is_sold=is_sold,
         current_text=None if current is None else f"いまの判断は「{current}」です",
         ask=ask,
+        question=None if is_sold else SIGNAL_QUESTION.get(action.event.kind),
     )
 
 

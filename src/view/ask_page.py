@@ -18,6 +18,13 @@ from src.view import format as fmt
 from src.view.hero import MAX_CELLS, HeroLine, HeroView, count_gauge
 from src.view.market_page import market_text
 from src.view.nav import ASK_LABEL, FrameView, Tab
+from src.view.screening import (
+    TOP_COUNT,
+    first_linked,
+    has_top,
+    is_all_top,
+    linked_symbols,
+)
 
 TITLE = ASK_LABEL
 NO_STOCK_TEXT = "解説を頼める銘柄がありません"
@@ -55,27 +62,30 @@ class AskPageView:
     thesis_rows: tuple[AskRowView, ...]
     etf_text: str | None
     empty: bool  # 聞ける銘柄が無い
-    candidates_text: str  # 「候補をまとめてコピーする」で写る文。読めなければ空
+    candidates_text: str  # 「候補をまとめてコピーする」で写る文。読めない・上位 10 と同じなら空
     candidates_line: str  # そのボタンの 2 行目
+    top_text: str = ""  # 「上位 10 銘柄ずつコピーする」で写る文。どの枠も 10 に足りなければ空
+    top_line: str = ""
     register_href: str = "/settings/instruments/new/holding"
 
 
-def candidates_text(lists: Sequence[CandidateList]) -> str:
-    """3 つの枠の候補を、1 回で AI に渡す文。1 行に 1 つの枠で、銘柄はティッカーだけ。
+def candidates_text(lists: Sequence[CandidateList], *, top: int | None = None) -> str:
+    """3 つの枠の候補を、1 回で AI に渡す文。1 行に 1 つの枠で、銘柄はティッカーだけ。`top` は、枠ごとに一覧の上から写す数。
 
     ⚠ 1 行目の頭は、3 社の専用の設定（`docs/ai/common-policy.md`）が見分ける目印。変えるときは両方を直す。
     """
     lines = [CANDIDATES_HEAD]
     for found in lists:
-        # 銘柄の対応を確かめられない行は、別の会社を指しうるので写さない
-        symbols = [item.symbol for item in found.qualified if item.linked]
-        listed = sum(1 for item in found.qualified if not item.is_etf)
+        shown = found.qualified if top is None else first_linked(found.qualified, top)
+        symbols = linked_symbols(shown)
+        # 上位の数で切ったときは、写す会社の数を書く（除いた行を足すと、10 社なのに「上から 11」になる）
+        listed = len(symbols) if len(symbols) == top else sum(1 for item in shown if not item.is_etf)
         notes = [] if found.trade_date is None else [f"{found.trade_date.isoformat()} の終値"]
         if found.qualified_total > listed:
             notes.append(f"{found.qualified_total} 銘柄のうち上から {listed}")
         # 除いたことを書かないと、「なし」や少ない数を、候補がそれだけだと読める
-        if len(symbols) < len(found.qualified):
-            notes.append(f"対応を確かめられない {len(found.qualified) - len(symbols)} 銘柄は除く")
+        if len(symbols) < len(shown):
+            notes.append(f"対応を確かめられない {len(shown) - len(symbols)} 銘柄は除く")
         head = SEGMENT_LABEL[found.segment] + (f"（{'・'.join(notes)}）" if notes else "")
         if not found.available:
             lines.append(f"{head}: データを読めない")
@@ -186,9 +196,13 @@ def build_ask_page(
             sentence=ERROR_TEXT,
             is_part=True,
         )
-    copied = candidates_text(candidates) if candidates else ""
-    if copied and market is not None:
-        copied = f"{copied}\n\n{market_text(*market)}"
+    tail = "" if market is None else f"\n\n{market_text(*market)}"
+    copied = f"{candidates_text(candidates)}{tail}" if candidates else ""
+    top_copied = ""
+    if any(has_top(found.qualified) for found in candidates):
+        top_copied = f"{candidates_text(candidates, top=TOP_COUNT)}{tail}"
+        if all(is_all_top(found.qualified) for found in candidates):
+            copied = ""
     return AskPageView(
         frame=FrameView(Tab.ASK, TITLE, has_hero=True),
         hero=hero,
@@ -197,7 +211,11 @@ def build_ask_page(
         etf_text=ETF_TEXT if has_etf else None,
         empty=not rows and not failed,
         candidates_text=copied,
-        candidates_line="3 つの枠のティッカーを 1 回で写します"
+        candidates_line="3 つの枠の一覧を全部写します"
         if market is None
-        else "3 つの枠のティッカーと、市場の数字を 1 回で写します",
+        else "一覧の全部と、市場の数字を写します",
+        top_text=top_copied,
+        top_line="3 つの枠を 1 回で写します"
+        if market is None
+        else "3 つの枠と、市場の数字を写します",
     )

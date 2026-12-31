@@ -16,7 +16,7 @@ from src.domain.gauge import holding_gauge, over_since
 from src.domain.types import Holding, InstrumentStatus, SecurityKind, Settings
 from src.market.candidate_list import load_candidate
 from src.market.chart_series import price_series_through
-from src.market.financial_trends import load_financial_trends
+from src.market.financial_trends import load_company_years
 from src.market.holding_materials import (
     load_company_report,
     load_holding_materials,
@@ -83,10 +83,8 @@ def _financial_trends_view(session: Session, ticker: str, *, is_etf: bool) -> Fi
     cik = cik_for_symbol(session, ticker)
     if cik is None:
         return build_financial_trends(None, is_etf=False)
-    trends = load_financial_trends(
-        session, cik=cik, as_of=datetime.now(UTC).replace(tzinfo=None)
-    )
-    return build_financial_trends(trends, is_etf=False)
+    years = load_company_years(session, cik=cik, as_of=datetime.now(UTC).replace(tzinfo=None))
+    return build_financial_trends(years.trends, is_etf=False, earning=years.earning)
 
 
 def _sec_through() -> date | None:

@@ -44,10 +44,11 @@
 </section>
 {% endif %}
 
-{% if view.candidates_text %}
+{% if view.candidates_text or view.top_text %}
 <section class="part" data-section="ask_candidates">
   {{ part.title("候補") }}
-  {{ part.copy("copy-candidates", view.candidates_text, "候補をまとめてコピーする", view.candidates_line) }}
+  {% if view.top_text %}{{ part.copy("copy-candidates-top", view.top_text, "上位 10 銘柄ずつコピーする", view.top_line) }}{% endif %}
+  {% if view.candidates_text %}{{ part.copy("copy-candidates", view.candidates_text, "候補をまとめてコピーする", view.candidates_line) }}{% endif %}
 </section>
 {% endif %}
 <script src="{{ static_prefix }}/js/copy_prompt.js" defer></script>

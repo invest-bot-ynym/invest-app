@@ -1264,6 +1264,72 @@ li + li > .stock {
   padding-bottom: 24px;
 }
 
+/* --- 年度ごとの表（稼ぐ力と借金） ------------------------------------------------- */
+
+/* 右の端が、いちばん新しい年。その列だけを白く大きくする */
+.years {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+}
+
+.part__line + .years {
+  margin-top: 16px;
+}
+
+.years th {
+  padding: 10px 0;
+  text-align: left;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.years th small {
+  display: block;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.years td {
+  padding: 10px 0 10px 8px;
+  text-align: right;
+  vertical-align: baseline;
+  font: 500 15px/1.4 var(--digits);
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.years td:last-child {
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.years thead th {
+  padding: 0 0 4px;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.years thead th:not(:first-child) {
+  text-align: right;
+}
+
+.years tbody tr {
+  border-top: 1px solid var(--rule);
+}
+
+.years + .part__more {
+  margin-top: 12px;
+}
+
+.years ~ .open {
+  margin-top: 14px;
+}
+
 /* --- 開く行（普段は読まない物） ------------------------------------------------- */
 
 .open {

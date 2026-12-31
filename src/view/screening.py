@@ -4,7 +4,7 @@
 形は `docs/design/2026-12-25-p4-parts.md` の 3-3。
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -163,8 +163,10 @@ class ScreeningView:
     order_text: str | None = None
     order_note: str | None = None
     rows: tuple[CandidateRowView, ...] = ()
-    copy_text: str = ""  # 「ティッカーをコピーする」で写る文。1 行に 1 つ。無ければ空
+    copy_text: str = ""  # 「ティッカーをコピーする」で写る文。1 行に 1 つ。無い・上位 10 と同じなら空
     copy_line: str = ""  # その板の 2 行目
+    top_text: str = ""  # 「上位 10 銘柄をコピーする」で写る文。写せる会社が 10 に足りなければ空
+    top_line: str = ""
     held_bars: tuple[PairRowView, ...] = ()
     held_note: str | None = None
     value_name: str | None = None  # 行の右端の値の名前
@@ -349,6 +351,40 @@ def _row(segment: Segment, item: CandidateItem, risk_days: int, today: date) -> 
     )
 
 
+TOP_COUNT = 10
+
+
+def linked_symbols(items: Sequence[CandidateItem]) -> tuple[str, ...]:
+    """写すティッカー。銘柄の対応を確かめられない行は、別の会社を指しうるので写さない。"""
+    return tuple(item.symbol for item in items if item.linked)
+
+
+def first_linked(items: Sequence[CandidateItem], count: int) -> tuple[CandidateItem, ...]:
+    """一覧の上から、写せる会社が `count` になる所まで（間の、対応を確かめられない行も含む）。
+
+    core の先頭にある比べる相手の ETF は、条件で選んだ候補ではないので数えず、入れない。
+    """
+    shown: list[CandidateItem] = []
+    left = count
+    for item in items:
+        if left == 0:
+            break
+        if item.is_etf:
+            continue
+        shown.append(item)
+        left -= item.linked
+    return tuple(shown)
+
+
+def has_top(items: Sequence[CandidateItem]) -> bool:
+    return len(linked_symbols(first_linked(items, TOP_COUNT))) == TOP_COUNT
+
+
+def is_all_top(items: Sequence[CandidateItem]) -> bool:
+    """上位 10 と全部で、写る銘柄が同じか。一覧に出す数の既定は 10 なので、ふつうは同じになる。"""
+    return linked_symbols(items) == linked_symbols(first_linked(items, TOP_COUNT))
+
+
 def _unknown(found: CandidateList) -> UnknownView:
     stocks = tuple(
         StockUnknownView(
@@ -394,6 +430,7 @@ def build_screening(
     listed = sum(1 for item in found.qualified if not item.is_etf)
     rebound = found.rebound is not None and found.rebound.verdict is Verdict.MET
     held_bars, held_note = _held(found)
+    top = linked_symbols(first_linked(found.qualified, TOP_COUNT)) if has_top(found.qualified) else ()
     end_text = (
         None
         if found.trade_date is None
@@ -413,11 +450,14 @@ def build_screening(
         order_note=_ORDER_NOTE.get(segment) if found.qualified else None,
         value_name=_VALUE_NAME[segment],
         rows=tuple(_row(segment, item, risk_days, day) for item in found.qualified),
-        # 銘柄の対応を確かめられない行は、別の会社を指しうるので写さない
-        copy_text="\n".join(item.symbol for item in found.qualified if item.linked),
-        copy_line="上の候補を、1 行に 1 つずつ"
+        copy_text="" if top and is_all_top(found.qualified) else "\n".join(linked_symbols(found.qualified)),
+        copy_line="一覧の全部を、1 行に 1 つずつ"
         if all(item.linked for item in found.qualified)
         else "対応を確かめられない銘柄は写しません",
+        top_text="\n".join(top),
+        top_line="一覧の上から。良い順ではありません"
+        if segment in _ORDER_NOTE
+        else "一覧の上から、1 行に 1 つずつ",
         held_bars=held_bars,
         held_note=held_note,
         unknown=_unknown(found) if found.available else None,

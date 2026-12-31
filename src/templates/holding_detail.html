@@ -17,6 +17,7 @@
 
 {# 判断の 2 枚。どちらかを勧めないよう、大きさも並びも同じにする #}
 {% macro decision(item) %}
+{% if item.question %}<p class="part__line" data-section="scene_question">{{ item.question }}</p>{% endif %}
 <form class="acts acts--two" method="post" action="{{ item.path }}">
   {% if item.is_sold %}
   {{ part.go(view.sold_path, "売却を記録する", "SBI で売った日付と値段を残します") }}
@@ -217,6 +218,7 @@
 
 <section class="part" data-section="financials">
   {{ part.title("業績") }}
+  {% with power = view.financial_trends.earning %}{% if power %}{% include "partials/earning_power.html" %}{% endif %}{% endwith %}
   {% with trends = view.financial_trends %}{% include "partials/financial_trends.html" %}{% endwith %}
   {% include "_data_source.html" %}
 </section>

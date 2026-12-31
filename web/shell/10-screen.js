@@ -562,7 +562,7 @@ function phrasePage({ messages, extra }) {
         <h1 class="hero__head">解錠</h1>
         <form class="unlock unlock__form" method="post" action="/unlock" data-shell-unlock data-mode="unlock" novalidate>
           <label for="passphrase"><span class="keep">合言葉を</span><span class="keep">入れてください</span></label>
-          <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" enterkeyhint="go" autofocus />
+          <input id="passphrase" name="passphrase" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" enterkeyhint="go" />
           ${messageLines(messages)}
           ${PROGRESS_LINE}
           <button class="more unlock__go" type="submit">開く</button>
@@ -622,7 +622,9 @@ function renderUnlock(messages = [], { offerReregister = false } = {}) {
         </div>`;
     replaceScreen(phrasePage({ messages, extra }));
   }
-  (document.querySelector(register ? "#repo" : "#passphrase") || document.querySelector("#passphrase"))?.focus();
+  // 指紋で開ける端末では、開いてすぐ指紋の確認が出る。文字の盤まで出さない
+  const byFinger = !register && deviceInfo.passkey && !messages.length;
+  if (!byFinger) (document.querySelector(register ? "#repo" : "#passphrase") || document.querySelector("#passphrase"))?.focus();
   mark("form");
 }
 

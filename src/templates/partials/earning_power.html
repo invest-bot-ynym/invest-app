@@ -1,0 +1,33 @@
+{# 稼ぐ力と借金（src/view/earning_power.py の EarningPowerView）。設計 29 章。文も値も Python が決める #}
+<div data-section="earning_power">
+<p class="part__name">稼ぐ力と借金<small>参考</small></p>
+{% for text in power.cautions %}
+<p class="part__line"><span class="is-alert" aria-hidden="true">!</span> {{ text }}</p>
+{% endfor %}
+{% if power.rows %}
+<table class="years">
+  <thead>
+    <tr><th scope="col">年度</th>{% for year in power.years %}<th scope="col">{{ year }}</th>{% endfor %}</tr>
+  </thead>
+  <tbody>
+    {% for row in power.rows %}
+    <tr><th scope="row">{{ row.name }}<small>{{ row.formula }}</small></th>{% for cell in row.cells %}<td>{{ cell }}</td>{% endfor %}</tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% for text in power.notes %}
+<p class="part__more">{{ text }}</p>
+{% endfor %}
+{% if power.guide %}
+<details class="open">
+  <summary>表の見方</summary>
+  <div>
+    {% for text in power.guide %}
+    <p class="part__more">{{ text }}</p>
+    {% endfor %}
+    <p class="part__more">参考の数字です。候補の条件にも合図にも使っていません</p>
+  </div>
+</details>
+{% endif %}
+</div>

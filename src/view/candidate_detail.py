@@ -15,6 +15,7 @@ from src.analysis.judgement import Verdict
 from src.analysis.segments import Segment
 from src.domain.gauge import Cell
 from src.domain.labels import CONDITION_RULE, SEGMENT_CONDITIONS, SEGMENT_LABEL
+from src.domain.scene_questions import BEFORE_BUYING
 from src.domain.types import InstrumentStatus, SecurityKind
 from src.market.candidate_list import (
     CandidateDetail,
@@ -146,6 +147,7 @@ class CandidateDetailView:
     filings: tuple[FilingView, ...]
     filings_notes: tuple[str, ...]
     earnings: EarningsView | None  # ETF は None
+    question: str | None  # 買う前の、自分への質問（ETF は None）
     asks: tuple[OperationView, ...]  # 主役のすぐ下の「AI 解説」の板（ETF には無い）
     input: InputLinkView | None  # 登録してある銘柄の「入力」の板
     main_operations: tuple[OperationView, ...]  # 登録が無い銘柄の、候補の登録・購入の記録
@@ -494,6 +496,7 @@ def build_candidate_detail(
         filings=filings,
         filings_notes=notes,
         earnings=None if found.earnings is None else _earnings_view(found.earnings, day),
+        question=None if found.is_etf else BEFORE_BUYING,
         asks=_asks(found, instrument),
         input=None if instrument is None else input_link(instrument, InputFacts(), today=day),
         main_operations=_main_operations(found, instrument),

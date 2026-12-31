@@ -14,6 +14,7 @@ from fractions import Fraction
 from markupsafe import Markup
 
 from src.charts.signed_bar_chart import SignedBarDatum, render_signed_bar_chart
+from src.scoring.earning_power import EarningPower
 from src.scoring.fy_series import (
     REASON_NO_FYE,
     REASON_NO_OPERATING_INCOME,
@@ -23,6 +24,7 @@ from src.scoring.fy_series import (
     FySeries,
 )
 from src.view import format as fmt
+from src.view.earning_power import EarningPowerView, build_earning_power
 
 _LEAD = "年ごとの決算を最大 5 期。金額は米ドル"
 _ROWS_NOTE = "修正された決算は、修正後の値です。図の金額の目盛りは億ドル"
@@ -73,6 +75,7 @@ class FinancialTrendsView:
     charts: tuple[FinancialChartView, ...]   # ETF のときは空
     lead: str
     etf_text: str | None
+    earning: EarningPowerView | None = None  # 稼ぐ力と借金。ETF と、決算の無い銘柄は None
     rows_note: str = _ROWS_NOTE  # 数値の表の前に添える文
 
     @property
@@ -84,7 +87,9 @@ class FinancialTrendsView:
         return notes.pop()
 
 
-def build_financial_trends(trends: FinancialTrends | None, *, is_etf: bool) -> FinancialTrendsView:
+def build_financial_trends(
+    trends: FinancialTrends | None, *, is_etf: bool, earning: EarningPower | None = None
+) -> FinancialTrendsView:
     """FinancialTrends（無ければ None）から「業績の推移」節の一式を組み立てる。"""
     if is_etf:
         return FinancialTrendsView(charts=(), lead=_LEAD, etf_text=_ETF_TEXT)
@@ -102,7 +107,12 @@ def build_financial_trends(trends: FinancialTrends | None, *, is_etf: bool) -> F
         _build_chart(_TITLE_EPS, trends.eps_diluted, chart_value_text=_money_text, row_value_text=_money_text),
         _build_chart(_TITLE_FCF, trends.fcf, chart_value_text=_oku_text, row_value_text=_money_text),
     )
-    return FinancialTrendsView(charts=charts, lead=_LEAD, etf_text=None)
+    return FinancialTrendsView(
+        charts=charts,
+        lead=_LEAD,
+        etf_text=None,
+        earning=None if earning is None else build_earning_power(earning),
+    )
 
 
 def _build_chart(

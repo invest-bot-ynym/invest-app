@@ -86,6 +86,7 @@
   <p class="part__line">? 業績の数字はまだありません</p>
   {% endfor %}
   {% if view.basis_text %}<p class="part__more">{{ view.basis_text }}</p>{% endif %}
+  {% with power = view.financial_trends.earning %}{% if power %}{% include "partials/earning_power.html" %}{% endif %}{% endwith %}
   {% with trends = view.financial_trends %}{% include "partials/financial_trends.html" %}{% endwith %}
   {% include "_data_source.html" %}
 </section>
@@ -119,6 +120,13 @@
   {% else %}
   <p class="part__line">次の決算の日は分かりません</p>
   {% endif %}
+</section>
+{% endif %}
+
+{% if view.question %}
+<section class="part" data-section="scene_question">
+  {{ part.title("買う前に") }}
+  <p class="part__line">{{ view.question }}</p>
 </section>
 {% endif %}
 

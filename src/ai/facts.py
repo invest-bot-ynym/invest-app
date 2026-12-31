@@ -53,7 +53,7 @@ from src.market.candidate_list import (
     SegmentCandidate,
     load_candidate,
 )
-from src.market.financial_trends import load_financial_trends
+from src.market.financial_trends import load_company_years
 from src.market.holding_materials import (
     PriceValues,
     PublicMaterials,
@@ -66,6 +66,7 @@ from src.market.price_metric_inputs import load_price_metrics
 from src.market.sec_daily.filings_8k import item_labels
 from src.market.thesis_inputs import numbers_of
 from src.market.us_market_time import to_new_york
+from src.scoring.earning_power import DebtKind, EarningPower, EarningYear
 from src.scoring.fy_series import FySeries
 from src.scoring.values import Available
 from src.storage import theses_repo
@@ -85,6 +86,8 @@ PRICE_DROP_THRESHOLD = Fraction(-20, 100)
 _MAX_FILINGS = 8
 _NOT_IN_SET = "候補の一式に入っていないので分からない"
 CONDITIONS_NOTE = "枠の条件の値は仮で、過去のデータでは確かめていない"
+
+_NO_EQUITY = "株主資本が 0 以下なので出せない"
 
 _QUARTER_NAME: dict[QuarterMetric, str] = {
     "revenue": "売上（四半期）",
@@ -497,12 +500,54 @@ def _fy_fact(key: str, name: str, series: FySeries | None, text: Callable[[Fract
     return Fact(key, f"{name}（年度ごと。新しい順）", DATA_MISSING, periods=periods)
 
 
+def _over_equity(year: EarningYear, text: str) -> str:
+    return _NO_EQUITY if year.equity is not None and year.equity <= 0 else text
+
+
+def _backing(year: EarningYear) -> str:
+    if year.net_income is not None and year.net_income <= 0:
+        return "赤字の年なので出せない" if year.net_income < 0 else "純利益が 0 なので出せない"
+    return _times(year.cash_backing)
+
+
+_EARNING_LINES: tuple[tuple[str, str, Callable[[EarningYear], str]], ...] = (
+    ("fy_roe", "ROE（純利益 ÷ 年度末の株主資本）", lambda y: _over_equity(y, _share(y.roe))),
+    ("fy_cash_backing", "営業キャッシュフロー ÷ 純利益", _backing),
+    ("fy_cash_margin", "営業キャッシュフロー ÷ 売上", lambda y: _share(y.cash_margin)),
+    (
+        "fy_debt_to_equity",
+        "{debt} ÷ 年度末の株主資本",
+        lambda y: _over_equity(y, _times(y.debt_to_equity)),
+    ),
+)
+_DEBT_NAME = {
+    DebtKind.LONG_TERM: "長期の負債",
+    DebtKind.TOTAL: "負債の合計（総資産 − 株主資本。買掛金なども含む）",
+}
+EARNING_KEYS = frozenset(key for key, _, _ in _EARNING_LINES)
+
+
+def earning_facts(power: EarningPower) -> list[Fact]:
+    """稼ぐ力と借金（年度ごと）。銀行・証券・保険には、ROE のほかを当てない。"""
+    facts = []
+    for key, name, text in _EARNING_LINES:
+        name = f"{name.format(debt=_DEBT_NAME[power.debt_kind])}（年度ごと。新しい順）"
+        if power.is_finance and key != "fy_roe":
+            facts.append(Fact(key, name, "銀行・証券・保険なので当てはめない"))
+            continue
+        periods = tuple(f"{fmt.fiscal_period(y.end)} {text(y)}" for y in reversed(power.years))
+        facts.append(Fact(key, name, DATA_MISSING, periods=periods))
+    return facts
+
+
 def financial_facts(session: Session, materials: PublicMaterials, now: datetime) -> list[Fact]:
     cik = materials.cik
     pairs = {} if cik is None else {p.metric: p for p in quarter_pairs(session, cik=cik, as_of=now)}
     revenue = margin = eps = fcf = None
+    earning = EarningPower()
     if cik is not None:
-        trends = load_financial_trends(session, cik=cik, as_of=now)
+        years = load_company_years(session, cik=cik, as_of=now)
+        trends, earning = years.trends, years.earning
         revenue, margin = trends.revenue, trends.operating_margin
         eps, fcf = trends.eps_diluted, trends.fcf
     return [
@@ -511,6 +556,7 @@ def financial_facts(session: Session, materials: PublicMaterials, now: datetime)
         _fy_fact("fy_margin", "営業利益率（営業利益 ÷ 売上）", margin, _share),
         _fy_fact("fy_eps", "1 株あたりの利益（希薄化後）", eps, _dollars),
         _fy_fact("fy_fcf", "FCF（営業キャッシュフロー − 設備投資）", fcf, _amount),
+        *earning_facts(earning),
     ]
 
 
