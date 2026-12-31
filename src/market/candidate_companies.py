@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from fractions import Fraction
@@ -17,12 +17,16 @@ from sqlalchemy.orm import Session
 
 from src.analysis.candidates import (
     CompanyFigures,
+    core_checks,
+    core_rank,
     multibagger_checks,
+    rank_key,
     rotation_company_checks,
 )
 from src.analysis.judgement import Verdict, all_of
 from src.market.analysis_inputs import build_snapshot
 from src.market.candidate_inputs import figures_from_row
+from src.market.price_selection import PriceCandidate
 from src.storage.models import CompanyMaterials, Security
 
 
@@ -87,3 +91,34 @@ def multibagger_companies(session: Session, *, as_of: datetime) -> tuple[Candida
         if multibagger_checks(figures)["fcf"].verdict is Verdict.MET:
             found.append(replace(company, figures=figures, fcf_ttm=fcf))
     return tuple(found)
+
+
+def core_companies(session: Session) -> tuple[CandidateCompany, ...]:
+    """core の条件がそろった会社を、候補の一覧と同じ並び（増配の年数・FCF で賄えているか）で。
+
+    持っている銘柄と業種の違いは端末にしか無いので、ここでは見ない。
+    """
+    found = [
+        c
+        for c in _companies(session)
+        if all_of(list(core_checks(c.figures).values())).verdict is Verdict.MET
+    ]
+    return tuple(sorted(found, key=lambda c: rank_key(c.symbol, *core_rank(c.figures))))
+
+
+def rotation_order(companies: Sequence[CandidateCompany]) -> tuple[PriceCandidate, ...]:
+    """株価を取る順に使う値（売上の伸び）を付ける。"""
+    return tuple(
+        PriceCandidate(c.symbol, c.security_id, c.figures.revenue_growth)
+        for c in companies
+        if c.figures.revenue_growth is not None
+    )
+
+
+def multibagger_order(companies: Sequence[CandidateCompany]) -> tuple[PriceCandidate, ...]:
+    """株価を取る順に使う値（株式数の増減）を付ける。"""
+    return tuple(
+        PriceCandidate(c.symbol, c.security_id, c.figures.share_change)
+        for c in companies
+        if c.figures.share_change is not None
+    )

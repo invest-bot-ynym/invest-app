@@ -47,6 +47,7 @@ from src.storage.analysis_repo import (
 from src.storage.deps import get_db_session
 from src.storage.filing_memos_repo import StoredMemo, private_values, prompt_memos
 from src.storage.instruments_repo import StoredInstrument
+from src.storage.securities_repo import cik_for_symbol
 from src.storage.settings_repo import load_settings
 from src.storage.theses_repo import current_thesis, thesis_position
 from src.view.prompt_page import (
@@ -241,10 +242,19 @@ def _build_prompt(
     session: Session, instrument: StoredInstrument, memos: Sequence[StoredMemo]
 ) -> StoredPrompt | None:
     """今の値で本文を組んで保存する。長すぎれば None。"""
+    from src.browser import market_entry
+
     kind = _asked_kind(instrument)
     collect = collect_holding_facts if kind == KIND_HOLDING else collect_candidate_facts
     source = collect(
-        session, instrument, now=datetime.now(UTC).replace(tzinfo=None), memos=memo_texts(memos)
+        session,
+        instrument,
+        now=datetime.now(UTC).replace(tzinfo=None),
+        memos=memo_texts(memos),
+        # ブラウザの外（PC の開発用）では常に None
+        valuation=market_entry.current_valuation(
+            instrument.ticker, cik_for_symbol(session, instrument.ticker)
+        ),
     )
     try:
         built = build_holding_prompt(source)

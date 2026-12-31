@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.ai.facts import is_etf
+from src.analysis.candidates import CandidateState
 from src.analysis.segments import Segment
 from src.charts.period import parse_period
 from src.domain.gauge import holding_gauge, over_since
@@ -45,6 +46,7 @@ from src.view.financial_trends import FinancialTrendsView, build_financial_trend
 from src.view.holding_detail import DetailView, build_detail, build_detail_chart
 from src.view.holdings import build_holdings
 from src.view.nav import FrameView, Tab
+from src.view.valuation import build_valuation
 
 router = APIRouter()
 
@@ -72,19 +74,33 @@ def _holding_quarantine_text(session: Session, instrument: StoredInstrument) -> 
     return _quarantine_text(session, instrument.ticker, is_etf=instrument.kind is SecurityKind.ETF)
 
 
-def _financial_trends_view(session: Session, ticker: str, *, is_etf: bool) -> FinancialTrendsView:
+def _financial_trends_view(
+    session: Session, ticker: str, *, is_etf: bool, is_core: bool, is_held: bool
+) -> FinancialTrendsView:
     """業績推移の表示モデル（計画 Task 5）。ETF には出さない（Global Constraints）。
 
     `as_of` は表示した時点（両画面で同じ規則。設計 5章）。cik が引けない・財務
     データが無いときも build_financial_trends が「? データ不足」を返す。
+    `is_core` は、core で持っているか、core の候補の条件がそろうか。値段の高さは core だけに出す
+    （一式の会社は rotation の条件もそろうことがあるので、値の有無では決めない）。
     """
+    from src.browser import market_entry
+
     if is_etf:
         return build_financial_trends(None, is_etf=True)
     cik = cik_for_symbol(session, ticker)
     if cik is None:
         return build_financial_trends(None, is_etf=False)
     years = load_company_years(session, cik=cik, as_of=datetime.now(UTC).replace(tzinfo=None))
-    return build_financial_trends(years.trends, is_etf=False, earning=years.earning)
+    valuation = build_valuation(
+        # ブラウザの外（PC の開発用）では常に None
+        market_entry.current_valuation(ticker, cik) if is_core else None,
+        explains_missing=not is_held,
+        today=today_new_york(),
+    )
+    return build_financial_trends(
+        years.trends, is_etf=False, earning=years.earning, valuation=valuation
+    )
 
 
 def _sec_through() -> date | None:
@@ -172,7 +188,11 @@ def _detail_view(
             earnings_date=earnings_date,
         ),
         trends=_financial_trends_view(
-            session, instrument.ticker, is_etf=instrument.kind is SecurityKind.ETF
+            session,
+            instrument.ticker,
+            is_etf=instrument.kind is SecurityKind.ETF,
+            is_core=instrument.segment is Segment.CORE,
+            is_held=True,
         ),
         ai_readings=load_ai_readings(session, instrument, is_etf=is_etf(session, instrument)),
         sec_through=_sec_through(),
@@ -232,7 +252,16 @@ def candidate_page(
         stop_pct=settings.rotation_stop_pct,
         instrument=instrument,
         report=load_company_report(session, cik=found.cik, is_etf=found.is_etf),
-        trends=_financial_trends_view(session, ticker, is_etf=found.is_etf),
+        trends=_financial_trends_view(
+            session,
+            ticker,
+            is_etf=found.is_etf,
+            is_core=any(
+                s.segment is Segment.CORE and s.state is CandidateState.QUALIFIED
+                for s in found.segments
+            ),
+            is_held=False,
+        ),
         sec_through=_sec_through(),
         ai_readings=ai_readings,
         held_rotation=[

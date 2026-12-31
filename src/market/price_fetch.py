@@ -10,6 +10,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 from typing import Any, cast
 
 from sqlalchemy import delete, func, select
@@ -20,6 +21,7 @@ from src.analysis.market_figures import SECTOR_SYMBOLS
 from src.market.credit_limiter import CreditLimiter
 from src.market.price_selection import (
     BENCHMARK_SYMBOL,
+    CORE_CAP,
     PriceCandidate,
     SelectionItem,
     select_price_targets,
@@ -53,6 +55,10 @@ _MODE_ORDER = ("splits", "none", "all")
 # `price_fetch_runs.screening_run_id` は空にできない列。総合点の run に結びつけるのをやめたので 0 を書く
 # （列を変えると株価 DB の版が上がり、端末が全部の系列を取り直す）
 NO_SCREENING_RUN = 0
+# 調整なしの足も取る銘柄（core と育成）の本数。値段の高さ（設計 30 章）が見る 756 取引日と、その始めの日に
+# 効いていた決算の提出日までの約 330 日。何本でも 1 回の取得は 1 クレジット。run の `outputsize`（候補の判定に
+# 使う本数）はこの値にしない（判定の側が、新しい 300 本に切って読む）
+VALUATION_OUTPUTSIZE = 1100
 # 端末の取得（`browser_targets`）の枠の並びと、SPY のほかの比べる相手
 _BROWSER_SEGMENT_ORDER = ("rotation", "multibagger", "core")
 _VTI_SYMBOL = "VTI"
@@ -231,19 +237,26 @@ def load_targets(
     if session.scalar(select(CompanyMaterials.cik).limit(1)) is None:
         raise ValueError("会社の材料（company_materials）がありません（先に materials を実行してください）")
     # 端末もこのファイルを読むので、財務の一式を組む側は使うときにだけ読む
-    from src.market.candidate_companies import multibagger_companies, rotation_companies
+    from src.market.candidate_companies import (
+        multibagger_companies,
+        multibagger_order,
+        rotation_companies,
+        rotation_order,
+    )
 
-    rotation = tuple(
-        PriceCandidate(c.symbol, c.security_id, c.figures.revenue_growth)
-        for c in rotation_companies(session)
-        if c.figures.revenue_growth is not None
-    )
-    multibagger = tuple(
-        PriceCandidate(c.symbol, c.security_id, c.figures.share_change)
-        for c in multibagger_companies(session, as_of=as_of)
-        if c.figures.share_change is not None
-    )
+    rotation = rotation_order(rotation_companies(session))
+    multibagger = multibagger_order(multibagger_companies(session, as_of=as_of))
     return rotation, multibagger, _benchmark_id(session)
+
+
+def core_targets(session: Session) -> tuple[PriceCandidate, ...]:
+    """値段の高さ（設計 30 章）を出すために取る core の会社（候補の並びの上から `CORE_CAP` 社）。"""
+    from src.market.candidate_companies import core_companies
+
+    return tuple(
+        PriceCandidate(c.symbol, c.security_id, Fraction(c.figures.dividend_streak_years or 0))
+        for c in core_companies(session)[:CORE_CAP]
+    )
 
 
 def credits_used_on(session: Session, day_utc: date) -> int:
@@ -377,7 +390,9 @@ def _fetch_selected(
 
     fetched = 0
     for selection in selections:
-        for mode in sorted(modes[selection.symbol], key=_MODE_ORDER.index):
+        wanted = modes[selection.symbol]
+        outputsize = VALUATION_OUTPUTSIZE if "none" in wanted else run.outputsize
+        for mode in sorted(wanted, key=_MODE_ORDER.index):
             if _has_ok_call(session, run.id, selection.symbol, mode):
                 continue
 
@@ -389,7 +404,7 @@ def _fetch_selected(
 
             limiter.acquire()
             try:
-                bars = client.time_series(selection.symbol, adjust=mode)
+                bars = client.time_series(selection.symbol, adjust=mode, outputsize=outputsize)
             except TwelveDataAuthError as exc:
                 session.add(
                     _api_call(
@@ -544,6 +559,7 @@ def run_price_fetch(
             multibagger,
             benchmark_security_id=spy_id,
             sectors=sector_targets(session),
+            core=core_targets(session),
         )
         items = _apply_candidate_cap(items, max_candidates)
         # 選抜を保存する前に予算を計算し、収まらない候補は excluded_by_cap で間引く

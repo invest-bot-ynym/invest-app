@@ -1,11 +1,12 @@
-"""候補の一式（置き場③の形式 4）の形・検査・読み書き（作り直し② C 部 Task 5）。
+"""候補の一式（置き場③の形式 5）の形・検査・読み書き（作り直し② C 部 Task 5）。
 
 毎日の処理（Actions）が候補を判定し（`candidate_run`）、一式と一覧（`manifest.json`）を作って
 private の置き場③へ置く。置き場③に置く版は 1 つだけ。
 
 ⚠ 一式に入れるのは、銘柄・CIK・枠・状態・並べる値・条件ごとの結果・株価の位置（丸めた整数）と、
-市場の数字（丸めた整数。設計 28 章）だけ。
+市場の数字（丸めた整数。設計 28 章）と、値段の高さ（日の割合の整数。設計 30 章）だけ。
 終値・日足と、丸めていない比率は置かない（置くのは元の株価に戻せない値だけ、と決めている。行の欄は完全一致で確かめる）。
+PER も置かない（1 株利益は公開の数字なので、掛けると株価に戻る）。
 ⚠ ブラウザの中の Python も読むので、先頭の import は標準ライブラリと `src.analysis` だけ。
 判定側と SQLAlchemy は、使う関数の中で読む。
 """
@@ -46,13 +47,14 @@ from src.analysis.segments import Segment
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
 
-OVERLAY_FORMAT = 4
+OVERLAY_FORMAT = 5
 # 読める形式。前の形は、配った後、次の毎日の処理が作り直すまで置き場③と端末に残る（2 は株価の位置が無く、
-# 3 は市場の数字が無い）
-_READABLE_FORMATS = frozenset({2, 3, OVERLAY_FORMAT})
+# 3 は市場の数字が無く、4 は値段の高さが無い）
+_READABLE_FORMATS = frozenset({2, 3, 4, OVERLAY_FORMAT})
 MANIFEST_NAME = "manifest.json"
 GUIDES_NAME = "guides.json"
 MAX_OVERLAY_ROWS = 2000
+MAX_VALUATION_ROWS = 300
 # 解いた後の大きさの上限（圧縮爆弾を避ける）
 MAX_OVERLAY_BYTES = 8 * 1024 * 1024
 MAX_CIK = 9_999_999_999
@@ -107,10 +109,20 @@ class CandidateRow:
 
 
 @dataclass(frozen=True)
+class ValuationRow:
+    """値段の高さ。`share` は、この 3 年のうち PER が取引日より低かった日の割合（1 が 1%）。"""
+
+    symbol: str
+    cik: int
+    share: int
+
+
+@dataclass(frozen=True)
 class CandidateSet:
     trade_date: date
     rows: tuple[CandidateRow, ...]
     market: MarketFigures | None = None
+    valuation: tuple[ValuationRow, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -124,6 +136,7 @@ class Overlay:
     materials_version: str
     rows: tuple[CandidateRow, ...]
     market: MarketFigures | None = None
+    valuation: tuple[ValuationRow, ...] | None = None  # None は、値段の高さの無い前の形式
 
 
 @dataclass(frozen=True)
@@ -208,14 +221,18 @@ def _loads(raw: bytes, what: str) -> object:
 
 
 def _checked_object(body: object, keys: frozenset[str], what: str) -> dict[str, object]:
-    """形式の番号を先に見てから、欄の集合を確かめる。市場の数字の欄（`market`）は、一式の形式 4 だけが持つ。"""
+    """形式の番号を先に見てから、欄の集合を確かめる。
+
+    一式の `market`（市場の数字）は形式 4 から、`valuation`（値段の高さ）は形式 5 から。
+    """
     if not isinstance(body, dict):
         raise OverlayError(f"{what}が JSON のオブジェクトでない")
     found = body.get("format")
     if type(found) is not int or found not in _READABLE_FORMATS:
         raise OverlayFormatError(f"{what}の format が読める番号でない")
-    if keys is _BODY_KEYS and found == OVERLAY_FORMAT:
-        keys = keys | {"market"}
+    if keys is _BODY_KEYS:
+        added = (("market", 4), ("valuation", 5))
+        keys = keys | {key for key, since in added if found >= since}
     if set(body) != keys:
         raise OverlayError(f"{what}の欄が決めた形と違う")
     return body
@@ -342,6 +359,27 @@ def _market_body(market: MarketFigures | None) -> dict[str, object] | None:
     return {**asdict(market), "week_date": market.week_date.isoformat()}
 
 
+def _checked_valuation(raw: object) -> tuple[ValuationRow, ...]:
+    """`[[銘柄, CIK, 割合], …]`。銘柄の順で、同じ銘柄は 1 回だけ。"""
+    if not isinstance(raw, list) or len(raw) > MAX_VALUATION_ROWS:
+        raise OverlayError(f"valuation が {MAX_VALUATION_ROWS} 行までの配列でない")
+    rows = []
+    for item in raw:
+        if not isinstance(item, list) or len(item) != 3:
+            raise OverlayError("valuation の行が、銘柄・CIK・割合の 3 つでない")
+        rows.append(
+            ValuationRow(
+                _checked_text(item[0], _SYMBOL_RE, "symbol"),
+                _checked_int(item[1], 1, MAX_CIK, "cik"),
+                _checked_int(item[2], 0, 100, "share"),
+            )
+        )
+    symbols = [row.symbol for row in rows]
+    if symbols != sorted(set(symbols)):
+        raise OverlayError("valuation が銘柄の順でないか、同じ銘柄が 2 回ある")
+    return tuple(rows)
+
+
 def parse_overlay(data: bytes | bytearray | memoryview, *, today: date | None = None) -> Overlay:
     """一式を検査して読む。外れたら `OverlayError`。
 
@@ -366,8 +404,16 @@ def parse_overlay(data: bytes | bytearray | memoryview, *, today: date | None = 
     if len({(row.segment, row.symbol) for row in rows}) != len(rows):
         raise OverlayError("同じ枠の同じ銘柄が 2 回ある")
     market = _checked_market(body.get("market"), trade_date)
+    valuation = _checked_valuation(body["valuation"]) if "valuation" in body else None
     return Overlay(
-        base_data_id, trade_date, fetched_at, rules_version, materials_version, rows, market
+        base_data_id,
+        trade_date,
+        fetched_at,
+        rules_version,
+        materials_version,
+        rows,
+        market,
+        valuation,
     )
 
 
@@ -395,6 +441,10 @@ def build_overlay(candidates: CandidateSet, *, base_data_id: str, fetched_at: da
             for row in candidates.rows
         ],
         "market": _market_body(candidates.market),
+        "valuation": [
+            [row.symbol, row.cik, row.share]
+            for row in sorted(candidates.valuation, key=lambda row: row.symbol)
+        ],
     }
     data = gzip.compress(_canonical(body), compresslevel=9, mtime=0)
     # 作った本体が、読む側の検査を通ることを確かめる（取った日より後の取引日は無い）
@@ -522,7 +572,7 @@ def run_candidates(
         return 1
     _carry_guides(previous_dir, out_dir)
     print(
-        f"候補の一式 {manifest.rows} 行（基準の取引日 {manifest.trade_date}・"
-        f"base_data_id {base_data_id}）を {out_dir} に書きました"
+        f"候補の一式 {manifest.rows} 行・値段の高さ {len(candidates.valuation)} 社"
+        f"（基準の取引日 {manifest.trade_date}・base_data_id {base_data_id}）を {out_dir} に書きました"
     )
     return 0

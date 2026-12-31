@@ -13,7 +13,7 @@ from typing import Any
 
 from src.analysis.segments import Segment
 
-POINTS_VERSION = 4
+POINTS_VERSION = 5
 
 
 class Condition(StrEnum):
@@ -23,6 +23,7 @@ class Condition(StrEnum):
     PRICE_DROP = "price_drop"  # 直近 252 取引日の高値から 20% 以上下げている
     EARNINGS = "earnings"  # 今の決算期について、まだ聞いていない
     MEMO = "memo"  # 本文に入れる資料メモがある
+    VALUATION = "valuation"  # 値段の高さの値がある（毎日調べる会社だけ）
 
 
 @dataclass(frozen=True)
@@ -119,6 +120,15 @@ POINTS: tuple[PointSpec, ...] = (
         "続いている",
         ("fy_roe", "fy_cash_backing", "fy_cash_margin", "fy_debt_to_equity"),
         _CORE,
+    ),
+    PointSpec(
+        "valuation",
+        "値段の高さ",
+        "PER は、この会社の過去 3 年と比べて高い側に寄っていないか",
+        "高い側に寄っていない",
+        ("valuation", "fy_eps"),
+        _CORE,
+        Condition.VALUATION,
     ),
     PointSpec(
         "dividend_cut",

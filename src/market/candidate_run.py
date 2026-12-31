@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Container, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
 from fractions import Fraction
@@ -32,15 +32,24 @@ from src.analysis.segments import Segment
 from src.market import us_market_calendar
 from src.market.candidate_companies import (
     CandidateCompany,
+    core_companies,
     multibagger_companies,
+    multibagger_order,
     rotation_companies,
+    rotation_order,
 )
-from src.market.candidate_overlay import PRICE_CHECK, CandidateRow, CandidateSet
+from src.market.candidate_overlay import (
+    PRICE_CHECK,
+    CandidateRow,
+    CandidateSet,
+    ValuationRow,
+)
 from src.market.market_run import market_figures
-from src.market.price_selection import BENCHMARK_SYMBOL
+from src.market.price_selection import BENCHMARK_SYMBOL, CORE_CAP, select_price_targets
 from src.market.price_windows import price_materials
 from src.market.shares_outstanding import SharesAvailable, shares_outstanding_at
 from src.market.signal_inputs import SeriesBars, load_bars
+from src.market.valuation_run import valuation_share
 from src.storage.models import (
     PriceBar,
     PriceFetchRun,
@@ -132,24 +141,55 @@ def _sic2(session: Session, companies: Sequence[CandidateCompany]) -> dict[str, 
     return result
 
 
+def _judged_targets(
+    rotation: Sequence[CandidateCompany], multibagger: Sequence[CandidateCompany]
+) -> set[tuple[str, str]]:
+    """乗換と育成の候補として取る系列（銘柄, 調整方式）。取るときと同じ選び方で出し直す。"""
+    items = select_price_targets(
+        rotation_order(rotation), multibagger_order(multibagger), benchmark_security_id=0
+    )
+    return {(item.symbol, mode) for item in items if item.status == "selected" for mode in item.modes}
+
+
+def _valuation(
+    session: Session, run: PriceFetchRun, fetched: Container[tuple[str, str]], day: date
+) -> tuple[ValuationRow, ...]:
+    """core の上の会社の、値段の高さ（設計 30 章）。出せない会社の行は入れない。"""
+    rows = []
+    for company in core_companies(session)[:CORE_CAP]:
+        if (company.symbol, "none") not in fetched:
+            continue
+        bars = load_bars(session, run.id, company.security_id)
+        share = valuation_share(session, cik=company.cik, bars=bars, day=day, as_of=run.started_at)
+        if share is not None:
+            rows.append(ValuationRow(company.symbol, company.cik, share))
+    return tuple(rows)
+
+
 def judge_candidates(session: Session) -> CandidateSet:
-    """この run で株価を取った銘柄を、枠ごとに判定する。見送り（rejected）の行は入れない。市場の数字も添える。
+    """この run で株価を取った銘柄を、枠ごとに判定する。見送り（rejected）の行は入れない。
+
+    市場の数字と、core の値段の高さも添える。
 
     最新の価格 run が完了していない・指数の足が無いと ValueError。
     """
     run = _latest_run(session)
     day, index_bars = _index(session, run.id)
 
-    targets = {(symbol, mode) for symbol, mode in json.loads(run.targets_json)}
-    rotation = [c for c in rotation_companies(session) if (c.symbol, "splits") in targets]
-    multibagger = [
-        c
-        for c in multibagger_companies(session, as_of=run.started_at)
-        if (c.symbol, "none") in targets
-    ]
+    fetched = {(symbol, mode) for symbol, mode in json.loads(run.targets_json)}
+    rotation_all = rotation_companies(session)
+    multibagger_all = multibagger_companies(session, as_of=run.started_at)
+    # 値段の高さのためだけに取った core の会社を、乗換・育成の候補に入れない（枠の上限で外れた会社が混ざる）
+    targets = fetched & _judged_targets(rotation_all, multibagger_all)
+    rotation = [c for c in rotation_all if (c.symbol, "splits") in targets]
+    multibagger = [c for c in multibagger_all if (c.symbol, "none") in targets]
 
     companies = {c.symbol: c for c in (*rotation, *multibagger)}
-    bars = {s: load_bars(session, run.id, c.security_id) for s, c in companies.items()}
+    # 長く取った銘柄も、判定には新しい `outputsize` 本だけを使う（古い足で、飛びの見分けの結果が変わらないように）
+    bars = {
+        s: load_bars(session, run.id, c.security_id, last=run.outputsize)
+        for s, c in companies.items()
+    }
     materials = {s: price_materials(bars[s], day, index_bars) for s in companies}
     sic2 = _sic2(session, tuple(companies.values()))
     excess = {s: m.excess for s, m in materials.items()}
@@ -205,4 +245,5 @@ def judge_candidates(session: Session) -> CandidateSet:
         trade_date=day,
         rows=tuple(rows),
         market=market_figures(session, run.id, day, index_bars, bars.values()),
+        valuation=_valuation(session, run, fetched, day),
     )

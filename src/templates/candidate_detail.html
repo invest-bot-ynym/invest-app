@@ -87,6 +87,7 @@
   {% endfor %}
   {% if view.basis_text %}<p class="part__more">{{ view.basis_text }}</p>{% endif %}
   {% with power = view.financial_trends.earning %}{% if power %}{% include "partials/earning_power.html" %}{% endif %}{% endwith %}
+  {% with valuation = view.financial_trends.valuation %}{% if valuation %}{% include "partials/valuation.html" %}{% endif %}{% endwith %}
   {% with trends = view.financial_trends %}{% include "partials/financial_trends.html" %}{% endwith %}
   {% include "_data_source.html" %}
 </section>

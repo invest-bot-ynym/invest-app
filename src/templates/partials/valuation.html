@@ -1,0 +1,8 @@
+{# 値段の高さ（src/view/valuation.py の ValuationView）。設計 30 章。文は Python が決める #}
+<div data-section="valuation">
+<p class="part__name">値段の高さ<small>参考</small></p>
+<p class="part__line">{{ valuation.line }}</p>
+{% for text in valuation.notes %}
+<p class="part__more">{{ text }}</p>
+{% endfor %}
+</div>

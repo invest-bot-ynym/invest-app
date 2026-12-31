@@ -24,7 +24,7 @@ class CompanyYears:
     earning: EarningPower
 
 
-class _OneRead:
+class OneRead:
     """同じ項目を 2 度読まない Provider（1 回の組み立ての間だけ使う。端末の中の読み込みは遅い）。"""
 
     def __init__(self, provider: DbFactsProvider) -> None:
@@ -39,7 +39,7 @@ class _OneRead:
 
 
 def load_company_years(session: Session, *, cik: int, as_of: datetime) -> CompanyYears:
-    provider = _OneRead(DbFactsProvider(session, cik=cik))
+    provider = OneRead(DbFactsProvider(session, cik=cik))
     fye_month = resolve_fye_month(session, cik=cik, as_of=as_of)
     sic = session.scalar(select(SecCompanyInfo.sic).where(SecCompanyInfo.cik == cik))
     return CompanyYears(

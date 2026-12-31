@@ -55,7 +55,10 @@ def nearest_on_or_before(day: date, days: Container[date]) -> date | None:
     return None
 
 
-def load_closes(session: Session, run_id: int, security_id: int, mode: str) -> dict[date, Fraction]:
+def load_closes(
+    session: Session, run_id: int, security_id: int, mode: str, *, last: int | None = None
+) -> dict[date, Fraction]:
+    """`last` を渡すと、保存した足のうち新しい `last` 本だけを読む。"""
     rows = session.execute(
         select(PriceBar.bar_date, PriceBar.close_micros)
         .where(
@@ -64,11 +67,12 @@ def load_closes(session: Session, run_id: int, security_id: int, mode: str) -> d
             PriceBar.adjustment_mode == mode,
             PriceBar.close_micros > 0,  # 0 を捨てる前の版が保存した足が残っていても、判定を止めない
         )
-        .order_by(PriceBar.bar_date)
-    )
+        .order_by(PriceBar.bar_date.desc())
+        .limit(last)
+    ).all()
     return {
         day: Fraction(micros, _MICROS)
-        for day, micros in rows
+        for day, micros in reversed(rows)
         if us_market_calendar.is_trading_day(day)
     }
 
@@ -104,9 +108,12 @@ def load_run(session: Session) -> PriceRun | None:
     return PriceRun(run_id, max(spy_days), spy_days, security_ids)
 
 
-def load_bars(session: Session, run_id: int, security_id: int) -> SeriesBars:
-    splits = load_closes(session, run_id, security_id, "splits")
-    raw = load_closes(session, run_id, security_id, "none")
+def load_bars(
+    session: Session, run_id: int, security_id: int, *, last: int | None = None
+) -> SeriesBars:
+    """`last` は、系列ごとに読む新しい足の本数（None なら全部）。古い足があると、飛びの見分けの結果が変わりうる。"""
+    splits = load_closes(session, run_id, security_id, "splits", last=last)
+    raw = load_closes(session, run_id, security_id, "none", last=last)
     # 値段の飛びを外してから、2 つの系列の比の飛び（片方の系列だけの誤り）を外す
     first = classify_bars(tuple(splits.items()))
     kept = [(day, close) for day, close in splits.items() if first[day] is BarState.GOOD]

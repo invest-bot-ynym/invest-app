@@ -147,6 +147,8 @@ class _State:
     overlay_trade_date: date | None = None
     overlay_rules: str = ""  # 使っている候補の一式の、候補の決まりの版
     market: MarketFigures | None = None  # 使っている候補の一式の、市場の数字
+    # 使っている候補の一式の、値段の高さ（（銘柄, CIK）→ 割合）。前の形式の一式では None
+    valuation: dict[tuple[str, int], int] | None = None
     core_state: str = "fresh"
     overlay_source: str = "none"
     overlay_error: str = ""
@@ -596,6 +598,11 @@ def _apply_overlay(data: bytes, version_json: str, source: str) -> str:
     _state.overlay_trade_date = overlay.trade_date
     _state.overlay_rules = overlay.rules_version
     _state.market = overlay.market
+    _state.valuation = (
+        None
+        if overlay.valuation is None
+        else {(row.symbol, row.cik): row.share for row in overlay.valuation}
+    )
     _state.overlay_source = source
     return json.dumps({"trade_date": overlay.trade_date.isoformat(), "rows": len(overlay.rows)})
 
@@ -636,6 +643,7 @@ def clear_overlay() -> None:
     _state.overlay_trade_date = None
     _state.overlay_rules = ""
     _state.market = None
+    _state.valuation = None
     _state.overlay_source = "none"
 
 
@@ -647,6 +655,17 @@ def current_market() -> tuple[date, MarketFigures] | None:
     if _state.overlay_trade_date is None or _state.market is None:
         return None
     return _state.overlay_trade_date, _state.market
+
+
+def current_valuation(symbol: str, cik: int | None) -> tuple[date, int | None] | None:
+    """使っている候補の一式の（取引日, 値段の高さの割合）。その会社の値が無ければ、割合が None。
+
+    値段の高さの入った一式が無ければ None（前の形式の一式・ブラウザの外）。
+    """
+    if _state.overlay_trade_date is None or _state.valuation is None:
+        return None
+    share = None if cik is None else _state.valuation.get((symbol, cik))
+    return _state.overlay_trade_date, share
 
 
 def has_overlay() -> bool:

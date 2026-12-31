@@ -385,6 +385,10 @@ def build_fake_public_data(out: Path) -> PublicData:
         return extract.build_public_data(market, out, now=FAKE_PUBLIC_BUILT_AT)
 
 
+# 値段の高さ（この 3 年のうち、PER が今より低かった日の割合）。SMPA は高い側、SMPB は低い側。値は架空
+FAKE_VALUATION = {"SMPA": 82, "SMPB": 34}
+
+
 def fake_overlay_files(base_data_id: str, *, trade_date: date = FAKE_OVERLAY_TRADE_DATE) -> dict[str, bytes]:
     """置き場③に置く架空の候補の一式 `{"manifest.json": …, "overlay-<16 桁>.json.gz": …}`。
 
@@ -405,7 +409,10 @@ def fake_overlay_files(base_data_id: str, *, trade_date: date = FAKE_OVERLAY_TRA
             for symbol, segment, state, rank_value, checks in _CANDIDATES
         ),
     )
-    candidates = replace(candidates, market=fake_market_figures(trade_date))
+    valuation = tuple(
+        candidate_overlay.ValuationRow(symbol, ciks[symbol], share) for symbol, share in FAKE_VALUATION.items()
+    )
+    candidates = replace(candidates, market=fake_market_figures(trade_date), valuation=valuation)
     body = candidate_overlay.build_overlay(candidates, base_data_id=base_data_id, fetched_at=FAKE_OVERLAY_FETCHED_AT)
     digest = hashlib.sha256(body).hexdigest()
     manifest = candidate_overlay.OverlayManifest(

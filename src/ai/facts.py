@@ -575,6 +575,14 @@ def _fcf_yield_fact(value: Decimal | None, day: date | None) -> Fact:
     return Fact("fcf_yield", "FCF 利回り（直近 4 四半期の FCF ÷ 時価総額）", text, _ymd(day))
 
 
+def valuation_facts(found: tuple[date, int | None] | None) -> list[Fact]:
+    """値段の高さ（設計 30 章）。`found` は候補の一式の（取引日, 割合）。値が無ければ、事実も論点も出さない。"""
+    if found is None or found[1] is None:
+        return []
+    name = "この 3 年のうち、PER（株価 ÷ 通年の 1 株利益）が基準の日より低かった日の割合（自社の過去との比べ）"
+    return [Fact("valuation", name, f"{found[1]}%", _ymd(found[0]))]
+
+
 # ---- 入口 ----
 
 
@@ -599,10 +607,12 @@ def collect_holding_facts(
     *,
     now: datetime,
     memos: Sequence[MemoText] = (),
+    valuation: tuple[date, int | None] | None = None,
 ) -> HoldingFacts:
     """持っている個別株 1 つの事実と、立てる論点の条件。ETF は `ValueError`。`now` は naive UTC。
 
     `memos` は本文に入れる資料メモ（新しい順。自分の売買の値が無いことは呼ぶ側で確かめてある）。
+    `valuation` は候補の一式の値段の高さ（`market_entry.current_valuation`）。
     """
     if is_etf(session, instrument):
         raise ValueError("ETF に個別企業の論点は当てない")
@@ -623,7 +633,8 @@ def collect_holding_facts(
         _fcf_yield(session, security) if segment is Segment.MULTIBAGGER else (None, None)
     )
 
-    conditions = set()
+    price_level = valuation_facts(valuation)
+    conditions = {Condition.VALUATION} if price_level else set()
     filings_since = []
     period_end = materials.company.basis_period_end
     if dividend_cut:
@@ -656,6 +667,7 @@ def collect_holding_facts(
             materials,
             price_verdicts(materials.price, fcf_yield),
         ),
+        *price_level,
         *financial_facts(session, materials, now),
     ]
     if segment is Segment.MULTIBAGGER:
@@ -733,10 +745,12 @@ def collect_candidate_facts(
     *,
     now: datetime,
     memos: Sequence[MemoText] = (),
+    valuation: tuple[date, int | None] | None = None,
 ) -> HoldingFacts:
     """登録してある候補（持っていない個別株）1 つの事実。ETF は `ValueError`。`now` は naive UTC。
 
     合図の状態・仮説・「新しい決算」と「株価の下げ」の論点は入れない（持っている銘柄を見張るためのもの）。
+    `valuation` は `collect_holding_facts` と同じ。
     """
     if is_etf(session, instrument):
         raise ValueError("ETF に個別企業の論点は当てない")
@@ -747,6 +761,7 @@ def collect_candidate_facts(
         session, instrument.ticker, today=today, risk_days=load_settings(session).earnings_risk_days
     )
     item = segment_item(found, segment)
+    price_level = valuation_facts(valuation)
     caution = SEGMENT_CAUTION[segment]
     notes = period_notes(materials)
     return HoldingFacts(
@@ -754,11 +769,12 @@ def collect_candidate_facts(
         name=public_name(session, instrument),
         basis_date=set_trade_date(session) or today,
         segment=segment,
-        conditions=frozenset(),
+        conditions=frozenset({Condition.VALUATION} if price_level else ()),
         facts=(
             *_ranked_fact(item),
             *company_facts(materials),
             *condition_facts(item, segment, materials, {}),
+            *price_level,
             *financial_facts(session, materials, now),
         ),
         # 枠の断りが「条件の値は仮」を言っているときは、同じことを 2 度書かない
