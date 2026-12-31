@@ -71,6 +71,7 @@ async function unlockWithPasskey({ atStart = false } = {}) {
   passphrase = null;
   pendingRegister = null;
   pendingPrf = prf;
+  pendingWrapped = null;
   setUnlockBusy(true);
   if (workerState === "ready") {
     setProgress("解錠しています");
@@ -420,6 +421,11 @@ if (TEST) {
     // 殻の変数に秘密が残っていないか（合言葉は P1 の例外として持つので数えない）
     heldSecrets: () => ({ register: pendingRegister !== null, prf: pendingPrf !== null }),
     lastWrite: () => lastWrite,
+    // 再読み込み（37-resume.js）: 用意が済んだか・次の再読み込みで預けない（Service Worker が止まったのと同じ）
+    reloadReady: () => reloadPass !== null && swRegistration !== null,
+    skipHandoff() {
+      reloadPass = null;
+    },
     snapshotStatus: () => lastSnapshot,
     // いまの Worker に渡したスナップショットの方針（{identifier, buildSeq, healthPaths, restore, make, disabled}）
     snapshotInfo: () => currentSnapshot,
@@ -551,6 +557,7 @@ async function setupOffline() {
   // install が終わって有効になるまで ready は返らない。その後に、全ファイルの保存がそろったかを聞く
   // （そろっていない・別の版の返事のときは、終わってから聞き直す）
   const ready = await navigator.serviceWorker.ready;
+  swRegistration = ready; // 再読み込みのときに預ける相手（37-resume.js）
   for (let attempt = 0; attempt < STATUS_POLL_MAX; attempt += 1) {
     const status = await askStatus(ready);
     if (status && status.type === "status" && status.buildId === BUILD_ID && status.offlineReady) {
@@ -606,6 +613,7 @@ function renderDeviceError(error) {
 }
 
 async function startPersonal(steal = false) {
+  const taking = steal ? null : takeHandoff(); // 再読み込みの前の画面が預けたもの（37-resume.js）
   let gen = null;
   try {
     gen = await acquireActive(steal);
@@ -631,6 +639,12 @@ async function startPersonal(steal = false) {
     // 読めないのを「未登録」と見なすと、登録の画面へ進んでしまう。止めて原因を示す
     console.error("端末の記録を読めません", error);
     renderDeviceError(error);
+    return;
+  }
+  const handed = deviceInfo.registered ? await taking : null;
+  if (closed) return; // 待つ間に、別のタブに移った
+  if (handed) {
+    resumeWith(handed);
     return;
   }
   renderUnlock();

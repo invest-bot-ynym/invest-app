@@ -95,7 +95,8 @@ let ignoreSteal = false; // 試験の入口: 取り上げられても Worker を
 let deviceInfo = null; // {registered, repo, confirmed: {seq, saved_at} | null, passkey: {credentialId} | null, unsure}
 let registerMode = false; // 解錠の画面を登録の形で出す（初めての端末・登録し直し）
 let pendingRegister = null; // 準備の前に送られた登録の {repo, token, repo3, token3}（Worker に送ったらすぐ空にする）
-let pendingPrf = null; // 準備の前に取ったパスキーの PRF の出力（同じ）
+let pendingPrf = null; // 準備の前に取ったパスキーの PRF の出力（同じ）。再読み込みから戻るときは、使い捨ての乱数
+let pendingWrapped = null; // 再読み込みから戻るときの、包んだ鍵（37-resume.js。同じ）
 let needUnlockScreen = false; // 合言葉を持たずに Worker を作り直した（準備ができたら解錠の画面を出す）
 let saveState = null; // Worker が最後に知らせた保存の状態 {kind, saved_at}
 let priceState = null; // Worker が最後に知らせた株価の状態 {kind, last}（P3）
@@ -250,6 +251,15 @@ function setSaveStatus(status) {
   saveState = status;
   showLine(saveEl, status ? saveStatusText(status) : "", { quiet: status?.kind === "saved" });
   saveEl.dataset.kind = status ? status.kind : "";
+  fillSaveSlot();
+}
+
+// 保存の状態を、「保存と端末」の中にも出す（画面を描いた後に状態が届くこともあるので、届くたびに埋める）
+function fillSaveSlot() {
+  const slot = document.querySelector('main [data-section="storage_save"]');
+  if (!slot) return;
+  slot.textContent = saveState ? saveStatusText(saveState) : "";
+  slot.hidden = !saveState;
 }
 
 // 株価の状態の 1 行（ok は何も出さない）。last は前回の取引日（YYYY-MM-DD）か null
@@ -496,6 +506,7 @@ function replaceScreen(html, { keepHero = false } = {}) {
   for (const child of [...document.body.children]) if (child !== overlay) child.remove();
   document.body.prepend(fragment);
   fillPriceSlot();
+  fillSaveSlot();
   window.scrollTo(0, 0);
   sceneShown({ kept: kept !== null });
 }

@@ -279,17 +279,18 @@ function onWorkerDown(reason) {
   setNotice("アプリが止まりました", [{ label: "アプリを再起動", onClick: () => restartWorker() }]);
 }
 
-// 新しい Worker で起動し直す。合言葉を持っていれば、準備ができたら自動で解錠する
-// （パスキーで開いた・登録の途中などで合言葉を持たないときは、準備ができたら解錠の画面を出す）
+// 新しい Worker で起動し直す。合言葉か、まだ送っていない指紋の確認か、再読み込みの用意（37-resume.js）を持っていれば、
+// 準備ができたら自動で解錠する（どれも無ければ、解錠の画面を出す。もう出ていれば、打った文字を残してそのままにする）
 function restartWorker(note = null) {
   if (closed) return;
-  const wasUnlocked = workerState === "unlocked";
   stopWorker();
   workerState = "booting";
   restartNote = note;
-  pendingUnlock = passphrase !== null;
-  needUnlockScreen = passphrase === null && wasUnlocked;
-  if (passphrase === null) clearNotice();
+  if (passphrase === null && pendingPrf === null) reuseReload();
+  pendingUnlock = passphrase !== null || pendingPrf !== null;
+  needUnlockScreen =
+    !pendingUnlock && ownerGen !== null && deviceInfo !== null && !document.querySelector("[data-shell-unlock]");
+  if (!pendingUnlock) clearNotice();
   else setNotice("再起動しています。しばらくお待ちください");
   startWorker();
 }
@@ -306,8 +307,10 @@ function sendUnlock() {
   if (pendingPrf) {
     message.prf = pendingPrf;
     message.passphrase = null;
+    message.wrapped = pendingWrapped;
     transfer.push(pendingPrf);
     pendingPrf = null;
+    pendingWrapped = null;
   }
   post(message, transfer);
 }
@@ -361,6 +364,8 @@ function becomeClosed() {
   passphrase = null;
   pendingRegister = null;
   pendingPrf = null;
+  pendingWrapped = null;
+  forgetReload();
   stopWorker();
   workerState = "booting";
   clearNotice();
@@ -376,7 +381,7 @@ function onWorkerMessage(source, message) {
       if (!(message.stage in STAGE_LABELS)) break; // 解錠の途中の段（vault-open・prices-open）は、区画だけで見せる
       // 準備の前に合言葉を送ってあれば、段が進んでも「準備ができたら解錠します」を消さない（起動の遅い端末で上書きされていた）
       const stage = STAGE_LABELS[message.stage];
-      setProgress(pendingUnlock ? `${stage}。準備ができたら解錠します` : stage);
+      setProgress(pendingUnlock && !resuming ? `${stage}。準備ができたら解錠します` : stage);
       break;
     }
     case "ready":
@@ -391,7 +396,7 @@ function onWorkerMessage(source, message) {
       unlockStage("ready");
       setProgress("準備ができました");
       if (pendingUnlock && ownerGen !== null) {
-        setProgress("解錠しています");
+        setProgress(resuming ? "画面を開いています" : "解錠しています");
         sendUnlock();
       } else if (needUnlockScreen) {
         needUnlockScreen = false;
@@ -413,11 +418,13 @@ function onWorkerMessage(source, message) {
         queuedNote = null;
         if (note) setNotice(note);
         else clearNotice();
-        const opened = navigate(routeFromHash(), { first: true, note });
+        const opened = navigate(routeFromHash(), { first: true, note, top: resuming ? resumeTop : 0 });
+        resuming = false;
         readDeviceInfo()
           .then(async (info) => {
             deviceInfo = info;
             await opened; // 画面を出すと知らせが消えるので、出た後にする
+            await prepareReload();
             await offerPasskey();
           })
           .catch(() => {});
@@ -596,8 +603,18 @@ function onUnlockFailed(reason) {
   pendingUnlock = false;
   pendingRegister = null;
   pendingPrf = null;
-  const text = UNLOCK_FAILED_TEXT[reason] ?? "解錠できませんでした";
+  pendingWrapped = null;
+  resuming = false;
+  if (workerState !== "unlocked") forgetReload(); // 解錠の画面を出した後は、再読み込みでも開かない
   restartNote = null;
+  if (reason === "resume") {
+    // 再読み込みの前の状態では開けなかった。何も言わず、ふつうに開いたときと同じ画面にする
+    renderUnlock();
+    setProgress("準備ができました");
+    unlockWithPasskey({ atStart: true });
+    return;
+  }
+  const text = UNLOCK_FAILED_TEXT[reason] ?? "解錠できませんでした";
   if (reason === "version") setNotice(text, [{ label: "再読み込み", onClick: () => location.reload() }]);
   if (workerState === "unlocked") {
     // 開いた後の登録し直しの失敗。画面は登録の形のまま

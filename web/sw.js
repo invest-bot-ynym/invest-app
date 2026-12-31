@@ -9,7 +9,10 @@
 // - activate: `app-` で始まるほかの版のキャッシュを消す
 // - fetch: 同じオリジンの GET で FILES にあるパスだけキャッシュから返す。無ければネットワークへ
 // - message `{type: "status"}`: 自分の版のキャッシュに FILES が全部そろっているかを返す
-// ⚠ 秘密は扱わない。データから組み立てたコードを動かさない（取るのは FILES のファイルだけ）。
+// - message `{type: "handoff-put"}`・`{type: "handoff-take"}`: 再読み込みの間だけ、包んだ鍵をメモリに預かる
+//   （web/shell/37-resume.js）
+// ⚠ そのまま使える秘密は扱わない。預かる鍵は包んであり、開く乱数はここには来ない。預かったものはどこにも書かない。
+// ⚠ データから組み立てたコードを動かさない（取るのは FILES のファイルだけ）。
 "use strict";
 
 const BUILD_ID = "__BUILD_ID__";
@@ -129,8 +132,49 @@ async function offlineReady() {
   return Object.keys(FILES).every((key) => stored.has(urlForKey(key)));
 }
 
+// 再読み込みの間だけ預かる {id, wrapped, top, done}。1 回渡すか、時間が過ぎたら捨てる
+const HANDOFF_MS = 60_000;
+let handoff = null;
+
+function dropHandoff() {
+  handoff?.done();
+  handoff = null;
+}
+
+function putHandoff({ id, wrapped, top }) {
+  dropHandoff();
+  // 渡すまで Service Worker を止めさせない（止まるとメモリが消える）
+  return new Promise((resolve) => {
+    const timer = setTimeout(dropHandoff, HANDOFF_MS);
+    handoff = {
+      id,
+      wrapped,
+      top,
+      done: () => {
+        clearTimeout(timer);
+        resolve();
+      },
+    };
+  });
+}
+
+function takeHandoff(id) {
+  if (!handoff || handoff.id !== id) return { wrapped: null };
+  const { wrapped, top } = handoff;
+  dropHandoff();
+  return { wrapped, top };
+}
+
 self.addEventListener("message", (event) => {
   const data = event.data;
+  if (data?.type === "handoff-put") {
+    event.waitUntil(putHandoff(data));
+    return;
+  }
+  if (data?.type === "handoff-take") {
+    event.ports[0]?.postMessage(takeHandoff(data.id));
+    return;
+  }
   if (!data || data.type !== "status") return;
   const target = (event.ports && event.ports[0]) || event.source;
   if (!target) return;

@@ -225,6 +225,15 @@ async function passkeyWrap(message) {
   post({ type: "op-result", id: message.id, ok: true });
 }
 
+// 再読み込みで使う包んだ鍵を作って殻へ返す。端末の記録には書かない（設計 5-1「再読み込み」）
+function reloadWrap(message) {
+  if (!["unlocked", "offline", "unsure", "token"].includes(state)) {
+    post({ type: "op-result", id: message.id, ok: false });
+    return;
+  }
+  post({ type: "op-result", id: message.id, ok: true, wrapped: py2.wrapRoot(message.secret) });
+}
+
 async function passkeyRemove(message) {
   try {
     await ownerTx((record) => ({ record: { ...record, passkey: null } }), "passkey-remove");
@@ -448,6 +457,9 @@ self.onmessage = (event) => {
       break;
     case "passkey-wrap":
       enqueue(() => passkeyWrap(message));
+      break;
+    case "reload-wrap":
+      enqueue(() => reloadWrap(message));
       break;
     case "passkey-remove":
       enqueue(() => passkeyRemove(message));

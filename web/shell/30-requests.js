@@ -403,6 +403,7 @@ function submitUnlock(form) {
     pendingRegister = null;
   }
   pendingPrf = null;
+  pendingWrapped = null;
   passphrase = value;
   // 開いた後の登録し直し（トークンの登録し直し）は、準備ができた Worker にそのまま送る
   if (workerState === "ready" || (form.dataset.mode === "register" && workerState === "unlocked")) {
@@ -547,7 +548,7 @@ async function renderShellPage(path, messages = [], { move = false, top = 0 } = 
       ${notes}
       <section class="part" data-section="storage_status">${partTitle("保存")}
         ${factRows([["最後の保存", savedAt(deviceInfo.confirmed), "storage_confirmed"]])}
-        ${saveState ? `<p class="part__more" data-section="storage_save">${esc(saveStatusText(saveState))}</p>` : ""}
+        <p class="part__more" data-section="storage_save"></p>
         ${unsure ? `<p class="wrong" data-section="storage_unsure"><span aria-hidden="true">?</span><span>確かめ中の書き込み: ${esc(unsure.label)}</span></p>` : ""}
       </section>
       <section class="part" data-section="storage_backup">${partTitle("控え")}

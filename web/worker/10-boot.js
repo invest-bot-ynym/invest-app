@@ -3,7 +3,8 @@
 // blob: の Worker の基準の URL は blob: なので、ファイルの場所は `boot` で絶対の URL を受け取る。
 //
 // 殻 → Worker: {type: "boot", base, test?, snapshot?} /
-//   {type: "unlock", ownerGen, passphrase?, prf?, register?: {repo, token, repo3, token3}} / {type: "confirm-open"} /
+//   {type: "unlock", ownerGen, passphrase?, prf?, wrapped?, register?: {repo, token, repo3, token3}} / {type: "confirm-open"} /
+//   {type: "reload-wrap", id, secret}（再読み込みで使う包んだ鍵を作る。結果は op-result {ok, wrapped}。殻の 37-resume.js）/
 //   {type: "new-passphrase", passphrase} / {type: "request", id, method, target, headers, body} /
 //   {type: "accept-latest" | "resend-confirmed" | "export-confirmed" | "passkey-remove", id} /
 //   {type: "passkey-wrap", id, prf, credentialId} / {type: "reopen"} / {type: "diag-request"} /

@@ -41,8 +41,10 @@ const sceneBack = () => sceneHandle()?.lights(true);
 /** 画面を差し込んだ後に replaceScreen が呼ぶ。タブの色を <body> に写し、場面と図を載せる */
 function sceneShown({ kept = false } = {}) {
   const tone = document.querySelector("main[data-tone]")?.dataset.tone;
-  if (TONES.has(tone)) document.body.dataset.tone = tone;
-  else delete document.body.dataset.tone;
+  if (TONES.has(tone)) {
+    document.body.dataset.tone = tone;
+    if (workerState === "unlocked") rememberTone(tone); // 再読み込みを待つ間の絵（37-resume.js）
+  } else delete document.body.dataset.tone;
   markScrolled();
   mountChart();
   if (kept) return;

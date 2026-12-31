@@ -12,15 +12,17 @@ function openTokens(sealed, slot) {
   }
 }
 
-async function unlockRegistered({ passphrase = null, prf = null }) {
+// wrapped: 再読み込みから戻るとき、端末の記録の代わりに使う包んだ鍵（prf はそのときの使い捨ての乱数）
+async function unlockRegistered({ passphrase = null, prf = null, wrapped = null }) {
   const record = await readRecord();
   if (!record || !record.repo || !record.tokens_sealed) {
     post({ type: "unlock-failed", reason: "not-registered" });
     return;
   }
   if (prf) {
-    if (!record.passkey || !py2.deriveFromPrf(prf, record.passkey.wrapped_root)) {
-      post({ type: "unlock-failed", reason: "passkey" });
+    const sealed = wrapped ?? record.passkey?.wrapped_root;
+    if (!sealed || !py2.deriveFromPrf(prf, sealed)) {
+      post({ type: "unlock-failed", reason: wrapped ? "resume" : "passkey" });
       return;
     }
   } else if (!py2.derive(passphrase, record.salt, record.kdf)) {
@@ -30,7 +32,7 @@ async function unlockRegistered({ passphrase = null, prf = null }) {
   const tokens = openTokens(record.tokens_sealed, "current");
   if (!tokens) {
     // 合言葉が違うか、PC の道具で合言葉を変えた後に新しい合言葉を打った（Review Focus 5）
-    post({ type: "unlock-failed", reason: prf ? "passkey" : "token-unopenable" });
+    post({ type: "unlock-failed", reason: wrapped ? "resume" : prf ? "passkey" : "token-unopenable" });
     return;
   }
   session = {
@@ -231,7 +233,7 @@ async function onUnlock(message) {
   pendingRekey = null;
   try {
     if (message.register) await registerDevice(String(message.passphrase ?? ""), message.register);
-    else if (message.prf) await unlockRegistered({ prf: message.prf });
+    else if (message.prf) await unlockRegistered({ prf: message.prf, wrapped: message.wrapped ?? null });
     else await unlockRegistered({ passphrase: String(message.passphrase ?? "") });
   } catch (error) {
     if (error instanceof TakenOver) {
