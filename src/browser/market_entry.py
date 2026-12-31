@@ -5,7 +5,8 @@
 （銘柄の詳細の前）→ `pick_overlay` → `apply_overlay`（契機のたび）の順に呼び、画面の知らせの材料を `data_status` で
 受け取る。引数と戻り値は bytes・str・JSON の文字列だけ（`worker_entry` と同じ）。状態（今の `data_id`・読み込んだ
 facts の分割・取得の状態・合図の説明の数字）はこのモジュールの中に持つ。
-合図の説明の数字（置き場③の `guides.json`）は `set_guides` で受け、端末には保存しない。
+合図の説明の数字（置き場③の `guides.json`）は `set_guides`、答え合わせの集計（`followup-summary.json`）は
+`set_followup` で受け、端末には保存しない。
 
 - `check_core`: 置く前の検査だけ（何も書かない）。`place_core` が先頭で通す。
 - 公開データは「許可リスト」の表と列だけ。許可リストの写しをここに持つ（配るアプリは `tools/` を持たない）。
@@ -38,8 +39,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.analysis.candidates import CANDIDATES_VERSION
+from src.analysis.followup import Summary
 from src.analysis.market_figures import MarketFigures
 from src.market import candidate_overlay
+from src.market.candidate_followup import parse_summary
 from src.market.candidate_overlay import OverlayError, OverlayFormatError
 from src.market.guide_numbers import Guides, parse_guides
 from src.market.public_data import FACTS_PARTS, facts_file_name, facts_part
@@ -155,15 +158,17 @@ class _State:
 
 
 _state = _State()
-# 合図の説明の数字。core を置き直しても残すので `_State` の外に持つ
+# 合図の説明の数字と、答え合わせの集計。core を置き直しても残すので `_State` の外に持つ
 _guides: Guides | None = None
+_followup: Summary | None = None
 
 
 def reset() -> None:
     """このモジュールの状態を、何も置いていない状態に戻す（試験と、Worker の起動し直しの前）。"""
-    global _state, _guides
+    global _state, _guides, _followup
     _state = _State()
     _guides = None
+    _followup = None
 
 
 def current_data_id() -> str:
@@ -686,6 +691,21 @@ def set_guides(data: bytes) -> None:
 def current_guides() -> Guides | None:
     """持っている合図の説明の数字。読めていなければ（ブラウザの外では常に）`None`。"""
     return _guides
+
+
+# ---- 候補の答え合わせの集計 ----
+
+
+def set_followup(data: bytes) -> None:
+    """置き場③の `followup-summary.json` を検査して持つ。外れたら何も持たずに `OverlayError`。"""
+    global _followup
+    _followup = None
+    _followup = parse_summary(data)
+
+
+def current_followup() -> Summary | None:
+    """持っている答え合わせの集計。読めていなければ（ブラウザの外では常に）`None`。"""
+    return _followup
 
 
 # ---- 状態の知らせ ----

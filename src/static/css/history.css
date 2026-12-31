@@ -9,8 +9,29 @@
   margin-top: 16px;
 }
 
-.trade + .part__more {
+.trade + .part__more,
+.part__more + .trade,
+.trade + .open {
   margin-top: 22px;
+}
+
+/* 答え合わせ: 結果の 1 文と、その下の棒・日数の表の間 */
+.trade__head + .part__line,
+.trade__head + .part__more + .part__line,
+.trade .part__more + .pair,
+.trade .part__more + .facts {
+  margin-top: 10px;
+}
+
+/* 答え合わせの表: 件数が 3 桁になる・取れなかった件が付くと 1 行に入らないので、値を折り返す */
+[data-section="followup"] .facts dt {
+  flex: none;
+}
+
+[data-section="followup"] .facts dd {
+  white-space: normal;
+  text-wrap: balance;
+  word-break: auto-phrase;
 }
 
 /* 合図と見送りの振り返り:1 件ごとに空ける */

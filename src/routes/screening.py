@@ -56,6 +56,10 @@ def screening(
             risk_days=settings.earnings_risk_days,
             data_id=_data_id(),
         )
-        view = build_screening(found, risk_days=settings.earnings_risk_days)
+        from src.browser import market_entry
+
+        view = build_screening(
+            found, risk_days=settings.earnings_risk_days, followup=market_entry.current_followup()
+        )
 
     return templates.TemplateResponse(request=request, name="screening.html", context={"view": view})

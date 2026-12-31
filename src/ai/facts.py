@@ -35,7 +35,6 @@ from src.analysis.thesis_checks import ThesisNumbers, ThesisType, quarters_since
 from src.domain.labels import (
     CONDITION_LABEL,
     CONDITION_RULE,
-    PROVISIONAL_CAUTION,
     SEGMENT_CAUTION,
     SEGMENT_CONDITIONS,
     SIGNAL_KIND_LABEL,
@@ -85,7 +84,9 @@ from src.view.thesis_lines import break_lines, confirm_lines
 PRICE_DROP_THRESHOLD = Fraction(-20, 100)
 _MAX_FILINGS = 8
 _NOT_IN_SET = "候補の一式に入っていないので分からない"
-CONDITIONS_NOTE = "枠の条件の値は仮で、過去のデータでは確かめていない"
+CONDITIONS_NOTE = (
+    "枠の条件に合う会社の株価が指数に勝つとは、過去のデータで試しても確かめられていない"
+)
 
 _NO_EQUITY = "株主資本が 0 以下なので出せない"
 
@@ -794,8 +795,8 @@ def collect_candidate_facts(
             *price_level,
             *financial_facts(session, materials, now),
         ),
-        # 枠の断りが「条件の値は仮」を言っているときは、同じことを 2 度書かない
-        notes=notes if caution == PROVISIONAL_CAUTION else (CONDITIONS_NOTE, *notes),
+        # rotation の枠の断りは CONDITIONS_NOTE と同じことを言うので、2 度書かない
+        notes=notes if segment is Segment.ROTATION else (CONDITIONS_NOTE, *notes),
         basis_period_end=materials.company.basis_period_end,
         memos=tuple(memos),
         is_candidate=True,

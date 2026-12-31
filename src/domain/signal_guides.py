@@ -21,10 +21,19 @@ class SignalGuide:
 
 
 _THESIS_MISS = "型の値は仮のままです。見張るのは会社全体の数字で、選んだ事業の数字ではありません"
-# 試し T5。差がごくわずかなので、数字を並べず文で書く（停滞は試していない）
+# 試し T5。差がごくわずかなので、数字を並べず文で書く
 _BROKEN_RESULT = (
     "過去のデータの試しでは、当たった会社がその後に負けやすいとは確かめられていません。"
     "判定できた会社の多くが、1 年ほどの間に当たりました"
+)
+# 試し E5・E6（docs/research/2026-12-31-analysis-review.md の 3 節）
+_VTI_LAG_RESULT = (
+    "過去の株価の試しでは、この合図の後も市場全体に負け続けるとは確かめられていません。"
+    "今も上場している銘柄だけで試しました"
+)
+_STALLED_RESULT = (
+    "過去 2 年の決算の試しでは、売上が 15% 以上伸びていた会社の半分ほどが、1 年後に売上の線を下回りました。"
+    "珍しい合図ではありません"
 )
 _VERSION = "signals-1"
 _LINE_TRIAL = "T6"  # 損切りと利益を守る線は、同じ試し
@@ -65,6 +74,7 @@ GUIDES: Mapping[SignalKind, SignalGuide] = {
         miss="長く負けた後に伸びる銘柄もあります",
         tested=None,
         rules_version=_VERSION,
+        result=_VTI_LAG_RESULT,
     ),
     SignalKind.DIVIDEND_CUT: SignalGuide(
         reason="core は配当を受け取り続けるための枠で、減配はその前提が変わったことを示すため",
@@ -87,5 +97,6 @@ GUIDES: Mapping[SignalKind, SignalGuide] = {
         miss=_THESIS_MISS,
         tested=None,
         rules_version=_VERSION,
+        result=_STALLED_RESULT,
     ),
 }

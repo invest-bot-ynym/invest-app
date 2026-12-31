@@ -7,7 +7,7 @@
 """
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from fractions import Fraction
@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from src.analysis.market_figures import SECTOR_SYMBOLS
 from src.market.credit_limiter import CreditLimiter
 from src.market.price_selection import (
+    BENCHMARK_MODES,
     BENCHMARK_SYMBOL,
     CORE_CAP,
     PriceCandidate,
@@ -346,6 +347,55 @@ def _trim_to_budget(
     return tuple(items_list)
 
 
+def add_followups(
+    session: Session,
+    items: tuple[SelectionItem, ...],
+    due: Sequence[tuple[str, int]],
+    *,
+    budget: int,
+) -> tuple[SelectionItem, ...]:
+    """答え合わせの結果を出すためだけに取る銘柄（銘柄, CIK）を、最後に足す（設計 5 章。`EXTRA_SERIES` まで）。
+
+    候補を間引いた後の、残りの枠の中だけで足す（候補の一式の中身を変えない）。`benchmark` にするのは、
+    業種の ETF と同じ理由（新しい名前を足すと株価 DB の版が上がる）。候補の判定からは `candidate_run` が外す。
+    """
+    from src.market.candidate_followup import EXTRA_SERIES
+
+    selected = {item.symbol for item in items if item.status == "selected"}
+    left = min(
+        EXTRA_SERIES, budget - sum(len(item.modes) for item in items if item.status == "selected")
+    )
+    extras: dict[str, int] = {}
+    for symbol, cik in due:
+        if len(extras) >= left:
+            break
+        if symbol in selected or symbol in extras:
+            continue
+        security_id = session.scalar(
+            select(Security.id).where(Security.symbol == symbol, Security.cik == cik)
+        )
+        if security_id is not None:
+            extras[symbol] = security_id
+    # 枠で外れた候補の行が同じ銘柄にあれば、置き換える（1 つの run に、1 銘柄は 1 行だけ）
+    kept = [item for item in items if item.symbol not in extras]
+    last = max((item.rank for item in items), default=0)
+    return (
+        *kept,
+        *(
+            SelectionItem(
+                symbol=symbol,
+                security_id=security_id,
+                basis="benchmark",
+                rank=last + number,
+                status="selected",
+                reason="",
+                modes=BENCHMARK_MODES,
+            )
+            for number, (symbol, security_id) in enumerate(extras.items(), start=1)
+        ),
+    )
+
+
 def _has_ok_call(session: Session, run_id: int, symbol: str, mode: str) -> bool:
     return (
         session.execute(
@@ -509,9 +559,12 @@ def run_price_fetch(
     max_candidates: int | None = None,
     used_credits_today: Callable[[date], int] | None = None,
     daily_credit_limit: int = DAILY_CREDIT_LIMIT,
+    followup: Sequence[tuple[str, int]] = (),
 ) -> PriceFetchSummary:
     """`used_credits_today` を渡すと、当日の使用量の取得元を差し替えられる
     （既定は `credits_used_on`＝DB 集計。将来 Twelve Data 側の実使用量を渡すため）。
+
+    `followup` は、答え合わせの結果の日が来た（銘柄, CIK）。取る対象から外れているものだけを足して取る。
 
     `daily_credit_limit` は 1 日に使ってよいクレジットの上限（既定 800）。Actions は
     端末の分を空けるため小さい値（720）で動かす（P3 判断 21）。事前の予算も取得の途中の
@@ -582,6 +635,7 @@ def run_price_fetch(
         # （SPY だけで budget を超えるなら run を作らず InsufficientCreditsError）
         budget = daily_credit_limit - credits_fn(now().date()) - CREDIT_RESERVE
         items = _trim_to_budget(items, budget=budget)
+        items = add_followups(session, items, followup, budget=budget)
 
         run = create_price_run(
             session,

@@ -490,6 +490,46 @@ def fake_guides_files() -> dict[str, bytes]:
     return {candidate_overlay.GUIDES_NAME: guides_bytes(guides)}
 
 
+def fake_followup_files(trade_date: date, *, months: int = 7) -> dict[str, bytes]:
+    """置き場③に置く架空の答え合わせの集計 `{"followup-summary.json": …}`。`months` か月前から控えた形。数字はどれも架空。"""
+    _ensure_repo_on_path()
+    from src.analysis.candidates import CANDIDATES_VERSION
+    from src.analysis.followup import (
+        GROUPS,
+        HORIZONS,
+        Entry,
+        Move,
+        Rule,
+        Sale,
+        rules_of,
+        summarize,
+    )
+    from src.market.candidate_followup import SUMMARY_NAME, summary_bytes
+
+    entries = []
+    for number in range(months * 6):
+        day = trade_date - timedelta(days=30 * months - 5 * number)
+        age = (trade_date - day).days
+        pct = (number * 7) % 23 - 9
+        for segment, groups in GROUPS.items():
+            for group in groups:
+                moves = {
+                    days: Move(pct + days // 20, 2, pct + days // 20 > 0, pct + days // 20 > 2)
+                    for days in HORIZONS
+                    if age > days * 3 // 2
+                }
+                sales = {
+                    rule: Sale(pct, 1, pct > 0, pct > 1, 9 + number % 40)
+                    for rule in rules_of(segment)
+                    if age > (90 if rule is Rule.NOW else 180)
+                }
+                entries.append(
+                    Entry(segment, group, f"F{number}", 1, day, 1, CANDIDATES_VERSION, moves=moves, sales=sales)
+                )
+    summary = summarize(entries, rules_version=CANDIDATES_VERSION, trade_date=trade_date)
+    return {SUMMARY_NAME: summary_bytes(summary)}
+
+
 # 架空の株価で日足を持つ銘柄（id は `_SECURITIES` の並びの id。SPY は並びの最後）。
 # 並びは端末の取得の対象（`price_fetch.browser_targets`）と同じ（rotation → multibagger → core → SPY）。
 # 比べる ETF は、この後ろ（id は `_SECURITIES` の次）に `build_fake_prices` が足す

@@ -25,6 +25,7 @@ from src.analysis.candidates import (
     rotation_company_checks,
     rotation_price_checks,
 )
+from src.analysis.followup import BREAKOUT_BARS, Group, rotation_extras
 from src.analysis.industry import industry_strength
 from src.analysis.judgement import Check, Verdict, ratio
 from src.analysis.price_materials import market_cap, to_eval_basis
@@ -46,7 +47,7 @@ from src.market.candidate_overlay import (
 )
 from src.market.market_run import market_figures
 from src.market.price_selection import BENCHMARK_SYMBOL, CORE_CAP, select_price_targets
-from src.market.price_windows import price_materials
+from src.market.price_windows import price_materials, window
 from src.market.shares_outstanding import SharesAvailable, shares_outstanding_at
 from src.market.signal_inputs import SeriesBars, load_bars
 from src.market.valuation_run import valuation_share
@@ -151,6 +152,17 @@ def _judged_targets(
     return {(item.symbol, mode) for item in items if item.status == "selected" for mode in item.modes}
 
 
+def _benchmark_symbols(session: Session, run_id: int) -> frozenset[str]:
+    """比べる相手と、答え合わせのためだけに取った銘柄。"""
+    return frozenset(
+        session.scalars(
+            select(PriceSelection.symbol).where(
+                PriceSelection.price_run_id == run_id, PriceSelection.basis == "benchmark"
+            )
+        )
+    )
+
+
 def _valuation(
     session: Session, run: PriceFetchRun, fetched: Container[tuple[str, str]], day: date
 ) -> tuple[ValuationRow, ...]:
@@ -181,6 +193,9 @@ def judge_candidates(session: Session) -> CandidateSet:
     multibagger_all = multibagger_companies(session, as_of=run.started_at)
     # 値段の高さのためだけに取った core の会社を、乗換・育成の候補に入れない（枠の上限で外れた会社が混ざる）
     targets = fetched & _judged_targets(rotation_all, multibagger_all)
+    # 答え合わせの結果のためだけに取った会社も同じ（枠で外れた候補を、`price_fetch.add_followups` が足している）
+    not_judged = _benchmark_symbols(session, run.id)
+    targets = {(symbol, mode) for symbol, mode in targets if symbol not in not_judged}
     rotation = [c for c in rotation_all if (c.symbol, "splits") in targets]
     multibagger = [c for c in multibagger_all if (c.symbol, "none") in targets]
 
@@ -199,6 +214,7 @@ def judge_candidates(session: Session) -> CandidateSet:
         *((Segment.MULTIBAGGER, c) for c in multibagger),
     ]
     rows = []
+    extras: dict[str, frozenset[Group]] = {}
     for segment, company in judged:
         symbol = company.symbol
         usable = day in bars[symbol].splits
@@ -225,6 +241,11 @@ def judge_candidates(session: Session) -> CandidateSet:
         state = candidate_state(checks)
         if state is CandidateState.REJECTED:
             continue
+        if segment is Segment.ROTATION and state is CandidateState.QUALIFIED:
+            recent = window(bars[symbol], day, BREAKOUT_BARS)
+            extras[symbol] = rotation_extras(
+                [close for _, close in recent or ()], company.figures.revenue_growth
+            )
         rows.append(
             CandidateRow(
                 symbol=symbol,
@@ -246,4 +267,5 @@ def judge_candidates(session: Session) -> CandidateSet:
         rows=tuple(rows),
         market=market_figures(session, run.id, day, index_bars, bars.values()),
         valuation=_valuation(session, run, fetched, day),
+        extras=extras,
     )

@@ -12,6 +12,7 @@ from fractions import Fraction
 from urllib.parse import urlencode
 
 from src.analysis.candidates import PricePosition
+from src.analysis.followup import Summary
 from src.analysis.judgement import Verdict
 from src.analysis.segments import Segment
 from src.domain.gauge import Cell
@@ -34,6 +35,7 @@ from src.market.candidate_list import (
 )
 from src.market.us_market_time import to_new_york
 from src.view import format as fmt
+from src.view.followup import followup_line
 from src.view.hero import HeroLine, HeroView, count_gauge
 from src.view.nav import FrameView, Tab
 from src.view.scale import PairRowView, bars, signed_whole_percent
@@ -158,6 +160,7 @@ class ScreeningView:
     segments: tuple[LinkChipView, ...] = ()
     jp_notice_text: str | None = None
     caution_text: str | None = None
+    followup_text: str | None = None  # 答え合わせの板の 2 行目。core とダミー表示では出さない
     rebound_text: str | None = None
     limit_text: str | None = None
     order_text: str | None = None
@@ -419,6 +422,7 @@ def build_screening(
     risk_days: int,
     is_sample: bool = False,
     scenario: str | None = None,
+    followup: Summary | None = None,
     today: date | None = None,
 ) -> ScreeningView:
     """米国株の画面。`scenario` はダミー表示のときだけ渡す（チップのリンクに引き継ぐ）。"""
@@ -444,6 +448,7 @@ def build_screening(
         is_sample=is_sample,
         segments=_segments(params, segment),
         caution_text=SEGMENT_CAUTION[segment],
+        followup_text=None if is_sample else followup_line(followup, segment, today=day),
         rebound_text=_REBOUND_NOTE if rebound else None,
         limit_text=f"上から {listed} 銘柄を出しています" if found.qualified_total > listed else None,
         order_text=_ORDER_TEXT[segment] if found.qualified else None,

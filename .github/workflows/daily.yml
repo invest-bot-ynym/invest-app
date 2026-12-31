@@ -382,12 +382,8 @@ jobs:
             sleep "$wait_seconds"
           fi
 
-      - name: 候補と業種の ETF の株価を取る
-        env:
-          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
-        run: python -m src.market.cli prices --credit-limit 720 --per-minute 7 --usage-from-api
-
-      - name: 今の置き場③を取る（guides.json を引き継ぐ）
+      # 株価より先に取る: 結果の日が来た銘柄を足して取るのに、答え合わせの控えが要る
+      - name: 今の置き場③を取る（guides.json と答え合わせの控えを引き継ぐ）
         env:
           PRICES_WRITE_TOKEN: ${{ secrets.PRICES_WRITE_TOKEN }}
         run: |
@@ -403,11 +399,23 @@ jobs:
               git -C "$RUNNER_TEMP/derived-previous" init -q
               git -C "$RUNNER_TEMP/derived-previous" -c "http.extraheader=AUTHORIZATION: basic ${auth}" fetch -q --depth 1 "$derived" main
               git -C "$RUNNER_TEMP/derived-previous" checkout -q --detach FETCH_HEAD
-              echo "PREVIOUS_DIR=$RUNNER_TEMP/derived-previous" >> "$GITHUB_ENV"
+              {
+                echo "PREVIOUS_DIR=$RUNNER_TEMP/derived-previous"
+                echo "PREVIOUS_SHA=$(git -C "$RUNNER_TEMP/derived-previous" rev-parse HEAD)"
+              } >> "$GITHUB_ENV"
               ;;
-            2) echo "置き場③の main がまだ無い（guides.json は引き継がない）" ;;
+            2) echo "置き場③の main がまだ無い（guides.json と控えは引き継がない）" ;;
             *) echo "::error::置き場③を読めなかった（終了コード ${rc}）"; exit 1 ;;
           esac
+
+      - name: 候補と業種の ETF の株価を取る（答え合わせの結果の日が来た銘柄を、残りの枠で足す）
+        env:
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+        run: |
+          set -euo pipefail
+          args=(prices --credit-limit 720 --per-minute 7 --usage-from-api)
+          if [ -n "${PREVIOUS_DIR:-}" ]; then args+=(--followup "$PREVIOUS_DIR/followup.json.gz"); fi
+          python -m src.market.cli "${args[@]}"
 
       - name: 次に買う候補の一式を作る
         run: |
@@ -416,21 +424,24 @@ jobs:
           if [ -n "${PREVIOUS_DIR:-}" ]; then args+=(--previous "$PREVIOUS_DIR"); fi
           python -m src.market.cli "${args[@]}"
 
-      - name: 候補の一式の出力を検査する（manifest と本体 1 つ。あれば guides.json）
+      - name: 候補の一式の出力を検査する（manifest と本体 1 つ。あれば guides.json と、答え合わせの控えと集計）
         run: |
-          python - "$RUNNER_TEMP/overlay-out" <<'PY'
+          python - "$RUNNER_TEMP/overlay-out" "${PREVIOUS_DIR:-}" <<'PY'
           import hashlib
           import sys
           from pathlib import Path
 
+          from src.market.candidate_followup import FOLLOWUP_NAME, SUMMARY_NAME, verify_followup
           from src.market.candidate_overlay import GUIDES_NAME, MANIFEST_NAME, parse_manifest, parse_overlay
           from src.market.guide_numbers import parse_guides
 
           out = Path(sys.argv[1])
           manifest = parse_manifest((out / MANIFEST_NAME).read_bytes())
           names = {entry.name for entry in out.iterdir()}
-          if names - {GUIDES_NAME} != {MANIFEST_NAME, manifest.file}:
-              raise SystemExit("出力が、manifest.json と本体と guides.json だけになっていない")
+          if names - {GUIDES_NAME, FOLLOWUP_NAME, SUMMARY_NAME} != {MANIFEST_NAME, manifest.file}:
+              raise SystemExit("出力に、決めたファイルの外のものがある")
+          # 前の控えの行が減った・控え終えた結果が変わったら、付け替えずに止める（落とすと戻せない）
+          verify_followup(Path(sys.argv[2]) if sys.argv[2] else None, out)
           body = (out / manifest.file).read_bytes()
           overlay = parse_overlay(body)
           if hashlib.sha256(body).hexdigest() != manifest.sha256 or len(overlay.rows) != manifest.rows:
@@ -455,7 +466,8 @@ jobs:
           # secret そのものは自動で伏せられるが、base64 にした値は伏せられないので明示する
           auth="$(printf 'x-access-token:%s' "$PRICES_WRITE_TOKEN" | base64 -w0)"
           echo "::add-mask::${auth}"
-          git -c "http.extraheader=AUTHORIZATION: basic ${auth}" push -q --force "https://github.com/${PRICES_REPO}.git" HEAD:main
+          # 取ってから株価を取り終えるまで 1 時間半ほどある。その間に main が変わっていたら、上書きせずに失敗させる
+          git -c "http.extraheader=AUTHORIZATION: basic ${auth}" push -q --force-with-lease="main:${PREVIOUS_SHA:-}" "https://github.com/${PRICES_REPO}.git" HEAD:main
 
   publish:
     needs: [sec, prices]

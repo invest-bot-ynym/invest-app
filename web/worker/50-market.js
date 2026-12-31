@@ -393,10 +393,10 @@ function overlayFileFor(manifestBytes) {
   }
 }
 
-// 合図の説明の数字（同じ commit の guides.json）。取れなければ null（候補の一式の流れは止めない）
-async function fetchGuides(third, commit) {
+// 同じ commit の、無くてもよいファイル（合図の説明の数字と、答え合わせの集計）。取れなければ null（候補の一式の流れは止めない）
+async function fetchExtra(third, commit, name) {
   try {
-    return (await gh("GET", `/contents/guides.json?ref=${commit}`, { raw: true, target: third })).bytes;
+    return (await gh("GET", `/contents/${name}?ref=${commit}`, { raw: true, target: third })).bytes;
   } catch (error) {
     if (error instanceof TakenOver) throw error;
     return null;
@@ -404,8 +404,8 @@ async function fetchGuides(third, commit) {
 }
 
 // 置き場③の最新の commit を決め、その commit の manifest と本体を取る（通信だけ。Python に触らない）。
-// 戻り: {manifest, file, body, guides}。manifest に本体の名前が無ければ file・body・guides は null。途中の 404（付け替えで
-// commit が消えた）は commit から 1 回だけ取り直す
+// 戻り: {manifest, file, body, guides, followup}。manifest に本体の名前が無ければ manifest のほかは null。途中の 404
+// （付け替えで commit が消えた）は commit から 1 回だけ取り直す
 async function fetchOverlay(third) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const commit = (await gh("GET", "/commits/main", { target: third })).json?.sha;
@@ -413,9 +413,10 @@ async function fetchOverlay(third) {
     try {
       const manifest = (await gh("GET", `/contents/manifest.json?ref=${commit}`, { raw: true, target: third })).bytes;
       const file = overlayFileFor(manifest);
-      if (file === null) return { manifest, file: null, body: null, guides: null };
+      if (file === null) return { manifest, file: null, body: null, guides: null, followup: null };
       const body = (await gh("GET", `/contents/${file}?ref=${commit}`, { raw: true, target: third })).bytes;
-      return { manifest, file, body, guides: await fetchGuides(third, commit) };
+      const guides = await fetchExtra(third, commit, "guides.json");
+      return { manifest, file, body, guides, followup: await fetchExtra(third, commit, "followup-summary.json") };
     } catch (error) {
       // 消えた commit は、本物の GitHub では 404（記録した contract では 422 もありうる）で返る
       const gone = error instanceof GhError && (error.kind === "missing" || error.status === 422);
@@ -461,6 +462,9 @@ async function applyFetchedOverlay(fetched, problem) {
   let sealed = null;
   if (fetched?.guides && !market("setGuides", fetched.guides).ok) console.error("合図の説明の数字を読めません");
   if (fetched) {
+    // 集計が無ければ空のバイト列を渡し、前に読んだ分を消す（古い集計を今の結果として出さない）
+    const followup = market("setFollowup", fetched.followup ?? new Uint8Array());
+    if (fetched.followup && !followup.ok) console.error("答え合わせの集計を読めません");
     const picked = market("pickOverlay", fetched.manifest);
     if (!picked.ok) {
       // 置き場③が別の形式（毎日の処理がまだ新しい形で動いていない）か、壊れた manifest

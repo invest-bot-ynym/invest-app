@@ -19,7 +19,7 @@ router = APIRouter()
 def performance(request: Request, session: Session = Depends(get_db_session)) -> HTMLResponse:
     """売買の成績と、出た合図・見送った候補の振り返り。見送りの値動きは、押して取った分だけがメモリにある。"""
     # 起動を遅くしないよう、株価の入口は使うときに読み込む（10-boot.js の `_shell_price` と同じ）
-    from src.browser import price_entry
+    from src.browser import market_entry, price_entry
 
     view = build_performance(
         load_performance(session),
@@ -27,5 +27,6 @@ def performance(request: Request, session: Session = Depends(get_db_session)) ->
         signals=load_signal_review(session),
         passes=recent_passes(session),
         pass_results=price_entry.pass_review_results(),
+        followup=market_entry.current_followup(),
     )
     return templates.TemplateResponse(request=request, name="performance.html", context={"view": view})

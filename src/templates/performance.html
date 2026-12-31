@@ -57,6 +57,40 @@
 </section>
 {% endif %}
 
+<section class="part" data-section="followup">
+  {{ part.title("候補の答え合わせ") }}
+  {% if view.followup.problem_text %}
+  <p class="part__more">{{ view.followup.problem_text }}</p>
+  {% else %}
+  <p class="part__more">候補の上位 10 のその後です。過去の結果で、これからの予想ではありません。「勝った」は、同じ期間の S&amp;P 500 を上回った件を指します</p>
+  {% for item in view.followup.segments %}
+  <div class="trade" data-followup="{{ item.name }}">
+    <p class="trade__head"><b>{{ item.name }}</b><span>{{ item.count_text }}</span></p>
+    {% if item.waiting_text %}<p class="part__line">{{ item.waiting_text }}</p>{% endif %}
+    {% if item.few_text %}<p class="part__more">{{ item.few_text }}</p>{% endif %}
+    {% if item.sale_text %}
+    <p class="part__line">{{ item.sale_text }}</p>
+    {% if item.sale_note %}<p class="part__more">{{ item.sale_note }}</p>{% endif %}
+    {% if item.pair %}{{ part.pair(item.pair) }}{% endif %}
+    {% endif %}
+    {% if item.other_rule_text %}<p class="part__more">{{ item.other_rule_text }}</p>{% endif %}
+    {% if item.rows %}{{ part.facts(item.rows) }}{% endif %}
+  </div>
+  {% endfor %}
+  <details class="open" data-section="followup_groups">
+    <summary>ほかの組との比較と数え方</summary>
+    <div>
+      {% for group in view.followup.groups %}
+      <p class="part__name">{{ group.name }}</p>
+      {% for line in group.lines %}<p class="part__more">{{ line }}</p>{% endfor %}
+      {% endfor %}
+      <p class="part__name">数え方</p>
+      {% for note in view.followup.notes %}<p class="part__more">{{ note }}</p>{% endfor %}
+    </div>
+  </details>
+  {% endif %}
+</section>
+
 <div class="part">
   <details class="open" data-section="signal_review">
     <summary>{{ view.signals_title }}</summary>

@@ -61,6 +61,7 @@
   {% if view.rebound_text %}<p class="part__line" data-section="note">{{ view.rebound_text }}</p>{% endif %}
   {% if view.limit_text %}<p class="part__more">{{ view.limit_text }}</p>{% endif %}
   <p class="part__more" data-section="note">{{ view.caution_text }}</p>
+  {% if view.followup_text %}<div class="acts" data-section="followup">{{ part.go("/performance", "候補の答え合わせ", view.followup_text, "scales") }}</div>{% endif %}
 </section>
 
 {% if view.held_bars or view.held_note %}

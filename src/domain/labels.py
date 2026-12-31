@@ -56,10 +56,12 @@ SEGMENT_ROLE: dict[Segment, str] = {
 }
 
 # 候補の一覧と、候補について AI に渡す本文に、必ず添える断り
-PROVISIONAL_CAUTION = "この条件の値は仮で、過去のデータでは確かめていません"
+# （過去のデータで試した結果。根拠は docs/research/2026-12-31-analysis-review.md の 3 節）
 SEGMENT_CAUTION: dict[Segment, str] = {
-    Segment.CORE: PROVISIONAL_CAUTION,
-    Segment.ROTATION: PROVISIONAL_CAUTION,
+    Segment.CORE: (
+        "過去 2 年の決算の試しでは、結果が分かった延べ 212 社は翌年に減配していません。この先も続くとは言えません"
+    ),
+    Segment.ROTATION: "過去のデータで試しましたが、この条件の銘柄が指数に勝つとは確かめられていません",
     Segment.MULTIBAGGER: "これは 10 倍になった銘柄に共通していた特徴で、事前に当てる力は確かめられていません",
 }
 

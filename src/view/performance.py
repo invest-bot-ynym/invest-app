@@ -13,6 +13,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
+from src.analysis.followup import Summary
 from src.analysis.judgement import Check, Verdict
 from src.analysis.performance import BRAKE_TOO_FEW
 from src.analysis.segments import Segment
@@ -24,6 +25,7 @@ from src.market.performance_inputs import HoldingLine, Performance, TradeLine
 from src.market.signal_review import SignalReviewLine
 from src.storage.candidate_passes_repo import StoredPass
 from src.view import format as fmt
+from src.view.followup import FollowupView, build_followup
 from src.view.hero import MAX_CELLS, HeroLine, HeroView, count_gauge
 from src.view.nav import FrameView, Tab
 from src.view.scale import PairRowView, bars
@@ -101,6 +103,7 @@ class PerformanceView:
     total_notes: str
     holdings: tuple[HoldingRowView, ...]
     yield_note: str | None
+    followup: FollowupView
     signals_title: str
     signals: tuple[SignalRowView, ...]
     signals_empty_text: str | None
@@ -318,6 +321,7 @@ def build_performance(
     signals: tuple[SignalReviewLine, ...],
     passes: tuple[StoredPass, ...],
     pass_results: Mapping[int, PassReviewResult],
+    followup: Summary | None = None,
     today: date | None = None,
 ) -> PerformanceView:
     today = today or today_jst()
@@ -349,6 +353,7 @@ def build_performance(
         total_notes=_total_notes(settings),
         holdings=holdings,
         yield_note=yield_note,
+        followup=build_followup(followup, today=today),
         signals_title=f"出た合図の振り返り（{len(signals)} 件）",
         signals=tuple(_signal_row(line, today) for line in signals),
         signals_empty_text=None if signals else "まだ合図は出ていません",

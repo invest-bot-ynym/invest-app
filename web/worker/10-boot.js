@@ -332,6 +332,10 @@ def _shell_set_guides(data):
     return _shell_market("set_guides", _shell_bytes(data))
 
 
+def _shell_set_followup(data):
+    return _shell_market("set_followup", _shell_bytes(data))
+
+
 def _shell_set_fetch_state(kind, value):
     return _shell_market("set_fetch_state", str(kind), str(value))
 
@@ -465,6 +469,7 @@ const HELPER_NAMES = {
   applyOverlay: "_shell_apply_overlay",
   clearOverlay: "_shell_clear_overlay",
   setGuides: "_shell_set_guides",
+  setFollowup: "_shell_set_followup",
   setFetchState: "_shell_set_fetch_state",
   dataStatus: "_shell_data_status",
   pricePlan: "_shell_price_plan",

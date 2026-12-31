@@ -33,6 +33,7 @@ from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from src.market.analysis_fill import fill_analysis
+from src.market.candidate_followup import read_due_symbols
 from src.market.candidate_overlay import run_candidates
 from src.market.company_materials import refresh_company_materials
 from src.market.credit_limiter import CreditLimiter
@@ -98,6 +99,7 @@ from src.market.twelve_data import (
     build_get_json,
 )
 from src.market.universe_import import import_universe
+from src.market.us_market_calendar import expected_bar_date
 from src.market.year_figures import fill_year_figures
 from src.storage.engine import build_engine, build_session_factory
 from src.storage.prices_schema import ensure_prices_schema
@@ -475,7 +477,13 @@ def main(argv: list[str] | None = None) -> int:
         "--previous",
         type=Path,
         default=None,
-        help="candidates が guides.json を引き継ぐ、今の置き場③の写しのフォルダ",
+        help="candidates が guides.json と答え合わせの控えを引き継ぐ、今の置き場③の写しのフォルダ",
+    )
+    parser.add_argument(
+        "--followup",
+        type=Path,
+        default=None,
+        help="prices が、結果の日の来た銘柄を足して取るために読む、前の答え合わせの控え",
     )
     parser.add_argument(
         "--through",
@@ -588,6 +596,7 @@ def main(argv: list[str] | None = None) -> int:
                     credit_limit=args.credit_limit,
                     per_minute=args.per_minute,
                     usage_from_api=args.usage_from_api,
+                    followup=args.followup,
                 )
             # httpx2.Client の既定は follow_redirects=False。転送されると
             # fetch_text の再試行対象（429/500/502/503/504）に入らず、
@@ -847,6 +856,7 @@ def _run_prices(
     credit_limit: int = DAILY_CREDIT_LIMIT,
     per_minute: int = _PRICES_PER_MINUTE,
     usage_from_api: bool = False,
+    followup: Path | None = None,
 ) -> int:
     """株価取得バッチの入口（Phase 3c-1 Task 6）。
 
@@ -912,6 +922,9 @@ def _run_prices(
                     max_candidates=max_candidates,
                     used_credits_today=_used_credits_today,
                     daily_credit_limit=credit_limit,
+                    followup=()
+                    if followup is None
+                    else read_due_symbols(followup, expected_bar_date(_now())),
                 )
             except TwelveDataAuthError:
                 return _twelve_data_auth_rejected()
