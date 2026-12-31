@@ -84,6 +84,7 @@ class PassRowView:
     title: str
     date_text: str
     result_text: str | None  # まだ取っていなければ None
+    steps_text: str | None  # 5・20 営業日後。まだ来ていなければ None
 
 
 @dataclass(frozen=True)
@@ -281,10 +282,15 @@ def _signal_row(line: SignalReviewLine, today: date) -> SignalRowView:
     )
 
 
-def _result_text(row: StoredPass, results: Mapping[int, PassReviewResult]) -> str | None:
-    result = results.get(row.id)
-    if result is None or (result.ticker, result.passed_on) != (row.ticker, row.passed_on):
-        return None
+def _steps_text(result: PassReviewResult) -> str | None:
+    texts = [
+        f"{step.days} 営業日後 {_signed(step.move)}（VTI {_signed(step.vti, '出せません')}）"
+        for step in result.steps
+    ]
+    return "・".join(texts) or None
+
+
+def _result_text(result: PassReviewResult) -> str:
     if result.reason:
         return result.reason
     vti = _signed(result.vti, "出せません")
@@ -294,10 +300,14 @@ def _result_text(row: StoredPass, results: Mapping[int, PassReviewResult]) -> st
 
 def _pass_row(row: StoredPass, results: Mapping[int, PassReviewResult], today: date) -> PassRowView:
     segment: Segment = row.segment
+    result = results.get(row.id)
+    if result is not None and (result.ticker, result.passed_on) != (row.ticker, row.passed_on):
+        result = None  # 取り消した見送りと同じ番号の、別の行
     return PassRowView(
         title=f"{row.ticker}（{SEGMENT_LABEL[segment]}）",
         date_text=f"{_day(row.passed_on, today)}に見送り",
-        result_text=_result_text(row, results),
+        result_text=None if result is None else _result_text(result),
+        steps_text=None if result is None else _steps_text(result),
     )
 
 

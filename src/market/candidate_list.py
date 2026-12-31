@@ -42,7 +42,7 @@ from src.market.signal_inputs import (
     COMPARE_SYMBOL,
     PriceRun,
     SeriesBars,
-    load_bars,
+    judged_bars,
     load_run,
 )
 from src.market.us_market_calendar import trading_days
@@ -393,13 +393,13 @@ def _comparison(
     ):
         return ComparisonState.NOT_ALIGNED, ()
     if index is None:
-        index = load_bars(session, run.run_id, run.security_ids[BENCHMARK_SYMBOL])
+        index = judged_bars(session, run, run.security_ids[BENCHMARK_SYMBOL])
     values = []
     for symbol in symbols:
         security_id = run.security_ids.get(symbol)
         excess = None
         if security_id is not None:
-            excess = price_excess(load_bars(session, run.run_id, security_id), run.latest, index)
+            excess = price_excess(judged_bars(session, run, security_id), run.latest, index)
         values.append(HeldValue(symbol, rank_value(Segment.ROTATION, excess)))
     return ComparisonState.READY, tuple(values)
 
@@ -420,7 +420,7 @@ def _overlay_list(
     rebound = None
     spy: SeriesBars | None = None
     if segment is Segment.ROTATION and run is not None:
-        spy = load_bars(session, run.run_id, run.security_ids[BENCHMARK_SYMBOL])
+        spy = judged_bars(session, run, run.security_ids[BENCHMARK_SYMBOL])
         rebound = rebound_state([(day, spy.splits[day]) for day in spy.days])
     current = current_set(session)
     if current is None:

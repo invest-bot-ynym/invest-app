@@ -98,18 +98,21 @@ class TechnicalRun:
     results: tuple[TechnicalResult, ...]
 
 
-def _bars(session: Session, run_id: int, security_id: int, mode: str) -> list[PriceBar]:
-    return list(
-        session.scalars(
-            select(PriceBar)
-            .where(
-                PriceBar.price_run_id == run_id,
-                PriceBar.security_id == security_id,
-                PriceBar.adjustment_mode == mode,
-            )
-            .order_by(PriceBar.bar_date)
-        ).all()
-    )
+def _bars(
+    session: Session, run_id: int, security_id: int, mode: str, *, last: int | None = None
+) -> list[PriceBar]:
+    """古い順。`last` を渡すと、新しい `last` 本だけを読む。"""
+    newest_first = session.scalars(
+        select(PriceBar)
+        .where(
+            PriceBar.price_run_id == run_id,
+            PriceBar.security_id == security_id,
+            PriceBar.adjustment_mode == mode,
+        )
+        .order_by(PriceBar.bar_date.desc())
+        .limit(last)
+    ).all()
+    return list(reversed(newest_first))
 
 
 def _dollars(micros: int) -> Fraction:
@@ -137,9 +140,11 @@ latest_completed_price_run = _latest_completed_run
 
 
 def splits_bars_through(
-    session: Session, run_id: int, security_id: int, evaluation_date: date
+    session: Session, run: PriceFetchRun, security_id: int, evaluation_date: date
 ) -> list[PriceBar]:
     """分割調整後（`splits`）の日足のうち、評価日以前だけを日付順で返す（rotation 計画 Task 8）。
+
+    長く取った銘柄も、run の本数（`outputsize`）に切る（設計 31 章）。
 
     `_bars` の薄い公開版。評価日より後のバーは使わない理由は `_inputs_for` と同じ
     （1 run は約75分かかり、途中で米国の引けをまたぐと当日分のバーが銘柄によって
@@ -147,7 +152,7 @@ def splits_bars_through(
     """
     return [
         bar
-        for bar in _bars(session, run_id, security_id, "splits")
+        for bar in _bars(session, run.id, security_id, "splits", last=run.outputsize)
         if bar.bar_date <= evaluation_date
     ]
 

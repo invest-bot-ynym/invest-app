@@ -218,7 +218,8 @@ async function fetchRun(ctx, plan, key) {
   const gap = testFlags.priceGapMs ?? 0; // 系列の間の待ちは、試験が取得の途中を作るときだけ
   for (const [index, series] of plan.series.entries()) {
     if (index > 0) await sleepMs(gap);
-    const outcome = await fetchOneSeries(ctx, plan.outputsize, series, key, (response) =>
+    // 送る本数は系列ごと（値段の高さを出す銘柄だけ長い）。plan.outputsize は判定に使う本数
+    const outcome = await fetchOneSeries(ctx, series.outputsize, series, key, (response) =>
       pricePy("ingestSeries", plan.run_id, series.symbol, series.mode, response.status, response.body, nowIso()),
     );
     if (outcome === "ok" || outcome === "failed") continue;

@@ -14,6 +14,7 @@ _MISSING_NOTE = (
     f"毎日調べるのは、core の候補を増配の年数の順に並べた上の {CORE_CAP} 社だけです。"
     "黒字の決算が 2 年分そろわない会社も出せません"
 )
+_HELD_MISSING_NOTE = "通年の決算が今は赤字か、黒字の決算と株価がまだ 2 年分そろっていません"
 
 
 @dataclass(frozen=True)
@@ -37,14 +38,17 @@ def valuation_text(share: int) -> str:
 
 
 def build_valuation(
-    found: tuple[date, int | None] | None, *, explains_missing: bool, today: date
+    found: tuple[date, int | None] | None, *, is_held: bool, today: date
 ) -> ValuationView | None:
-    """`found` は一式の（取引日, 割合）。`explains_missing` が偽なら、値の無い会社には何も出さない（持っている銘柄）。"""
+    """`found` は（取引日, 割合）。候補は毎日の処理の一式の値、持っている銘柄は端末で計算した値。
+
+    None なら何も出さない（候補は前の形式の一式、持っている銘柄は株価がまだ無い）。
+    """
     if found is None:
         return None
     day, share = found
     if share is None:
-        return ValuationView(_MISSING, (_MISSING_NOTE,)) if explains_missing else None
+        return ValuationView(_MISSING, (_HELD_MISSING_NOTE if is_held else _MISSING_NOTE,))
     return ValuationView(
         valuation_text(share), (f"{fmt.day_label(day, today=today)}の終値と、通年の決算から", *_CAUTIONS)
     )

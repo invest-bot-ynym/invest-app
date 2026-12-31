@@ -29,7 +29,7 @@ from src.market.signal_inputs import (
     BENCHMARK_SYMBOL,
     PriceRun,
     SeriesBars,
-    load_bars,
+    judged_bars,
     load_run,
     nearest_on_or_before,
 )
@@ -139,7 +139,7 @@ def _price_values(
         return PriceValues()
     closes = [(d, bars.splits[d]) for d in bars.days if d <= day]
     spy_id = run.security_ids[BENCHMARK_SYMBOL]
-    spy = load_bars(session, run.run_id, spy_id)
+    spy = judged_bars(session, run, spy_id)
     over, surge = overextension(closes), recent_surge(closes)
     return PriceValues(
         distance_from_high=distance_from_high(closes),
@@ -259,7 +259,7 @@ def _market_drop(session: Session, run: PriceRun, bars: SeriesBars, day: date) -
     if len(closes) < _HIGH_WINDOW:
         return None
     high_date, high = max(closes[-_HIGH_WINDOW:], key=lambda bar: (bar[1], bar[0]))
-    spy = load_bars(session, run.run_id, run.security_ids[BENCHMARK_SYMBOL])
+    spy = judged_bars(session, run, run.security_ids[BENCHMARK_SYMBOL])
     start, end = spy.splits.get(high_date), spy.splits.get(day)
     spy_change = None if start is None or end is None else end / start - 1
     return MarketDrop(high_date, bars.splits[day] / high - 1, spy_change)
@@ -272,7 +272,7 @@ def load_public_materials(session: Session, ticker: str) -> PublicMaterials:
     day = None
     drop = None
     if run is not None and security_id is not None:
-        bars = load_bars(session, run.run_id, security_id)
+        bars = judged_bars(session, run, security_id)
         day = bars.days[-1] if bars.days else None
         drop = None if day is None else _market_drop(session, run, bars, day)
     cik = cik_for_symbol(session, ticker)
@@ -302,7 +302,7 @@ def _drawdown(
         return None
     spy_change = None
     if run is not None:
-        spy = load_bars(session, run.run_id, run.security_ids[BENCHMARK_SYMBOL])
+        spy = judged_bars(session, run, run.security_ids[BENCHMARK_SYMBOL])
         start, end = spy.splits.get(row.high_date), spy.splits.get(row.trade_date)
         if start is not None and end is not None and start > 0:
             spy_change = end / start - 1
@@ -325,7 +325,7 @@ def load_holding_materials(
     security_id = None if run is None else run.security_ids.get(instrument.ticker)
     bars = None
     if run is not None and security_id is not None:
-        bars = load_bars(session, run.run_id, security_id)
+        bars = judged_bars(session, run, security_id)
     security = None if security_id is None else session.get(Security, security_id)
     is_etf = instrument.kind is SecurityKind.ETF or (security is not None and security.is_etf)
 

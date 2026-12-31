@@ -26,6 +26,7 @@ from src.market.holding_materials import (
 from src.market.thesis_inputs import numbers_of
 from src.market.us_market_calendar import expected_bar_date
 from src.market.us_market_time import to_new_york
+from src.market.valuation_run import held_valuation
 from src.routes.common import _instrument_by_ticker, templates
 from src.samples.scenarios import get_holdings_scenario
 from src.storage import signals_repo, theses_repo
@@ -82,7 +83,8 @@ def _financial_trends_view(
     `as_of` は表示した時点（両画面で同じ規則。設計 5章）。cik が引けない・財務
     データが無いときも build_financial_trends が「? データ不足」を返す。
     `is_core` は、core で持っているか、core の候補の条件がそろうか。値段の高さは core だけに出す
-    （一式の会社は rotation の条件もそろうことがあるので、値の有無では決めない）。
+    （一式の会社は rotation の条件もそろうことがあるので、値の有無では決めない）。持っている銘柄は、
+    一式に値があっても端末の株価で計算する（ほかの数字と株価の日がそろう。設計 31 章）。
     """
     from src.browser import market_entry
 
@@ -91,13 +93,14 @@ def _financial_trends_view(
     cik = cik_for_symbol(session, ticker)
     if cik is None:
         return build_financial_trends(None, is_etf=False)
-    years = load_company_years(session, cik=cik, as_of=datetime.now(UTC).replace(tzinfo=None))
-    valuation = build_valuation(
-        # ブラウザの外（PC の開発用）では常に None
-        market_entry.current_valuation(ticker, cik) if is_core else None,
-        explains_missing=not is_held,
-        today=today_new_york(),
-    )
+    now = datetime.now(UTC).replace(tzinfo=None)
+    years = load_company_years(session, cik=cik, as_of=now)
+    found = None
+    if is_core and is_held:
+        found = held_valuation(session, ticker, cik=cik, as_of=now)
+    elif is_core:
+        found = market_entry.current_valuation(ticker, cik)  # ブラウザの外（PC の開発用）では常に None
+    valuation = build_valuation(found, is_held=is_held, today=today_new_york())
     return build_financial_trends(
         years.trends, is_etf=False, earning=years.earning, valuation=valuation
     )
@@ -191,7 +194,7 @@ def _detail_view(
             session,
             instrument.ticker,
             is_etf=instrument.kind is SecurityKind.ETF,
-            is_core=instrument.segment is Segment.CORE,
+            is_core=instrument.segment is Segment.CORE and not is_etf(session, instrument),
             is_held=True,
         ),
         ai_readings=load_ai_readings(session, instrument, is_etf=is_etf(session, instrument)),

@@ -272,6 +272,10 @@ _FY_FACTS: dict[str, dict[str, tuple[int, ...]]] = {
 }  # fmt: skip
 
 
+# 通年の 1 株利益（希薄化後。セント）。値段の高さは、持っている core の銘柄（SMPA）では端末がこの値と日足から計算する
+_FY_EPS = {"SMPA": (190, 183, 188, 193)}
+
+
 def _insert_annual_reports(conn: sqlite3.Connection, ids: Mapping[str, int]) -> None:
     """年度ごとの決算と、その 10-K の記録。"""
     facts, filings = [], []
@@ -288,6 +292,11 @@ def _insert_annual_reports(conn: sqlite3.Connection, ids: Mapping[str, int]) -> 
                 for name, (tag, qtrs) in _FY_TAGS.items()
                 if name in items
             ]
+            if symbol in _FY_EPS:
+                cents = _FY_EPS[symbol][index]
+                facts.append(
+                    (cik, "us-gaap", "EarningsPerShareDiluted", "USD/shares", end, 4, cents, 100, accn, _TS)
+                )
     _insert(
         conn,
         "financial_facts",
@@ -489,7 +498,7 @@ def _compare_symbol() -> str:
 
 
 def _fake_close(symbol: str, i: int, day: str, count: int) -> int:
-    """`i` 本目（古い順）の終値（マイクロドル）。最後の 2 本と高値の日は `_CLOSES` の値にする。"""
+    """`i` 本目（古い順。0 が `_BAR_START`）の終値（マイクロドル）。最後の 2 本と高値の日は `_CLOSES` の値にする。"""
     before, latest, peak = _CLOSES.get(symbol, _COMPARE_CLOSES)
     if day == _RUN_DATE:
         return latest
@@ -497,6 +506,8 @@ def _fake_close(symbol: str, i: int, day: str, count: int) -> int:
         return before
     if peak is not None and day == peak[0]:
         return peak[1]
+    if i < 0:  # 値段の高さのために長く取った古い足。過去へさかのぼるほど高い
+        return _fake_close(symbol, 0, "", count) + min(-i, 300) * (before // 500)
     # 前の取引日の値へ緩やかに近づく架空の値動き（1 本で 0.1% ずつと、±0.5% の揺れ）
     return before - (count - 2 - i) * (before // 1000) + ((i * 37) % 11 - 5) * (before // 1000)
 
@@ -506,6 +517,7 @@ def build_fake_prices(path: Path) -> None:
 
     日足は `_BAR_START` から基準の日までの取引日 × 調整の種類（保有は `splits`・`none`、core は `all` も。
     SPY は `splits`。比べる ETF は `splits` と、core を持っているので成績に使う `all`）。
+    core の個別株の `splits`・`none` は、端末の取得と同じく `VALUATION_OUTPUTSIZE` 本（値段の高さに使う）。
     表は `ensure_prices_schema` で作る（本物と同じ形）。日時はすべて固定の値。
     """
     _ensure_repo_on_path()
@@ -526,11 +538,16 @@ def build_fake_prices(path: Path) -> None:
         finally:
             engine.dispose()
     from src.market import us_market_calendar
-    from src.market.price_fetch import targets_json
+    from src.market.price_fetch import (
+        VALUATION_MODES,
+        VALUATION_OUTPUTSIZE,
+        targets_json,
+    )
     from src.market.price_selection import SelectionItem
 
     # core は配当込みの足も取る（値は架空なので、分割だけ調整した足と同じにする）
     core = {row[1] for row in _INSTRUMENTS if row[4] == "core" and row[5] == "holding"}
+    valued = {row[1] for row in _INSTRUMENTS if row[1] in core and row[3] == "stock"}
 
     compare = _compare_symbol()
     benchmarks: dict[str, tuple[str, ...]] = {"SPY": ("splits",), compare: ("splits", "all")}
@@ -555,10 +572,13 @@ def build_fake_prices(path: Path) -> None:
         )
     )
     series = [(item, mode) for item in items for mode in item.modes]
-    days = [
+    all_days = [
         day.isoformat()
-        for day in us_market_calendar.trading_days(_BAR_START - timedelta(days=1), date.fromisoformat(_RUN_DATE))
+        for day in us_market_calendar.trading_days(
+            _BAR_START - timedelta(days=VALUATION_OUTPUTSIZE * 2), date.fromisoformat(_RUN_DATE)
+        )
     ]
+    days = [day for day in all_days if day >= _BAR_START.isoformat()]
     conn = sqlite3.connect(path)
     try:
         _insert(
@@ -566,7 +586,7 @@ def build_fake_prices(path: Path) -> None:
             "price_fetch_runs",
             ("id", "as_of_date", "screening_run_id", "status", "started_at", "finished_at", "note",
              "targets_json", "outputsize"),
-            [(1, _RUN_DATE, 1, "completed", _TS, _TS, "", targets_json(items), len(days) + 10)],
+            [(1, _RUN_DATE, 1, "completed", _TS, _TS, "", targets_json(items), len(days))],
         )  # fmt: skip
         _insert(
             conn,
@@ -579,11 +599,13 @@ def build_fake_prices(path: Path) -> None:
         )  # fmt: skip
         bars = []
         for item, mode in series:
-            for i, day in enumerate(days):
+            is_long = item.symbol in valued and mode in VALUATION_MODES
+            size = VALUATION_OUTPUTSIZE if is_long else len(days)
+            for i, day in enumerate(all_days[-size:], start=len(days) - size):
                 close = _fake_close(item.symbol, i, day, len(days))
                 bars.append(
                     (1, item.security_id, mode, day, close - 300_000, close + 900_000, close - 900_000, close,
-                     1_000_000 + i * 1_000, "twelve_data")
+                     max(1_000_000 + i * 1_000, 0), "twelve_data")
                 )  # fmt: skip
         _insert(
             conn,

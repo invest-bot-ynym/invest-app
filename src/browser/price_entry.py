@@ -38,11 +38,14 @@ from src.domain.types import InstrumentStatus
 from src.market.day_walk import MAX_BARS, MIN_BARS
 from src.market.performance_inputs import rotation_trades
 from src.market.price_fetch import (
+    VALUATION_MODES,
+    VALUATION_OUTPUTSIZE,
     browser_targets,
     create_price_run,
     price_bar_rows,
     prune_price_bars,
     targets_json,
+    valued_holdings,
 )
 from src.market.price_selection import SelectionItem
 from src.market.signal_inputs import (
@@ -195,6 +198,7 @@ def _plan_json(
     run_id: int | None = None,
     outputsize: int = 0,
     series: list[tuple[str, str]] | None = None,
+    valued: frozenset[str] = frozenset(),
     blocked: str = "",
 ) -> str:
     return json.dumps(
@@ -203,7 +207,10 @@ def _plan_json(
             "run_id": run_id,
             "as_of_date": as_of.isoformat(),
             "outputsize": outputsize,
-            "series": [{"symbol": symbol, "mode": mode} for symbol, mode in (series or [])],
+            "series": [
+                {"symbol": symbol, "mode": mode, "outputsize": _series_bars(outputsize, symbol, mode, valued)}
+                for symbol, mode in (series or [])
+            ],
             "blocked": blocked,
             "last": None if last is None else last.as_of_date.isoformat(),
         }
@@ -235,12 +242,20 @@ def _outputsize(
     return min(size, MAX_BARS)
 
 
+def _series_bars(outputsize: int, symbol: str, mode: str, valued: frozenset[str]) -> int:
+    """その系列で取る本数。`outputsize` は run の本数（判定に使う）、`valued` は `valued_holdings`（設計 31 章）。"""
+    if symbol in valued and mode in VALUATION_MODES:
+        return max(outputsize, VALUATION_OUTPUTSIZE)
+    return outputsize
+
+
 def price_plan(now_iso: str, calls_today: int) -> str:
     """株価を取り直すか、取るなら何を取るかの計画（JSON）。
 
-    `{needed, run_id, as_of_date, outputsize, series: [{symbol, mode}], blocked, last}`。`last` は完了した最新の run の
-    基準の取引日（無ければ null。画面の「前回」の表示に使う）。`calls_today` は端末の記録（`prices.db` とは別）の、
-    今日（UTC）の送信の回数。規則（最新の run だけを見る）:
+    `{needed, run_id, as_of_date, outputsize, series: [{symbol, mode, outputsize}], blocked, last}`。送る本数は系列の
+    `outputsize`（run の `outputsize` は判定に使う本数）。`last` は完了した最新の run の基準の取引日（無ければ null。
+    画面の「前回」の表示に使う）。`calls_today` は端末の記録（`prices.db` とは別）の、今日（UTC）の送信の回数。
+    規則（最新の run だけを見る）:
 
     1. 今の対象・基準の取引日が同じ完了した run があり、保留も無ければ `needed: false`
     2. `running` の run があり、対象・基準の取引日が同じで、取得本数が足りていれば、まだ ok でない系列だけ続ける
@@ -280,11 +295,18 @@ def price_plan(now_iso: str, calls_today: int) -> str:
             blocked = "daily-cap"
         if blocked:
             return _plan_json(needed=True, as_of=as_of, last=last, blocked=blocked)
+        valued = valued_holdings(session)
         if resume is not None:
             done = _ok_pairs(session, resume.id)
             remaining = [pair for pair in _ordered_pairs(items) if pair not in done]
             return _plan_json(
-                needed=True, as_of=as_of, last=last, run_id=resume.id, outputsize=resume.outputsize, series=remaining
+                needed=True,
+                as_of=as_of,
+                last=last,
+                run_id=resume.id,
+                outputsize=resume.outputsize,
+                series=remaining,
+                valued=valued,
             )
         for stale in session.scalars(select(PriceFetchRun).where(PriceFetchRun.status == "running")).all():
             stale.status = "failed"
@@ -297,7 +319,13 @@ def price_plan(now_iso: str, calls_today: int) -> str:
             outputsize=outputsize,
         )
         return _plan_json(
-            needed=True, as_of=as_of, last=last, run_id=run.id, outputsize=outputsize, series=_ordered_pairs(items)
+            needed=True,
+            as_of=as_of,
+            last=last,
+            run_id=run.id,
+            outputsize=outputsize,
+            series=_ordered_pairs(items),
+            valued=valued,
         )
 
 
@@ -316,7 +344,7 @@ def _classify(
     """応答（状態コードと本文）を（結果, 保存する確定した日足, 記録に残す理由）にする。
 
     結果は `ok`・`retry`（429）・`auth`（401・403）・`failed`。理由は固定の語で、本文・URL・キーを含めない。
-    応答の日足が `max_bars`（run の取得本数）より多いとき、数の欄が SQLite の整数に入らないときは `failed`。
+    応答の日足が `max_bars`（その系列に頼んだ本数）より多いとき、数の欄が SQLite の整数に入らないときは `failed`。
     """
     if status in (401, 403):
         return "auth", (), f"HTTP {status}"
@@ -358,7 +386,7 @@ def ingest_series(run_id: int, symbol: str, mode: str, status: int, body: str, n
     受ける前に、`run_id` の run が `running` で、その run の対象に（symbol, mode）があり、今の `browser_targets` と
     `expected_bar_date(now)` が run と同じことを確かめる。違えば何も保存せず `stale`。呼び出し 1 回につき
     `price_api_calls` に 1 行記録する（本文・URL は残さない）。確定していない足（`is_bar_final` が偽）は捨てる。
-    応答の日足が run の取得本数（`outputsize`）より多い・数の欄が SQLite の整数に入らないときは、何も保存せず `failed`。
+    応答の日足がその系列に頼んだ本数（`_series_bars`）より多い・数の欄が SQLite の整数に入らないときは、何も保存せず `failed`。
 
     引数の型・範囲が違えば（状態コードが数でない・NaN・無限大、run_id が整数の範囲外、symbol・mode が文字列でない）、
     何も変えずに `PriceEntryError`。
@@ -372,7 +400,8 @@ def ingest_series(run_id: int, symbol: str, mode: str, status: int, body: str, n
             return "stale"
         if (symbol, mode) in _ok_pairs(session, run.id):
             return "ok"  # 取れている系列は取り直さない（足も入っている）
-        result, bars, reason = _classify(code, body, now, run.outputsize)
+        asked = _series_bars(run.outputsize, symbol, mode, valued_holdings(session))
+        result, bars, reason = _classify(code, body, now, asked)
         selection = session.scalars(
             select(PriceSelection).where(
                 PriceSelection.price_run_id == run.id,
@@ -486,6 +515,17 @@ _PASS_OFFLINE = "通信できませんでした"
 _PASS_CAPPED = "今日の取得の上限です"
 _PASS_NO_KEY = "株価の API キーが未登録か、違います"  # 殻の株価の 1 行（`priceStatusText`）と同じ文
 _PASS_NO_START = "見送った日の株価がありません"
+# 起点の足から何営業日後の値も出すか（約 1 週間と約 1 か月）
+_PASS_STEPS = (5, 20)
+
+
+@dataclass(frozen=True)
+class PassStep:
+    """見送ってから `days` 営業日後までの値動き。その日の足が無ければ None。"""
+
+    days: int
+    move: Fraction | None
+    vti: Fraction | None
 
 
 @dataclass(frozen=True)
@@ -501,6 +541,7 @@ class PassReviewResult:
     vti: Fraction | None = None  # 同じ始まりと終わりの日の VTI。出せなければ None
     reason: str = ""
     through: date | None = None  # 終わりの足の日。大きく動いてまだ確かめられない足があると、最新の取引日より前になる
+    steps: tuple[PassStep, ...] = ()  # もう来た日の分だけ
 
 
 @dataclass
@@ -597,19 +638,34 @@ def _pass_result(
     row: candidate_passes_repo.StoredPass,
     closes: Mapping[date, Fraction],
     vti: Mapping[date, Fraction],
+    as_of: date,
 ) -> PassReviewResult:
-    """起点は見送った日（以前の 7 日まで）の足、終わりは取った足のいちばん新しい日。VTI も同じ 2 日。"""
+    """起点は見送った日（以前の 7 日まで）の足、終わりは取った足のいちばん新しい日。VTI も同じ 2 日。
+
+    5・20 営業日後も、同じ起点から数える。`as_of`（足が確定しているはずの最新の取引日）までに来た日は、
+    足が無くても出す（近い日で代えず、値を None にする）。
+    """
     start = nearest_on_or_before(row.passed_on, closes)
     if start is None:
         return PassReviewResult(row.ticker, row.passed_on, reason=_PASS_NO_START)
     end = max(closes)
-    first, last = vti.get(start), vti.get(end)
+    days = trading_days(start, as_of)
+
+    def change(prices: Mapping[date, Fraction], day: date) -> Fraction | None:
+        first, last = prices.get(start), prices.get(day)
+        return None if first is None or last is None else last / first - 1
+
     return PassReviewResult(
         row.ticker,
         row.passed_on,
-        move=closes[end] / closes[start] - 1,
-        vti=None if first is None or last is None else last / first - 1,
+        move=change(closes, end),
+        vti=change(vti, end),
         through=end,
+        steps=tuple(
+            PassStep(count, change(closes, days[count - 1]), change(vti, days[count - 1]))
+            for count in _PASS_STEPS
+            if len(days) >= count
+        ),
     )
 
 
@@ -643,7 +699,7 @@ def pass_review_ingest(symbol: str, status: int, body: str, now_iso: str) -> str
         batch.vti = closes  # 先頭に取るので、ほかの銘柄はこの足と比べる
     for row in batch.passes:
         if row.ticker == symbol:
-            _pass_results[row.id] = _pass_result(row, closes, batch.vti)
+            _pass_results[row.id] = _pass_result(row, closes, batch.vti, expected_bar_date(now))
     return result
 
 

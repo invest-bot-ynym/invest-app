@@ -6,7 +6,7 @@
 """
 
 from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -26,6 +26,7 @@ from src.ai.services import AI_SERVICES, service_links
 from src.analysis.segments import Segment
 from src.domain.types import InstrumentStatus
 from src.market.candidate_list import CandidateDetail, load_candidate
+from src.market.valuation_run import held_valuation
 from src.routes.common import _instrument_by_ticker, templates
 from src.routes.holdings import today_new_york
 from src.storage.ai_links_repo import load_ai_links
@@ -238,23 +239,33 @@ def _stops(
     return tuple(stop for stop in stops if stop is not None)
 
 
+def _valuation(
+    session: Session, instrument: StoredInstrument, *, is_held: bool, now: datetime
+) -> tuple[date, int | None] | None:
+    """値段の高さ（core だけ）。持っている銘柄は端末の株価で計算し、候補は一式の値を使う（銘柄の画面と同じ）。"""
+    from src.browser import market_entry
+
+    if instrument.segment is not Segment.CORE:
+        return None
+    cik = cik_for_symbol(session, instrument.ticker)
+    if is_held:
+        return held_valuation(session, instrument.ticker, cik=cik, as_of=now)
+    return market_entry.current_valuation(instrument.ticker, cik)  # ブラウザの外では常に None
+
+
 def _build_prompt(
     session: Session, instrument: StoredInstrument, memos: Sequence[StoredMemo]
 ) -> StoredPrompt | None:
     """今の値で本文を組んで保存する。長すぎれば None。"""
-    from src.browser import market_entry
-
     kind = _asked_kind(instrument)
     collect = collect_holding_facts if kind == KIND_HOLDING else collect_candidate_facts
+    now = datetime.now(UTC).replace(tzinfo=None)
     source = collect(
         session,
         instrument,
-        now=datetime.now(UTC).replace(tzinfo=None),
+        now=now,
         memos=memo_texts(memos),
-        # ブラウザの外（PC の開発用）では常に None
-        valuation=market_entry.current_valuation(
-            instrument.ticker, cik_for_symbol(session, instrument.ticker)
-        ),
+        valuation=_valuation(session, instrument, is_held=kind == KIND_HOLDING, now=now),
     )
     try:
         built = build_holding_prompt(source)

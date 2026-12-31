@@ -52,7 +52,7 @@ from src.market.signal_inputs import (
     COMPARE_SYMBOL,
     PriceRun,
     SeriesBars,
-    load_bars,
+    judged_bars,
     load_run,
     nearest_on_or_before,
 )
@@ -210,7 +210,7 @@ def _context(
 
     def bars_of(target: int) -> SeriesBars:
         if target not in cache:
-            cache[target] = load_bars(session, run.run_id, target)
+            cache[target] = judged_bars(session, run, target)
         return cache[target]
 
     security = session.get(Security, security_id)

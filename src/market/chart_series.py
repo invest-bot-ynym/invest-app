@@ -46,7 +46,7 @@ def price_series_through(
     ).first()
     if selection is None or selection.security_id is None:
         return None
-    bars = splits_bars_through(session, run.id, selection.security_id, through)
+    bars = splits_bars_through(session, run, selection.security_id, through)
     if not bars:
         return None
     return tuple(

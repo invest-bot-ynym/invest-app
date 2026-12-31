@@ -31,7 +31,7 @@ from src.analysis.price_materials import core_total_return
 from src.analysis.segments import Segment
 from src.domain.types import InstrumentStatus, Settings
 from src.market.holding_materials import dividend_yield_on
-from src.market.signal_inputs import COMPARE_SYMBOL, load_bars, load_closes, load_run
+from src.market.signal_inputs import COMPARE_SYMBOL, judged_bars, load_closes, load_run
 from src.storage import signals_repo
 from src.storage.instruments_repo import StoredInstrument, list_instruments
 from src.storage.models import CompanyMaterials
@@ -166,7 +166,7 @@ def load_brake(session: Session) -> Check:
     run = load_run(session) if trades else None
     vti_id = None if run is None else run.security_ids.get(COMPARE_SYMBOL)
     if run is not None and vti_id is not None:
-        vti = load_bars(session, run.run_id, vti_id).splits
+        vti = judged_bars(session, run, vti_id).splits
     return brake(list(trades), [_change(vti, trade.start, trade.end) for trade in trades])
 
 
@@ -177,7 +177,7 @@ def load_performance(session: Session) -> Performance:
     vti: dict[date, Fraction] = {}
     vti_total: dict[date, Fraction] = {}
     if run is not None and vti_id is not None:
-        vti = load_bars(session, run.run_id, vti_id).splits
+        vti = judged_bars(session, run, vti_id).splits
         vti_total = _total_closes(session, run.run_id, vti_id, vti)
 
     def core_line(instrument: StoredInstrument) -> HoldingLine:
@@ -185,7 +185,7 @@ def load_performance(session: Session) -> Performance:
         ret = vti_ret = gross = None
         security_id = None if run is None else run.security_ids.get(instrument.ticker)
         if run is not None and security_id is not None:
-            bars = load_bars(session, run.run_id, security_id)
+            bars = judged_bars(session, run, security_id)
             total = _total_closes(session, run.run_id, security_id, bars.splits)
             end = run.latest
             factor = None if start is None else bars.ratios.get(start)

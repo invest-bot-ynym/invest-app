@@ -32,6 +32,7 @@ class PriceRun:
     latest: date  # SPY の足のいちばん新しい取引日
     spy_days: frozenset[date]
     security_ids: dict[str, int]  # 銘柄 → security_id（保有と基準の、取れた行だけ）
+    outputsize: int  # 判定に使う本数。これより長く取ってある系列もある（`judged_bars`）
 
 
 @dataclass(frozen=True)
@@ -79,14 +80,15 @@ def load_closes(
 
 def load_run(session: Session) -> PriceRun | None:
     """完了した最新の価格 run。無いか、SPY の足が無ければ None。"""
-    run_id = session.scalar(
-        select(PriceFetchRun.id)
+    found = session.execute(
+        select(PriceFetchRun.id, PriceFetchRun.outputsize)
         .where(PriceFetchRun.status == "completed")
         .order_by(PriceFetchRun.id.desc())
         .limit(1)
-    )
-    if run_id is None:
+    ).first()
+    if found is None:
         return None
+    run_id, outputsize = found
     security_ids = {
         symbol: security_id
         for symbol, security_id in session.execute(
@@ -102,10 +104,10 @@ def load_run(session: Session) -> PriceRun | None:
     spy_id = security_ids.get(BENCHMARK_SYMBOL)
     if spy_id is None:
         return None
-    spy_days = frozenset(load_closes(session, run_id, spy_id, "splits"))
+    spy_days = frozenset(load_closes(session, run_id, spy_id, "splits", last=outputsize))
     if not spy_days:
         return None
-    return PriceRun(run_id, max(spy_days), spy_days, security_ids)
+    return PriceRun(run_id, max(spy_days), spy_days, security_ids, outputsize)
 
 
 def load_bars(
@@ -135,3 +137,8 @@ def load_bars(
         bad_days=bad,
         jump_day=jump_day,
     )
+
+
+def judged_bars(session: Session, run: PriceRun, security_id: int) -> SeriesBars:
+    """合図・候補の比べ・成績に使う足。値段の高さのために長く取った銘柄も、run の本数に切って読む（設計 31 章）。"""
+    return load_bars(session, run.run_id, security_id, last=run.outputsize)

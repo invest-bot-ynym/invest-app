@@ -612,7 +612,7 @@ def collect_holding_facts(
     """持っている個別株 1 つの事実と、立てる論点の条件。ETF は `ValueError`。`now` は naive UTC。
 
     `memos` は本文に入れる資料メモ（新しい順。自分の売買の値が無いことは呼ぶ側で確かめてある）。
-    `valuation` は候補の一式の値段の高さ（`market_entry.current_valuation`）。
+    `valuation` は値段の高さの（株価の日, 割合）。core のほかは None（`src/routes/prompts.py` の `_valuation`）。
     """
     if is_etf(session, instrument):
         raise ValueError("ETF に個別企業の論点は当てない")

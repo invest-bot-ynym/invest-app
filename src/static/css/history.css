@@ -13,6 +13,12 @@
   margin-top: 22px;
 }
 
+/* 合図と見送りの振り返り:1 件ごとに空ける */
+[data-section="signal_review"] .part__more + .part__line,
+[data-section="pass_review"] .part__more + .part__line {
+  margin-top: 18px;
+}
+
 /* 記録の 1 件:開く行の見出しに、記号・種類・日付と、見比べの行と、社の灯を積む */
 .record > summary {
   align-items: center;

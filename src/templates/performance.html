@@ -78,6 +78,7 @@
       <p class="part__line">{{ row.title }}</p>
       <p class="part__more">{{ row.date_text }}</p>
       {% if row.result_text %}<p class="part__more">{{ row.result_text }}</p>{% endif %}
+      {% if row.steps_text %}<p class="part__more">{{ row.steps_text }}</p>{% endif %}
       {% endfor %}
       {% if is_browser() %}
       <div class="acts">
