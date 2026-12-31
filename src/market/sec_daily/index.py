@@ -40,6 +40,9 @@ _FILED_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _CIK_RE = re.compile(r"[0-9]{1,10}")
 # 様式と会社名の境目（様式の列は幅 17 で、"SC 13G/A" のように空白を 1 つ含む様式もある）
 _TWO_SPACES = re.compile(r"[ \t]{2}")
+# 見出しの日付は「最後に処理した日」で、SEC が前の日を後から作り直すと戻る（2026-12-31 は、12-30 の行が全部
+# あるのに見出しが 12-29 だった）。その後の日の行を、壊れた一覧とみなさずに待つ日数（連休を挟んでも足りる長さ）
+MAX_DAYS_AFTER_HEADER = 7
 
 
 @dataclass(frozen=True)
@@ -123,7 +126,8 @@ def parse_full_index(text: str) -> FullIndex:
     改行は `\\n` だけ（行末の `\\r` は 1 つ落とす。CRLF も LF も読める）。`splitlines` は NEL・LS・FF などでも
     割れ、会社名にその文字が 1 つあるだけで四半期の取り込みが止まるので使わない。
     形が変わったときに黙って 0 件にならず、止まって知らせるため、読めない行が 1 行でもあれば失敗にする。
-    行の提出日が見出しの `Last Data Received` より後のときも失敗にする（一覧が壊れている）。
+    行の提出日が見出しの `Last Data Received` より `MAX_DAYS_AFTER_HEADER` 日を超えて後のときも失敗にする
+    （一覧が壊れている）。それより近い後の日の行は残す。使うのは、見出しがその日に届いた回（`filings_for_day`）。
     `text` が str でなければ `SecDailyError`。
     """
     if not isinstance(text, str):
@@ -157,9 +161,10 @@ def parse_full_index(text: str) -> FullIndex:
             filed = date.fromisoformat(filed_text)
         except ValueError as exc:
             raise SecDailyError(f"full-index の行の提出日が不正: {line[:120]!r}") from exc
-        if filed > last:
+        if (filed - last).days > MAX_DAYS_AFTER_HEADER:
             raise SecDailyError(
-                f"full-index の行の提出日が Last Data Received（{last}）より後: {line[:120]!r}"
+                f"full-index の行の提出日が Last Data Received（{last}）より {MAX_DAYS_AFTER_HEADER} 日を超えて後: "
+                f"{line[:120]!r}"
             )
         rows.append(Filing(cik=cik, form=form, filed=filed, path=path))
     return FullIndex(last_data_received=last, rows=tuple(rows))
@@ -168,7 +173,8 @@ def parse_full_index(text: str) -> FullIndex:
 def filings_for_day(index: FullIndex, day: date) -> tuple[Filing, ...] | None:
     """その日の提出のうち、財務の計算に使う様式（`ALLOWED_FORMS` の 4 つ）の行。
 
-    - `day` が `Last Data Received` より後なら `None`（まだ出ていない。追いつきを止める。失敗にしない）
+    - `day` が `Last Data Received` より後なら、行があっても `None`（まだ出ていない。追いつきを止める。失敗にしない。
+      作りかけの日を済みにしないため、見出しがその日に届くのを待つ）
     - `Last Data Received` 以前の、休みでない平日に、様式を問わず 1 行も無ければ `SecDailyError`
       （一覧が欠けているか、形が変わっているか、一覧に無い臨時の休み）
     - EDGAR の休みの日（`holidays.is_edgar_closed`）・週末は空
