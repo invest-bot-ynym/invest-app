@@ -1,4 +1,4 @@
-"""稼ぐ力と借金の、年度ごとの値（純粋関数。設計 docs/specs/2026-12-20-analysis-rebuild-design.md の 29 章）。
+"""稼ぐ力と借金の、年度ごとの値（純粋関数。設計 docs/specs/2026-12-20-analysis-rebuild-design.md の 29・33 章）。
 
 参考の表示だけに使う。候補の条件にも合図にも使わない。
 比率は `Fraction` のまま返し、丸めるのは表示側だけにする。
@@ -13,7 +13,8 @@ from enum import StrEnum
 from fractions import Fraction
 
 from src.scoring.fy_series import fy_values
-from src.scoring.normalize import FactsProvider, normalize_balance
+from src.scoring.normalize import FactsProvider, normalize_balance, select_fy_facts
+from src.scoring.tag_selection import SPECS
 from src.scoring.values import Available
 
 MAX_YEARS = 4
@@ -28,9 +29,14 @@ class DebtKind(StrEnum):
     TOTAL = "total"  # 負債の合計（総資産 − 株主資本）。長期の負債を読めない会社だけ
 
 
+class InterestKind(StrEnum):
+    EXPENSE = "expense"  # その年の費用にした利息
+    PAID = "paid"  # その年に現金で払った利息。費用の利息を読めない会社だけ
+
+
 @dataclass(frozen=True)
 class EarningYear:
-    """1 つの年度の値。`None` は、その年の値が無い。残高（`equity`・`debt`）は年度末のもの。"""
+    """1 つの年度の値。`None` は、その年の値が無い。残高（`equity`・`debt`・`inventory`）は年度末のもの。"""
 
     end: date
     net_income: Fraction | None = None
@@ -38,6 +44,9 @@ class EarningYear:
     operating_cash: Fraction | None = None
     equity: Fraction | None = None
     debt: Fraction | None = None
+    operating_income: Fraction | None = None
+    interest: Fraction | None = None
+    inventory: Fraction | None = None
 
     @property
     def roe(self) -> Fraction | None:
@@ -59,6 +68,16 @@ class EarningYear:
         """負債 ÷ 年度末の株主資本。株主資本が 0 以下なら None。"""
         return _over_positive(self.debt, self.equity)
 
+    @property
+    def interest_cover(self) -> Fraction | None:
+        """営業利益 ÷ 利息。利息が 0 の年は、割れないので None（利息が無いことは `interest` で見分ける）。"""
+        return _over_positive(self.operating_income, self.interest)
+
+    @property
+    def inventory_turnover(self) -> Fraction | None:
+        """売上 ÷ 年度末の在庫。"""
+        return _over_positive(self.revenue, self.inventory)
+
 
 def _over_positive(top: Fraction | None, bottom: Fraction | None) -> Fraction | None:
     if top is None or bottom is None or bottom <= 0:
@@ -70,12 +89,13 @@ def _over_positive(top: Fraction | None, bottom: Fraction | None) -> Fraction | 
 class EarningPower:
     """`years` は古い順で最大 `MAX_YEARS`。純利益の通年の値が 2 つそろわなければ空。
 
-    `debt_kind` は、どの年の `debt` にも共通（年ごとに比べるので、混ぜない）。
+    `debt_kind`・`interest_kind` は、どの年にも共通（年ごとに比べるので、混ぜない）。
     """
 
     years: tuple[EarningYear, ...] = ()
     is_finance: bool = False
     debt_kind: DebtKind = DebtKind.LONG_TERM
+    interest_kind: InterestKind = InterestKind.EXPENSE
 
 
 def is_finance(sic: int | None) -> bool:
@@ -91,6 +111,26 @@ def _balances(
         if isinstance(result, Available):
             found[end] = Fraction(result.value.val, result.value.scale)
     return found
+
+
+def _interest(
+    provider: FactsProvider, ends: tuple[date, ...], *, as_of: datetime, fye_month: int
+) -> tuple[InterestKind, dict[date, Fraction]]:
+    """利息と、その種類。最新の年の値があるタグのうち、いちばん多くの年がそろうもの 1 つを使う。
+
+    会社は途中でタグを替えることがある。優先の順だけで選ぶと、最新の年に値の無い、前のタグに当たる。
+    """
+    for kind, name in ((InterestKind.EXPENSE, "interest_expense"), (InterestKind.PAID, "interest_paid")):
+        spec = SPECS[name]
+        found = []
+        for tag in spec.tag_priority:
+            facts = select_fy_facts(provider, spec, tag, as_of=as_of, fye_month=fye_month)
+            values = {fact.end: Fraction(fact.val, fact.scale) for fact in facts if fact.end in ends}
+            if ends[-1] in values:
+                found.append(values)
+        if found:
+            return kind, max(found, key=len)  # 同じ数なら、優先の順で先のもの
+    return InterestKind.EXPENSE, {}
 
 
 def earning_power(
@@ -118,6 +158,9 @@ def earning_power(
         total = {end: assets[end] - equity[end] for end in ends if end in assets and end in equity}
         if ends[-1] in total:
             kind, debt = DebtKind.TOTAL, total
+    operating_income = flows("operating_income")
+    inventory = _balances("inventory", provider, ends, as_of=as_of)
+    interest_kind, interest = _interest(provider, ends, as_of=as_of, fye_month=fye_month)
     return EarningPower(
         years=tuple(
             EarningYear(
@@ -127,9 +170,13 @@ def earning_power(
                 operating_cash=operating_cash.get(end),
                 equity=equity.get(end),
                 debt=debt.get(end),
+                operating_income=operating_income.get(end),
+                interest=interest.get(end),
+                inventory=inventory.get(end),
             )
             for end in ends
         ),
         is_finance=finance,
         debt_kind=kind,
+        interest_kind=interest_kind,
     )

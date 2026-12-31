@@ -197,7 +197,7 @@ def _convert_point(
         return
     if point.get("accn") != accn:
         return
-    converted = _to_fact(point, item, cik=cik, accn=accn, limit=limit, drops=drops, problems=problems)
+    converted = to_fact(point, item, cik=cik, accn=accn, limit=limit, drops=drops, problems=problems)
     if converted is None:
         return
     fact, label = converted
@@ -211,7 +211,7 @@ def _convert_point(
         problems.append(f"同じ鍵で値が違う 2 件: {label}")
 
 
-def _to_fact(
+def to_fact(
     point: dict[object, object],
     item: MetricItem,
     *,
@@ -369,7 +369,7 @@ def _analysis_convert(companyfacts: object, *, cik: int, accn: str | None) -> An
             if not item.is_instant and point.get("start") is None:
                 drops["no_start"] += 1
                 continue
-            converted = _to_fact(
+            converted = to_fact(
                 point, item, cik=cik, accn=point_accn, limit=_one_year_after(filed),
                 drops=drops, problems=problems, drop_out_of_range=True,
             )  # fmt: skip

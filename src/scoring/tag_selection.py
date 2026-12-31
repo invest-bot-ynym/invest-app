@@ -149,6 +149,13 @@ SPECS: dict[str, MetricInputSpec] = {
         # 期中平均の株式数。平均なので、足し引きで四半期を作れない（提出が載せた期間のまま比べる）
         _spec("average_shares", ("WeightedAverageNumberOfSharesOutstandingBasic",),
               Quarterization.NONE_FY, unit="shares"),
+        # --- 稼ぐ力と借金の足し分（②の設計 33 章）。年度の値だけを持つ（`src/market/year_figures.py`）---
+        _spec("inventory", ("InventoryNet",), Quarterization.NONE_INSTANT),
+        _spec("interest_expense",
+              ("InterestExpense", "InterestExpenseNonoperating", "InterestAndDebtExpense",
+               "InterestExpenseDebt"),
+              Quarterization.NONE_FY),
+        _spec("interest_paid", ("InterestPaidNet",), Quarterization.NONE_FY),
     )
 }
 

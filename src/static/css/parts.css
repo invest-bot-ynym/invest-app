@@ -1283,6 +1283,8 @@ li + li > .stock {
   font-size: 16px;
   font-weight: 700;
   line-height: 1.4;
+  word-break: keep-all; /* 狭い幅では、語の途中でなく「÷」の前後の空きで折る */
+  overflow-wrap: anywhere; /* それでも入らない幅（320px）では、表がはみ出さないよう語の途中でも折る */
 }
 
 .years th small {

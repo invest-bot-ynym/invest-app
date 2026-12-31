@@ -9,6 +9,7 @@
         --baseline data/baselines/fsds-window-2023q3-2026q2.json
     python -m src.market.cli fsds-gate-approve --run <run_id> --approvals approve.jsonl
     python -m src.market.cli fsds-release-check
+    python -m src.market.cli year-figures # 年度ごとの在庫と利息を足す（毎日の処理だけで流す。src/market/year_figures.py）
     python -m src.market.cli materials    # 会社ごとの財務と配当の材料を作り直す（変わった会社だけ）
 
 SEC は User-Agent に連絡先を求めている。名乗らずに叩くとブロックされるので、
@@ -97,6 +98,7 @@ from src.market.twelve_data import (
     build_get_json,
 )
 from src.market.universe_import import import_universe
+from src.market.year_figures import fill_year_figures
 from src.storage.engine import build_engine, build_session_factory
 from src.storage.prices_schema import ensure_prices_schema
 from src.storage.promotion import (
@@ -131,7 +133,7 @@ _FSDS_CACHE_DIR = _REPO_ROOT / "data" / "private" / "fsds_cache"
 # 使わないのに名乗りを求める」側へ倒れる（fsds-quarantine / fsds-approve は
 # ローカルのファイルしか触らない）。
 _NETWORK_COMMANDS = frozenset(
-    {"universe", "submissions", "fsds-fetch", "shares", "sec-daily", "analysis-fill"}
+    {"universe", "submissions", "fsds-fetch", "shares", "sec-daily", "analysis-fill", "year-figures"}
 )
 
 # analysis-fill が予算で止まったときの終了コード（`remaining` が 1 以上。作り直し② A 部 Task 3）
@@ -347,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
             "candidates",
             "sec-daily",
             "analysis-fill",
+            "year-figures",
             "materials",
         ),
     )
@@ -602,7 +605,9 @@ def main(argv: list[str] | None = None) -> int:
                         return _run_analysis_fill(
                             session, fetch, budget_seconds=args.budget_seconds, ciks=analysis_ciks
                         )
-                    # 残る取得系は submissions だけ（shares・sec-daily・analysis-fill は上で分岐済み。
+                    if args.command == "year-figures":
+                        return _run_year_figures(session, fetch)
+                    # 残る取得系は submissions だけ（ほかは上で分岐済み。
                     # argparse の choices が保証する）
                     return _run_submissions(
                         session, fetch, args.max_age_days, args.submissions_since
@@ -786,6 +791,17 @@ def _run_analysis_fill(
         f"payments_filled={summary.payments_filled}"
     )
     return _EXIT_BUDGET_STOP if summary.remaining else 0
+
+
+def _run_year_figures(session: Session, fetch: Callable[[str], str]) -> int:
+    """年度ごとの在庫と利息を足す。出力は数だけ（銘柄・値・URL は出さない）。"""
+    summary = fill_year_figures(session, fetch=fetch, now=datetime.now(UTC).replace(tzinfo=None))
+    print(
+        f"frames={summary.frames} empty={summary.empty} rows={summary.rows} "
+        f"conflicts={summary.conflicts} dropped={summary.dropped} asked={summary.asked} "
+        f"found={summary.found} failed={summary.failed} remaining={summary.remaining}"
+    )
+    return 0
 
 
 def _run_materials(session: Session) -> int:

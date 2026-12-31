@@ -13,7 +13,7 @@ from typing import Any
 
 from src.analysis.segments import Segment
 
-POINTS_VERSION = 5
+POINTS_VERSION = 6
 
 
 class Condition(StrEnum):
@@ -110,7 +110,7 @@ POINTS: tuple[PointSpec, ...] = (
         "負債と現金の向き",
         "負債と営業キャッシュフローの向きは、配当を続ける妨げになっていないか",
         "妨げになっていない",
-        ("debt", "operating_cf", "fy_debt_to_equity"),
+        ("debt", "operating_cf", "fy_debt_to_equity", "fy_interest_cover"),
         _CORE,
     ),
     PointSpec(
@@ -118,7 +118,7 @@ POINTS: tuple[PointSpec, ...] = (
         "稼ぐ力",
         "自分の資本で稼ぐ力（ROE）は、現金を伴って年度ごとに続いているか",
         "続いている",
-        ("fy_roe", "fy_cash_backing", "fy_cash_margin", "fy_debt_to_equity"),
+        ("fy_roe", "fy_cash_backing", "fy_cash_margin", "fy_debt_to_equity", "fy_inventory_turnover"),
         _CORE,
     ),
     PointSpec(
@@ -216,7 +216,7 @@ POINTS: tuple[PointSpec, ...] = (
         "育ち方",
         "育ち方（資産の伸びと利益の伸びの釣り合い）は保たれているか",
         "保たれている",
-        ("asset_profit_gap", "condition:gap", "signal:multibagger_growth_worse"),
+        ("asset_profit_gap", "condition:gap", "signal:multibagger_growth_worse", "fy_inventory_turnover"),
         _MULTIBAGGER,
     ),
     PointSpec(
@@ -230,9 +230,9 @@ POINTS: tuple[PointSpec, ...] = (
     PointSpec(
         "leverage",
         "負債の重さ",
-        "株主資本に対する負債は、年度ごとに重くなっていないか",
+        "株主資本に対する負債と、営業利益に対する利息は、年度ごとに重くなっていないか",
         "重くなっていない",
-        ("fy_debt_to_equity",),
+        ("fy_debt_to_equity", "fy_interest_cover"),
         _MULTIBAGGER,
     ),
     PointSpec(

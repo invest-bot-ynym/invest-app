@@ -208,6 +208,13 @@ jobs:
           esac
 
       # ---- 追いついた回だけ（追いついていない回は、検査と保存だけで終える。判断 5）----
+      # 材料の前に流す（財務の行が増えた会社の材料は作り直しになるので、同じ回で済ませる）
+      - name: 年度ごとの在庫と利息を足す（失敗しても続ける。次の回が取り直す）
+        if: steps.ingest.outputs.caught_up == 'true'
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: python -m src.market.cli year-figures || echo "::warning::year-figures が失敗しました。在庫と利息は前の回までの値のまま続けます"
+
       - name: 会社ごとの財務と配当の材料を作る（変わった会社だけ）
         if: steps.ingest.outputs.caught_up == 'true'
         run: python -m src.market.cli materials

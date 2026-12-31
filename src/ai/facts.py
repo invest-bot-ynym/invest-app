@@ -66,7 +66,7 @@ from src.market.price_metric_inputs import load_price_metrics
 from src.market.sec_daily.filings_8k import item_labels
 from src.market.thesis_inputs import numbers_of
 from src.market.us_market_time import to_new_york
-from src.scoring.earning_power import DebtKind, EarningPower, EarningYear
+from src.scoring.earning_power import DebtKind, EarningPower, EarningYear, InterestKind
 from src.scoring.fy_series import FySeries
 from src.scoring.values import Available
 from src.storage import theses_repo
@@ -510,6 +510,12 @@ def _backing(year: EarningYear) -> str:
     return _times(year.cash_backing)
 
 
+def _cover(year: EarningYear) -> str:
+    if year.operating_income is not None and year.interest == 0:
+        return "利息が無い"
+    return _times(year.interest_cover)
+
+
 _EARNING_LINES: tuple[tuple[str, str, Callable[[EarningYear], str]], ...] = (
     ("fy_roe", "ROE（純利益 ÷ 年度末の株主資本）", lambda y: _over_equity(y, _share(y.roe))),
     ("fy_cash_backing", "営業キャッシュフロー ÷ 純利益", _backing),
@@ -519,11 +525,18 @@ _EARNING_LINES: tuple[tuple[str, str, Callable[[EarningYear], str]], ...] = (
         "{debt} ÷ 年度末の株主資本",
         lambda y: _over_equity(y, _times(y.debt_to_equity)),
     ),
+    ("fy_interest_cover", "営業利益 ÷ {interest}", _cover),
+    ("fy_inventory_turnover", "売上 ÷ 年度末の在庫", lambda y: _times(y.inventory_turnover)),
 )
 _DEBT_NAME = {
     DebtKind.LONG_TERM: "長期の負債",
     DebtKind.TOTAL: "負債の合計（総資産 − 株主資本。買掛金なども含む）",
 }
+_INTEREST_NAME = {
+    InterestKind.EXPENSE: "支払利息",
+    InterestKind.PAID: "その年に現金で払った利息",
+}
+_NO_INVENTORY = "在庫の値が無い（在庫を持たない会社か、決算のデータから読み取れない会社）"
 EARNING_KEYS = frozenset(key for key, _, _ in _EARNING_LINES)
 
 
@@ -531,9 +544,13 @@ def earning_facts(power: EarningPower) -> list[Fact]:
     """稼ぐ力と借金（年度ごと）。銀行・証券・保険には、ROE のほかを当てない。"""
     facts = []
     for key, name, text in _EARNING_LINES:
-        name = f"{name.format(debt=_DEBT_NAME[power.debt_kind])}（年度ごと。新しい順）"
+        name = name.format(debt=_DEBT_NAME[power.debt_kind], interest=_INTEREST_NAME[power.interest_kind])
+        name = f"{name}（年度ごと。新しい順）"
         if power.is_finance and key != "fy_roe":
             facts.append(Fact(key, name, "銀行・証券・保険なので当てはめない"))
+            continue
+        if key == "fy_inventory_turnover" and power.years and all(y.inventory is None for y in power.years):
+            facts.append(Fact(key, name, _NO_INVENTORY))
             continue
         periods = tuple(f"{fmt.fiscal_period(y.end)} {text(y)}" for y in reversed(power.years))
         facts.append(Fact(key, name, DATA_MISSING, periods=periods))
