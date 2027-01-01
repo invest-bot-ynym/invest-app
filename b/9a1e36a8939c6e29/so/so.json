@@ -1,0 +1,22 @@
+[
+ {
+  "path": "/lib/python3.14/site-packages/_cffi_backend.cpython-314-wasm32-emscripten.so",
+  "url": "so/00.so",
+  "sha256": "4f531f20ac67dbb01a6770a77ccd1a5899cd3d7e4943991e2aa5c148a2f4cb58"
+ },
+ {
+  "path": "/lib/python3.14/site-packages/cryptography/hazmat/bindings/_rust.abi3.so",
+  "url": "so/01.so",
+  "sha256": "641c1f20c75c5632559bf465f82cb83b83d15fd87920f12113d5499ffde612b4"
+ },
+ {
+  "path": "/lib/python3.14/site-packages/markupsafe/_speedups.cpython-314-wasm32-emscripten.so",
+  "url": "so/02.so",
+  "sha256": "547073fefee009e3e8daa0e28d4cd108752cab59392b6a556b3095d5bee3982f"
+ },
+ {
+  "path": "/lib/python3.14/site-packages/pydantic_core/_pydantic_core.cpython-314-wasm32-emscripten.so",
+  "url": "so/03.so",
+  "sha256": "94477475eb48c67b6b25fd47a7955c1d01479f7971522aff90215bb517be8246"
+ }
+]

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- 主役のゲージ: 金属の縁の中に、斜めの区画が 3 つ。左端だけが合図の朱。
+       SVG は CSS 変数を favicon では解決できないので、tokens.css の値をそのまま書く
+       （tests/test_css_tokens.py が、tokens.css に無い色と 6 桁 16 進以外の書き方を見つける）。 -->
+  <rect width="32" height="32" fill="#0d1b34" />
+  <polygon points="3,9 29,9 29,23 3,23" fill="#0b0d13" stroke="#f2f6fa" stroke-width="2" />
+  <polygon points="5,11 12,11 9,21 5,21" fill="#ff7a58" />
+  <polygon points="13.5,11 20,11 17,21 10.5,21" fill="#6fa8ff" />
+  <polygon points="21.5,11 27,11 27,21 18.5,21" fill="#6fa8ff" />
+</svg>

@@ -1,0 +1,111 @@
+/* データ・設定画面。色は必ず var(--…) で参照する。部品は parts.css。 */
+
+/* 見直しの線の行の右の値 */
+.rule-value {
+  text-align: right;
+  font: 600 18px/1.3 var(--digits);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.rule-value small {
+  display: block;
+  font-weight: 400;
+}
+
+/* 説明の画面が無い決まりと、そのほかの値: 名前（下に何の数か）と値 */
+.rule-facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.rule-facts dt {
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.rule-facts small {
+  display: block;
+  font-weight: 400;
+  line-height: 1.5;
+  word-break: auto-phrase;
+}
+
+.rule-facts dd {
+  flex: none;
+  text-align: right;
+  font: 600 17px/1.3 var(--digits);
+}
+
+.rule-changed {
+  margin-top: 10px;
+}
+
+.setting-stock .stock__end {
+  align-items: center;
+  font: 500 14px/1.25 var(--words);
+}
+
+/* まだの欄（曇った区画の銘柄） */
+.setting-stock > .is-missing {
+  display: block;
+  color: var(--label);
+}
+
+/* 線の値の画面: 枠ごとのまとまりと、単位 */
+.rule-group + .rule-group {
+  margin-top: 44px;
+}
+
+.write__box > .write__unit {
+  margin-left: auto;
+  font: 500 17px/1 var(--words);
+}
+
+/* 変更の記録 */
+.rule-change {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 10px 0;
+  font-size: 15px;
+}
+
+.rule-change + .rule-change {
+  border-top: 1px solid var(--rule);
+}
+
+.rule-change__date {
+  color: var(--sub);
+  font-size: 13px;
+}
+
+.rule-change__values {
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.rule-change__reason {
+  flex-basis: 100%;
+}
+
+/* 公開データの状態の知らせ・銘柄の検疫の知らせ（P3 Task 10）。長い文言は折り返す（はみ出さない・切らない） */
+.data-notice {
+  margin: 12px 0;
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--alert);
+}
+
+/* 色は先頭の記号で決める: ! は朱、? は脇の文の色 */
+.data-notice[data-kind="neutral"] {
+  color: var(--sub);
+}

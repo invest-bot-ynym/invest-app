@@ -1,0 +1,1496 @@
+/* ゲージの外の部品。形と使い分けは docs/design/2026-12-25-p4-parts.md。
+   物は 2 種類だけ: 光るガラス＝今の状態（読む）・黒いガラス＝押せる（する）。読む物は箱に入れず、場面の上に直接置く。
+   光るガラスの絵（../glass/）は、主役のゲージを正面から描いたもの（tools/scene/shoot/bake.mjs）。色は必ず var(--…) で参照する。 */
+
+/* 位置と長さ（0〜100）は、at.css のクラス at-0〜at-100 が --at に入れる（CSP がインラインの style を止めるため） */
+
+/* --- 場面の絵（ゲージの無い画面） --------------------------------------------- */
+
+.place {
+  position: fixed;
+  z-index: 0;
+  inset: 0;
+  max-width: 430px;
+  height: 100vh;
+  height: 100lvh;
+  margin: 0 auto;
+  pointer-events: none;
+  transition: opacity 0.35s;
+}
+
+.place::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--plate) var(--plate-at) / var(--plate-size) no-repeat;
+  -webkit-mask-image: var(--plate-fade);
+  mask-image: var(--plate-fade);
+}
+
+.place::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 90px;
+  background: linear-gradient(var(--veil-72), transparent);
+}
+
+.is-scrolled .place {
+  opacity: 0.34;
+}
+
+/* 絵のある画面の、画面の題と 1 文 */
+.screen:not(:has(.hero)) .sheet--place {
+  padding-top: 172px;
+}
+
+.opening {
+  position: relative;
+  isolation: isolate;
+  margin-bottom: 34px;
+  padding: 0 var(--gutter);
+}
+
+/* 文字の後ろだけ、絵の明るい所（鏡の縁・卓上の灯り）を地の色で沈める */
+.opening::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -34px 0 -26px;
+  background: linear-gradient(transparent, var(--veil-72) 44% 76%, transparent);
+}
+
+.opening h1 {
+  font-size: 31px;
+  font-weight: 500;
+  line-height: 1.36;
+  text-shadow: var(--number-shade);
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+.opening p {
+  margin-top: 6px;
+  color: var(--sub);
+  font-size: 15px;
+  line-height: 1.6;
+  text-wrap: pretty;
+  word-break: auto-phrase;
+}
+
+/* --- 主役を画面の 6 割で止める画面（よく触る操作を、開いた直後に見せる） -------------- */
+
+.hero[data-size="part"] {
+  min-height: min(66vh, 590px);
+  min-height: min(66svh, 590px);
+  padding-bottom: 0;
+}
+
+.hero[data-size="part"] .hero__words::before {
+  bottom: -40px;
+}
+
+.hero[data-size="part"] .hero__num {
+  font-size: min(92px, 23vw, 12vh);
+}
+
+.screen .hero[data-size="part"] + .sheet {
+  margin-top: 0;
+  padding-top: 28px;
+}
+
+/* --- 節 ------------------------------------------------------------------- */
+
+.part {
+  position: relative;
+  margin: 0 var(--gutter);
+  padding: 0 0 60px;
+}
+
+.part__title {
+  display: flex;
+  align-items: baseline;
+  gap: 0 10px;
+  margin-bottom: 12px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.4;
+  letter-spacing: 0.01em;
+}
+
+.part__title > i {
+  flex: none;
+  font-size: 0.78em;
+}
+
+.part__title small {
+  flex: none;
+  margin-left: auto;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+
+/* 節の中の小見出し */
+.part__name {
+  margin: 30px 0 8px;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.part__line {
+  font-size: 17px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  word-break: auto-phrase;
+}
+
+.part__line + .part__line {
+  margin-top: 4px;
+}
+
+.part__more {
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  word-break: auto-phrase;
+}
+
+.part__line + .part__more,
+.part__more + .part__more {
+  margin-top: 4px;
+}
+
+.part__title + .part__name {
+  margin-top: 4px;
+}
+
+.part__name small {
+  margin-left: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* 主役のすぐ下に続く、判断の 2 枚 */
+.part--first {
+  padding-bottom: 48px;
+}
+
+/* 中身が「ありません」だけの節は、短く詰める */
+.part--none {
+  padding-bottom: 26px;
+}
+
+.part--none .part__title {
+  margin-bottom: 2px;
+}
+
+* + .gap {
+  margin-top: 26px;
+}
+
+.gap > * + .part__more {
+  margin-top: 6px;
+}
+
+/* 記号と文の並び（見張る数字・過去の合図） */
+.checks > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+  padding: 9px 0;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+.checks > li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.checks > li > i {
+  flex: none;
+  width: 1.1em;
+  font-weight: 700;
+}
+
+.checks > li:has(> i) {
+  flex-wrap: nowrap;
+}
+
+.checks > li > small {
+  flex-basis: 100%;
+}
+
+/* 書いた人の改行を残す文（投資理由・AI の答え） */
+.is-kept {
+  white-space: pre-wrap;
+}
+
+/* --- 光るガラス --------------------------------------------------------------- */
+
+/* 区画の列: 主役のゲージを小さくした物。data-cell は主役と同じ（clear・off・wait・hit） */
+.cells {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+  height: 20px;
+  padding: 3px;
+  border-radius: var(--round-glass);
+  background: var(--cell-dark);
+  box-shadow: var(--cell-shade);
+}
+
+.cells::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.75px;
+  border-radius: var(--round-glass);
+  background: var(--metal);
+  pointer-events: none;
+  -webkit-mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+}
+
+.cells > i {
+  flex: 1;
+  background: url("../glass/off.webp") 50% 50% / 260px auto;
+  transform: skewX(-14deg);
+}
+
+.cells > i:first-child {
+  margin-left: -4px;
+}
+
+.cells > i:last-child {
+  margin-right: -4px;
+}
+
+.cells > [data-cell="clear"] {
+  background: url("../glass/lit.webp") 12% 40% / 260px auto;
+}
+
+/* 隣どうしで同じ模様に見えないように、絵の位置をずらす */
+.cells > [data-cell="clear"]:nth-child(2n) {
+  background-position: 46% 70%;
+}
+
+.cells > [data-cell="clear"]:nth-child(3n) {
+  background-position: 80% 30%;
+}
+
+.cells > [data-cell="clear"]:nth-child(5n) {
+  background-position: 64% 55%;
+}
+
+.cells > [data-cell="wait"] {
+  background-image: url("../glass/fog.webp");
+}
+
+.cells > [data-cell="hit"] {
+  background: url("../glass/hit.webp") 45% 60% / 190px auto;
+}
+
+/* 主役の割れたゲージと同じく、左の端だけが燃え、残りは暗いガラスにひびが走る */
+.cells > [data-cell="hit"]:nth-child(n + 3) {
+  filter: brightness(0.5) saturate(1.35);
+}
+
+.cells > [data-cell="hit"]:nth-child(2) {
+  filter: brightness(0.72) saturate(1.2);
+}
+
+/* 灯: 区画 1 つ。済んだ・まだ */
+.lamp {
+  flex: none;
+  width: 36px;
+}
+
+/* ものさし: 値が、基準のどちら側に、どれだけあるか */
+.scale + .scale {
+  margin-top: 26px;
+}
+
+.scale__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.scale__name {
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.45;
+  word-break: auto-phrase;
+}
+
+.scale__name small {
+  display: inline-block;
+  margin-left: 8px;
+  font-weight: 400;
+}
+
+.scale__value {
+  flex: none;
+  font: 600 22px/1.2 var(--digits);
+  font-variant-numeric: tabular-nums;
+}
+
+.scale__value--words {
+  font: 600 17px/1.4 var(--words);
+}
+
+.scale__value > i {
+  margin-right: 7px;
+  color: var(--alert);
+  font: 700 17px/1 var(--words);
+}
+
+.scale__value > i.is-unknown {
+  color: var(--sub);
+}
+
+.scale__tube {
+  position: relative;
+  height: 10px;
+  margin-top: 12px;
+  border-radius: var(--round-tube);
+  background: url("../glass/off.webp") 50% 50% / 420px auto;
+  box-shadow: var(--tube);
+}
+
+.scale__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: calc(var(--at) * 1%);
+  border-radius: var(--round-tube);
+  background: url("../glass/lit.webp") 0 44% / 420px auto;
+  box-shadow: var(--glow-lit);
+}
+
+/* 今の値の所に立つ光の棒 */
+.scale__fill::after {
+  content: "";
+  position: absolute;
+  top: -4px;
+  right: -1.5px;
+  bottom: -4px;
+  width: 3px;
+  border-radius: var(--round-tube);
+  background: var(--tip);
+  box-shadow: var(--tip-lit);
+}
+
+.scale[data-state="bad"] .scale__fill {
+  background: url("../glass/hit.webp") 42% 58% / 300px auto;
+  box-shadow: var(--glow-hit);
+}
+
+.scale[data-state="bad"] .scale__fill::after {
+  box-shadow: var(--tip-hit);
+}
+
+/* 値の無い管は曇る。前の判定の値を出すときは、その長さだけ曇ったガラスにする */
+.scale[data-state="unknown"] .scale__tube:not(:has(.scale__fill)),
+.scale[data-state="unknown"] .scale__fill {
+  background: url("../glass/fog.webp") 30% 50% / 420px auto;
+}
+
+.scale[data-state="unknown"] .scale__fill,
+.scale[data-state="unknown"] .scale__fill::after {
+  box-shadow: none;
+}
+
+/* 基準の線と、その名前 */
+.scale__line {
+  position: absolute;
+  top: -5px;
+  bottom: -9px;
+  left: calc(var(--at) * 1%);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--base-line);
+  transform: skewX(-9deg);
+}
+
+.scale__base {
+  position: relative;
+  left: clamp(0px, calc(var(--at) * 1% - 42px), calc(100% - 104px));
+  width: max-content;
+  max-width: 100%;
+  margin-top: 11px;
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+/* 2 本の比べ: 前と今・A と B・自分と VTI */
+.pair {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 14px;
+  margin-top: 14px;
+}
+
+.pair dt {
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.pair dd {
+  font: 600 18px/1.2 var(--digits);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.pair .is-now {
+  color: var(--ink);
+}
+
+.pair dd.is-now {
+  font-size: 24px;
+}
+
+.pair .bar2 {
+  height: 14px;
+}
+
+.bar2 > i {
+  display: block;
+  width: calc(var(--at) * 1%);
+  min-width: 3px;
+  height: 100%;
+  border-radius: var(--round-tube);
+  background: url("../glass/fog.webp") 30% 50% / 420px auto;
+  box-shadow: var(--bar-was);
+}
+
+.bar2.is-now > i {
+  background: url("../glass/lit.webp") 10% 40% / 420px auto;
+  box-shadow: var(--bar-now);
+}
+
+/* 前と今 */
+.turn {
+  display: grid;
+  grid-template-columns: 1fr 18px 1fr;
+  align-items: center;
+  gap: 0 10px;
+}
+
+.turn + .turn {
+  margin-top: 26px;
+}
+
+.turn__to {
+  color: var(--label);
+  font-size: 20px;
+  text-align: center;
+}
+
+.turn small {
+  display: block;
+}
+
+.turn .cells {
+  margin: 7px 0 9px;
+}
+
+.turn b {
+  display: block;
+  font: 600 20px/1.3 var(--digits);
+  font-variant-numeric: tabular-nums;
+}
+
+.turn em {
+  display: block;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.turn__was b {
+  color: var(--sub);
+}
+
+/* 大きな数と単位 */
+.count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+}
+
+.count b {
+  font: 300 64px/1 var(--digits);
+  font-stretch: 84%;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+.count span {
+  font-size: 18px;
+}
+
+.count small {
+  margin-left: auto;
+  font-size: 15px;
+}
+
+/* --- 黒いガラス（押せる物。読む物には使わない） ------------------------------------ */
+
+.act,
+.pick {
+  position: relative;
+  isolation: isolate;
+}
+
+.act::before,
+.pick::before {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  border-radius: var(--round-control);
+  background: var(--glass);
+  box-shadow: var(--glass-shadow);
+}
+
+/* 縁は、下のメニューより細くする（同じ太さだと、何枚か並んだときに重い） */
+.act::after,
+.pick::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  padding: 1.25px;
+  border-radius: var(--round-control);
+  background: var(--metal);
+  opacity: 0.72;
+  pointer-events: none;
+  -webkit-mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+}
+
+/* 押せる板 */
+.act {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 14px 11px 16px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+
+.act:active,
+.main:active {
+  transform: translateY(1px) scale(0.985);
+}
+
+.act__text {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+}
+
+.act__text small {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.acts {
+  display: grid;
+  gap: 12px;
+}
+
+.acts > form {
+  display: contents;
+}
+
+* + .acts {
+  margin-top: 20px;
+}
+
+.part__title + .acts {
+  margin-top: 0;
+}
+
+/* 判断の 2 枚。どちらかを勧めないよう、大きさも明るさも同じにする */
+.acts--two {
+  grid-template-columns: 1fr 1fr;
+}
+
+.acts--two .act {
+  align-items: flex-start;
+  height: 100%;
+  padding: 13px 14px 14px;
+}
+
+/* アイコン。形は ../icons/、色はタブのラベルの色。意味をアイコンだけで伝えない */
+.icon {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  background: var(--label);
+  -webkit-mask: var(--shape) center / contain no-repeat;
+  mask: var(--shape) center / contain no-repeat;
+}
+
+.icon--next {
+  width: 15px;
+  height: 15px;
+  --shape: url("../icons/next.svg");
+}
+
+.icon--add { --shape: url("../icons/add.svg"); }
+.icon--ask { --shape: url("../icons/ask.svg"); }
+.icon--calendar { --shape: url("../icons/calendar.svg"); }
+.icon--check { --shape: url("../icons/check.svg"); }
+.icon--copy { --shape: url("../icons/copy.svg"); }
+.icon--done { --shape: url("../icons/done.svg"); }
+.icon--drop { --shape: url("../icons/drop.svg"); }
+.icon--edit { --shape: url("../icons/edit.svg"); }
+.icon--file { --shape: url("../icons/file.svg"); }
+.icon--finger { --shape: url("../icons/finger.svg"); }
+.icon--help { --shape: url("../icons/help.svg"); }
+.icon--history { --shape: url("../icons/history.svg"); }
+.icon--key { --shape: url("../icons/key.svg"); }
+.icon--link { --shape: url("../icons/link.svg"); }
+.icon--list { --shape: url("../icons/list.svg"); }
+.icon--mark { --shape: url("../icons/mark.svg"); }
+.icon--note { --shape: url("../icons/note.svg"); }
+.icon--out { --shape: url("../icons/out.svg"); }
+.icon--pass { --shape: url("../icons/pass.svg"); }
+.icon--paste { --shape: url("../icons/paste.svg"); }
+.icon--phone { --shape: url("../icons/phone.svg"); }
+.icon--save { --shape: url("../icons/save.svg"); }
+.icon--scales { --shape: url("../icons/scales.svg"); }
+.icon--shield { --shape: url("../icons/shield.svg"); }
+.icon--sold { --shape: url("../icons/sold.svg"); }
+.icon--swap { --shape: url("../icons/swap.svg"); }
+.icon--target { --shape: url("../icons/target.svg"); }
+.icon--time { --shape: url("../icons/time.svg"); }
+.icon--trash { --shape: url("../icons/trash.svg"); }
+.icon--trophy { --shape: url("../icons/trophy.svg"); }
+.icon--undo { --shape: url("../icons/undo.svg"); }
+
+/* 白いボタン: いま押す物が 1 つに決まる画面だけ。1 画面に 1 つ */
+.main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 58px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: var(--round-control);
+  background: var(--primary-cell);
+  box-shadow: var(--primary-edge);
+  color: var(--on-primary);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+
+.main:active {
+  box-shadow: var(--primary-edge-down);
+}
+
+.main .icon {
+  background: var(--on-primary);
+}
+
+:is(.main, .act):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* 選ぶ帯（4 つまで）。選んだ所は、下のメニューと同じくタブの色で点く */
+.pick {
+  display: flex;
+  height: 54px; /* 上下の 5px を除いた押せる高さが 44px */
+  padding: 5px 6px;
+}
+
+.pick > * {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--sub);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pick > * + *::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: -0.75px;
+  width: 1.5px;
+  background: var(--dash);
+  transform: skewX(-9deg);
+}
+
+.pick > .is-on {
+  color: var(--on-pill);
+}
+
+.pick > .is-on::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 1px 2px;
+  border-radius: var(--round-cell);
+  background: var(--pill-lit);
+  box-shadow: var(--pill-edge);
+  transform: skewX(-9deg);
+}
+
+[data-tone="kokone"] .pick > .is-on::before {
+  background: var(--pill-ask);
+}
+
+.pick > .is-on::after,
+.pick > .is-on + *::after {
+  opacity: 0;
+}
+
+/* 5 つ以上から選ぶ: 横に送る列 */
+.tags {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  margin: 0 calc(var(--gutter) * -1);
+  padding: 2px var(--gutter);
+  scrollbar-width: none;
+}
+
+.tags::-webkit-scrollbar {
+  display: none;
+}
+
+.tags > a {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 56px;
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--round-primary);
+  background: var(--glass);
+  color: var(--sub);
+  font: 700 15px/1.2 var(--digits);
+  letter-spacing: 0.03em;
+  text-decoration: none;
+}
+
+.tags > .is-on {
+  background: var(--pill-lit);
+  box-shadow: var(--pill-edge);
+  color: var(--on-pill);
+}
+
+/* 選ぶ行: 名前と、選ぶとどうなるか。行の全体が押せる */
+.choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 68px;
+  padding: 11px 0;
+  cursor: pointer;
+}
+
+.choice + .choice {
+  border-top: 1px solid var(--rule);
+}
+
+.choice input {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  border: 1.75px solid var(--field-line);
+  border-radius: var(--round-cell);
+  background: var(--glass);
+  cursor: pointer;
+}
+
+.choice input:checked {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+
+/* 選んだ印。色だけにしない */
+.choice input:checked::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--on-primary);
+  -webkit-mask: url("../icons/check.svg") center / 74% no-repeat;
+  mask: url("../icons/check.svg") center / 74% no-repeat;
+}
+
+.choice b {
+  display: block;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.choice small {
+  display: block;
+  line-height: 1.55;
+}
+
+.choice:not(:has(input:checked)) b {
+  color: var(--sub);
+}
+
+/* --- 書く欄 ------------------------------------------------------------------ */
+
+.write {
+  min-width: 0;
+  margin: 0 0 34px;
+  padding: 0;
+  border: 0;
+}
+
+.write > label:not(.choice),
+.write > legend {
+  display: block;
+  padding: 0;
+  color: var(--label);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.5;
+  letter-spacing: 0.04em;
+}
+
+.write__box {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  border-bottom: 1.5px solid var(--field-line);
+  transition: border-color 0.15s;
+}
+
+.write__box:focus-within {
+  border-color: var(--field-on);
+  box-shadow: var(--field-glow);
+}
+
+.write__box > span {
+  flex: none;
+  color: var(--sub);
+  font: 300 24px/1 var(--digits);
+}
+
+.write__box > span + input {
+  flex: 1;
+}
+
+.write__box input,
+.write__box select {
+  width: 100%;
+  min-width: 0;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--ink);
+  font: 400 23px/1.2 var(--words);
+}
+
+.write__box .is-number {
+  font: 300 38px/1 var(--digits);
+  letter-spacing: -0.01em;
+}
+
+.write__box input[type="date"] {
+  font: 300 30px/1 var(--digits);
+}
+
+.write__box select {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.write__box option {
+  background: var(--ground);
+}
+
+.write textarea {
+  display: block;
+  width: 100%;
+  min-height: 104px;
+  margin-top: 8px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--field-line);
+  border-radius: var(--round-primary);
+  outline: 0;
+  background: var(--veil-50);
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.write textarea:focus {
+  border-color: var(--field-on);
+}
+
+.write__help {
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.6;
+  text-wrap: pretty;
+  word-break: auto-phrase;
+}
+
+/* 誤りは欄のすぐ下に、! と文で */
+.wrong {
+  display: flex;
+  gap: 0.5em;
+  margin-top: 8px;
+  color: var(--alert);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+/* 終わったことの知らせ */
+.saved {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 var(--gutter) 28px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* --- 手順: 左の管が、済んだ所まで光る ------------------------------------------- */
+
+.steps {
+  margin: 0 var(--gutter) 30px;
+}
+
+.step {
+  position: relative;
+  min-width: 0;
+  padding: 0 0 40px 48px;
+}
+
+.step::before {
+  content: "";
+  position: absolute;
+  top: 36px;
+  bottom: -2px;
+  left: 13px;
+  width: 7px;
+  border-radius: var(--round-tube);
+  background: url("../glass/off.webp") 50% 50% / 200px auto;
+  box-shadow: var(--tube);
+}
+
+.step:last-child::before {
+  display: none;
+}
+
+.step.is-done::before {
+  background: url("../glass/lit.webp") 20% 40% / 160px auto;
+}
+
+.step__no {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--round-cell);
+  background: url("../glass/off.webp") 50% 50% / 200px auto;
+  box-shadow: var(--tube);
+  color: var(--sub);
+  font: 700 17px/1 var(--digits);
+}
+
+:is(.step.is-done, .step.is-now) .step__no {
+  background: url("../glass/lit.webp") 40% 40% / 160px auto;
+  box-shadow: var(--tube), var(--glow-lit);
+  color: var(--ink);
+  text-shadow: 0 0 3px var(--ground), 0 0 8px var(--ground), 0 0 8px var(--ground);
+}
+
+.step__title {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.step:not(.is-now, .is-done) .step__title {
+  color: var(--sub);
+}
+
+.step > p {
+  margin-top: 1px;
+  color: var(--sub);
+  font-size: 15px;
+  line-height: 1.6;
+  text-wrap: pretty;
+  word-break: auto-phrase;
+}
+
+.step > :is(.main, .act, .pick, form) {
+  margin-top: 14px;
+}
+
+.step form > * + * {
+  margin-top: 12px;
+}
+
+/* --- 行（見に行く物。板にせず、右端の「›」で示す） ---------------------------------- */
+
+.goes {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  padding: 10px 0;
+  color: var(--ink);
+  text-decoration: none;
+  transition: opacity 0.12s;
+}
+
+.part__title + .goes {
+  margin-top: -8px;
+}
+
+.goes + .goes,
+li + li > .goes {
+  border-top: 1px solid var(--rule);
+}
+
+.goes:active {
+  opacity: 0.55;
+}
+
+.goes__text {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+}
+
+.goes__ticker {
+  flex: none;
+  min-width: 62px;
+  font: 700 18px/1.3 var(--digits);
+  letter-spacing: 0.03em;
+}
+
+.goes__text b {
+  font-weight: 700;
+}
+
+.goes__text small {
+  display: block;
+  line-height: 1.5;
+}
+
+.goes__end {
+  flex: none;
+  color: var(--sub);
+  font-size: 14px;
+}
+
+/* 名前と今の値の行（入力の画面）の、右の値 */
+.goes__value {
+  flex: none;
+  max-width: 60%;
+  text-align: right;
+  font: 600 18px/1.35 var(--digits);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.goes__value.is-missing {
+  color: var(--label);
+}
+
+/* 銘柄の行: 記号・会社の名前・右に決めの値・下に 1 文と区画の列 */
+.stock {
+  position: relative;
+  display: block;
+  padding: 2px 0 24px;
+  color: var(--ink);
+  text-decoration: none;
+  transition: opacity 0.12s;
+}
+
+a.stock:active {
+  opacity: 0.55;
+}
+
+.part__more + .stock {
+  margin-top: 14px;
+}
+
+.stock + .stock,
+li + li > .stock {
+  padding-top: 20px;
+  border-top: 1px solid var(--rule);
+}
+
+.stock__top {
+  display: flex;
+  align-items: baseline;
+  gap: 11px;
+}
+
+.stock__ticker {
+  flex: none;
+  font: 700 23px/1.25 var(--digits);
+  letter-spacing: 0.03em;
+}
+
+.stock__name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stock__end {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-left: auto;
+  font: 600 20px/1.25 var(--digits);
+  font-variant-numeric: tabular-nums;
+}
+
+.stock__end .icon--next {
+  align-self: center;
+}
+
+.stock__line {
+  margin-top: 3px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+}
+
+.stock__line i {
+  margin-right: 0.35em;
+  font-weight: 700;
+}
+
+.stock__line small {
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.stock__line .stock__tail {
+  float: right;
+  line-height: 1.75;
+}
+
+.stock > .cells {
+  margin-top: 10px;
+}
+
+.stock > .turn {
+  margin-top: 10px;
+}
+
+.source {
+  margin: 0 var(--gutter);
+  padding-bottom: 24px;
+}
+
+/* --- 年度ごとの表（稼ぐ力と借金） ------------------------------------------------- */
+
+/* 右の端が、いちばん新しい年。その列だけを白く大きくする */
+.years {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+}
+
+.part__line + .years {
+  margin-top: 16px;
+}
+
+.years th {
+  padding: 10px 0;
+  text-align: left;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.4;
+  word-break: keep-all; /* 狭い幅では、語の途中でなく「÷」の前後の空きで折る */
+  overflow-wrap: anywhere; /* それでも入らない幅（320px）では、表がはみ出さないよう語の途中でも折る */
+}
+
+.years th small {
+  display: block;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.years td {
+  padding: 10px 0 10px 8px;
+  text-align: right;
+  vertical-align: baseline;
+  font: 500 15px/1.4 var(--digits);
+  color: var(--sub);
+  white-space: nowrap;
+}
+
+.years td:last-child {
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.years thead th {
+  padding: 0 0 4px;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.years thead th:not(:first-child) {
+  text-align: right;
+}
+
+.years tbody tr {
+  border-top: 1px solid var(--rule);
+}
+
+.years + .part__more {
+  margin-top: 12px;
+}
+
+.years ~ .open {
+  margin-top: 14px;
+}
+
+/* --- 開く行（普段は読まない物） ------------------------------------------------- */
+
+.open {
+  border-top: 1px solid var(--rule);
+}
+
+.open:last-of-type {
+  border-bottom: 1px solid var(--rule);
+}
+
+.open + .acts {
+  margin-top: 24px;
+}
+
+.open > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 8px 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.5;
+  cursor: pointer;
+  list-style: none;
+}
+
+.open > summary::-webkit-details-marker {
+  display: none;
+}
+
+.open > summary small {
+  margin-left: auto;
+  font-size: 14px;
+}
+
+.open > summary::after {
+  content: "";
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-left: auto;
+  background: var(--label);
+  -webkit-mask: url("../icons/next.svg") center / contain no-repeat;
+  mask: url("../icons/next.svg") center / contain no-repeat;
+  transform: rotate(90deg);
+  transition: transform 0.2s;
+}
+
+.open > summary small + *,
+.open > summary:has(small)::after {
+  margin-left: 0;
+}
+
+.open[open] > summary::after {
+  transform: rotate(-90deg);
+}
+
+.open > :not(summary) {
+  margin-bottom: 18px;
+}
+
+/* --- 3 社の見方 ---------------------------------------------------------------- */
+
+/* 論点ごとに、社の名前・見方・理由を積む。見方は記号と語で示す */
+.views {
+  margin-top: 10px;
+}
+
+.views > li {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 1px 12px;
+  padding: 11px 0;
+}
+
+.views > li + li {
+  border-top: 1px solid var(--rule);
+}
+
+.views__who {
+  color: var(--sub);
+  font-size: 14px;
+  line-height: 1.75;
+}
+
+.views__say {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.55;
+}
+
+.views__say i {
+  margin-right: 0.4em;
+}
+
+.views__why {
+  grid-column: 2;
+  color: var(--sub);
+  font-size: 15px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+/* --- 売りの線の図（サーバーが描く SVG） ------------------------------------------- */
+
+.lines {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.lines__path {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2.25;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: var(--path-glow);
+}
+
+.lines__above {
+  fill: var(--above-line);
+  opacity: 0.17;
+}
+
+.lines__under {
+  fill: var(--under-line);
+  opacity: 0.2;
+}
+
+.lines__line {
+  stroke: var(--ink);
+  stroke-width: 1.5;
+  stroke-dasharray: 7 4;
+  opacity: 0.75;
+}
+
+.lines__line.is-sell {
+  stroke: var(--alert);
+  opacity: 1;
+}
+
+.lines__dot {
+  fill: var(--alert);
+}
+
+.lines__halo {
+  fill: var(--alert);
+  opacity: 0.3;
+}
+
+.lines__name {
+  fill: var(--ink);
+  font: 700 14px/1 var(--words);
+}
+
+.lines__value {
+  fill: var(--sub);
+  font: 600 13px/1 var(--digits);
+}

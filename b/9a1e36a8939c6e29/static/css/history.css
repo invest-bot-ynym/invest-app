@@ -1,0 +1,162 @@
+/* 記録と成績の画面。部品は parts.css。色は必ず var(--…) で参照する。 */
+
+/* 節の下の空きを詰める（次の節と 1 つのまとまりにする） */
+.part--tight {
+  padding-bottom: 28px;
+}
+
+.acts + .part__more {
+  margin-top: 16px;
+}
+
+.trade + .part__more,
+.part__more + .trade,
+.trade + .open {
+  margin-top: 22px;
+}
+
+/* 答え合わせ: 結果の 1 文と、その下の棒・日数の表の間 */
+.trade__head + .part__line,
+.trade__head + .part__more + .part__line,
+.trade .part__more + .pair,
+.trade .part__more + .facts {
+  margin-top: 10px;
+}
+
+/* 答え合わせの表: 件数が 3 桁になる・取れなかった件が付くと 1 行に入らないので、値を折り返す */
+[data-section="followup"] .facts dt {
+  flex: none;
+}
+
+[data-section="followup"] .facts dd {
+  white-space: normal;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+/* 合図と見送りの振り返り:1 件ごとに空ける */
+[data-section="signal_review"] .part__more + .part__line,
+[data-section="pass_review"] .part__more + .part__line {
+  margin-top: 18px;
+}
+
+/* 記録の 1 件:開く行の見出しに、記号・種類・日付と、見比べの行と、社の灯を積む */
+.record > summary {
+  align-items: center;
+  padding: 16px 0;
+}
+
+.record__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.record__top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.record__ticker {
+  font: 700 23px/1.25 var(--digits);
+  letter-spacing: 0.03em;
+}
+
+.record__kind {
+  min-width: 0;
+  color: var(--sub);
+  font-size: 14px;
+}
+
+.record__date {
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.record__line {
+  display: block;
+  margin-top: 6px;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  word-break: auto-phrase;
+}
+
+.record__lamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+}
+
+.record__lamp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.record__lamp[data-cell="off"] {
+  color: var(--sub);
+}
+
+.record__lamp .lamp {
+  width: 26px;
+  height: 14px;
+  padding: 2px;
+}
+
+/* 開いた「前の書式の記録」の中の最後の線は、まとまりの線と重ねない */
+.record-old .record:last-of-type {
+  border-bottom: 0;
+}
+
+.record__who {
+  color: var(--sub);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.record__gist {
+  margin-bottom: 12px;
+  font-size: 16px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.record__raw {
+  margin-bottom: 12px;
+}
+
+/* 成績: 1 回（1 銘柄）ぶん */
+.trade + .trade {
+  margin-top: 30px;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
+}
+
+.trade__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.trade__head b {
+  font: 700 23px/1.25 var(--digits);
+  letter-spacing: 0.03em;
+}
+
+.trade__head span {
+  color: var(--sub);
+  font-size: 14px;
+}
+
+.trade .pair + .part__more {
+  margin-top: 10px;
+}

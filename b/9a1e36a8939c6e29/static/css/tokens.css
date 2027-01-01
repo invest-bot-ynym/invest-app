@@ -1,0 +1,267 @@
+/* デザイントークン。色はこのファイルにだけ書く。
+   他の CSS に生の色値を書かないこと（tests/test_css_tokens.py が落ちる）。
+   色・書体の値の正は、リポジトリ直下の DESIGN.md。使い分けは docs/design/2026-12-23-p4-gauge.md の 4 節。 */
+
+/* 書体は可変の 2 つを、字を減らさずに同梱する（文を変えても作り直さなくてよい）。
+   外から読み込むと、通信できない環境で別の書体に置き換わり、桁と行の幅が崩れる。
+   ライセンスは SIL OFL 1.1（fonts/OFL-Murecho.txt・fonts/OFL-Saira.txt）。 */
+@font-face {
+  font-family: "Murecho";
+  src: url("../fonts/murecho-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Saira";
+  src: url("../fonts/saira-var.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 50% 125%;
+  font-display: block;
+}
+
+/* 数字の書体が読めないときの代わり（主役の大きな数字だけ）。
+   端末の書体は幅が広く、そのままだと画面の右へはみ出すので縮める */
+@font-face {
+  font-family: "Spare";
+  src: local("Arial"), local("Helvetica Neue"), local("Roboto");
+  size-adjust: 80%;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* DESIGN.md の colors と同じ名前・同じ値 */
+  --primary: #f2f6fa;
+  --on-primary: #0b0e14;
+  --ground: #0d1b34;
+  --ground-stocks: #39091a;
+  --ground-picks: #221b11;
+  --ground-records: #221329;
+  --ground-settings: #360806;
+  --ground-ai: #261a00;
+  --ink: #f2f6fa;
+  /* 説明の色は、地の色と同じ系統の明るい色にする（青みの灰色は、赤や茶の地で濁って見える） */
+  --sub: #afc3e0;
+  --sub-stocks: #e8bccb;
+  --sub-picks: #d8c6a6;
+  --sub-records: #cfb9e6;
+  --sub-settings: #edbdb0;
+  --sub-ai: #dccb8f;
+  --label: #93b4d2;
+  --alert: #ff7a58; /* 合図・誤り。ボタンには使わない */
+  --alert-on-red: #ff9c7e; /* 赤い地（銘柄・設定）の上の合図・誤り */
+  --alert-soft: #ffc2b0;
+  --gain: #ff8fa8; /* ▲ だけ。数字は ink */
+  --loss: #6fa8ff; /* ▼ だけ */
+  --over: #a9e4ff;
+  --dock: #0b0d13;
+  --on-tone: #ffffff;
+  --tone-home: #305089;
+  --tone-home-label: #9cc2ff;
+  --tone-stocks: #a52c57;
+  --tone-stocks-pill: #8f2d55;
+  --tone-stocks-label: #ffc9d6;
+  --tone-picks: #c2a579;
+  --tone-picks-pill: #383838;
+  --tone-picks-label: #e6cc9e;
+  --tone-records: #905bad;
+  --tone-records-pill: #70458a;
+  --tone-records-label: #ddbcf5;
+  --tone-settings: #c6342c;
+  --tone-settings-pill: #8d2026;
+  --tone-settings-label: #ffd0a8;
+  --tone-ai: #daa508;
+  --tone-ai-pill: #f1d00f;
+  --tone-ai-on-pill: #171300;
+  --tone-ai-label: #f5dc7a;
+
+  /* 今の画面のタブの色。下の [data-tone] が替える */
+  --tone: var(--tone-home);
+  --pill: var(--tone-home);
+  --on-pill: var(--on-tone);
+
+  /* 書体。日本語は Murecho、数字は Saira（幅のそろう字形） */
+  --words: "Murecho", sans-serif;
+  --digits: "Saira", "Murecho", sans-serif;
+  --figures: "Saira", "Spare", "Murecho", sans-serif; /* 主役の大きな数字だけ */
+
+  /* 寸法（DESIGN.md の spacing・rounded） */
+  --gutter: 22px;
+  --topbar: 52px;
+  --note-gap: 22px;
+  --row-height: 106px;
+  --row-height-alert: 158px;
+  --dock-bottom: 24px;
+  --dock-height: 56px;
+  --dock-room: 104px; /* 操作の層に隠れないように、画面の下に空ける高さ */
+  --edge: max(var(--gutter), calc(50% - 193px)); /* 操作の層の左右の余白 */
+  --ask-width: 84px;
+  --round-control: 13px;
+  --round-primary: 12px;
+  --round-cell: 6px;
+  --round-glass: 5px;
+  --round-tube: 3px;
+  --tap-min: 44px;
+
+  /* 線と影 */
+  --rule: rgba(242, 246, 250, 0.15);
+  --beyond: #000000; /* 画面の幅の外 */
+  --number-shade: 0 2px 18px rgba(0, 0, 0, 0.5);
+  --alert-halo: 0 0 46px rgba(255, 96, 56, 0.42);
+  --field-line: rgba(242, 246, 250, 0.6);
+  --field-on: #57b4ff;
+  --field-glow: 0 14px 18px -16px #2e9bff;
+
+  /* 白い主のボタン（画面に 1 つだけ） */
+  --primary-cell: linear-gradient(180deg, #ffffff, #f4f8fc 46%, #d5dee9 92%, #eef3f8);
+  --primary-edge: inset 0 0 0 1.5px #ffffff, inset 0 -7px 10px -5px rgba(90, 116, 152, 0.38),
+    0 3px 0 -0.5px #78859a, 0 4px 0 -0.5px #2a3342, 0 0 30px rgba(206, 226, 255, 0.3),
+    0 16px 26px rgba(0, 0, 0, 0.42);
+  --primary-edge-down: inset 0 0 0 1.5px #ffffff, inset 0 -3px 8px -5px rgba(90, 116, 152, 0.38),
+    0 1px 0 -0.5px #78859a, 0 0 16px rgba(206, 226, 255, 0.24), 0 6px 14px rgba(0, 0, 0, 0.42);
+
+  /* 操作の層: 黒いガラスと、メニューの中の斜めの白い破線 */
+  --glass: linear-gradient(180deg, rgba(24, 28, 37, 0.62), rgba(5, 6, 9, 0.8) 55%, rgba(3, 4, 6, 0.86));
+  --glass-shadow: 0 3px 0 -0.5px #10131a, 0 4px 0 -0.5px rgba(216, 224, 236, 0.34),
+    0 20px 34px rgba(0, 0, 0, 0.58), inset 0 10px 14px -10px rgba(255, 255, 255, 0.26);
+  --dash: repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.62) 0 9px, transparent 9px 13px);
+
+  /* ゲージの外の光るガラス（../glass/ の絵を貼る部品。parts.css） */
+  --tube: 0 0 0 1.25px #05070b, 0 0 0 2.25px rgba(208, 218, 232, 0.55), 0 5px 10px rgba(0, 0, 0, 0.4);
+  --cell-dark: #05070b;
+  --cell-shade: 0 5px 12px rgba(0, 0, 0, 0.45);
+  --glow-lit: 0 0 14px rgba(46, 140, 255, 0.5);
+  --glow-hit: 0 0 16px rgba(255, 92, 48, 0.55);
+  --tip: #ffffff;
+  --tip-lit: 0 0 9px 2px rgba(140, 205, 255, 0.95);
+  --tip-hit: 0 0 9px 2px rgba(255, 140, 100, 0.95);
+  --bar-was: inset 0 0 0 1px rgba(255, 255, 255, 0.24);
+  --bar-now: inset 0 0 0 1px rgba(196, 226, 255, 0.7), 0 0 16px rgba(46, 140, 255, 0.45);
+  --base-line: repeating-linear-gradient(180deg, #ffffff 0 4px, transparent 4px 6px);
+  --under-line: #ff5a30; /* 売りの線の図: 線の下・線の上 */
+  --above-line: #4aa0ff;
+  --path-glow: drop-shadow(0 0 7px rgba(120, 190, 255, 0.9));
+}
+
+/* 狭い画面では、メニューの 1 つずつが 44px より細くならないように、左右の余白と右のボタンを詰める */
+@media (max-width: 379px) {
+  :root {
+    --edge: 12px;
+    --ask-width: 78px;
+  }
+}
+
+/* タブごとの色（設計 4-1）。合図の朱・区画の青・損益の色・本文の色は、どのタブでも変えない */
+[data-tone="naruhodo"] {
+  --label: var(--tone-home-label);
+}
+[data-tone="mitsurugi"] {
+  --ground: #39091a;
+  --sub: var(--sub-stocks);
+  --alert: var(--alert-on-red);
+  --tone: var(--tone-stocks);
+  --pill: var(--tone-stocks-pill);
+  --label: var(--tone-stocks-label);
+}
+[data-tone="chihiro"] {
+  --ground: #221b11;
+  --sub: var(--sub-picks);
+  --tone: var(--tone-picks);
+  --pill: var(--tone-picks-pill);
+  --label: var(--tone-picks-label);
+}
+[data-tone="mayoi"] {
+  --ground: #221329;
+  --sub: var(--sub-records);
+  --tone: var(--tone-records);
+  --pill: var(--tone-records-pill);
+  --label: var(--tone-records-label);
+}
+[data-tone="odoroki"] {
+  --ground: #360806;
+  --sub: var(--sub-settings);
+  --alert: var(--alert-on-red);
+  --tone: var(--tone-settings);
+  --pill: var(--tone-settings-pill);
+  --label: var(--tone-settings-label);
+}
+[data-tone="kokone"] {
+  --ground: #261a00;
+  --sub: var(--sub-ai);
+  --tone: var(--tone-ai);
+  --pill: var(--tone-ai-pill);
+  --on-pill: var(--tone-ai-on-pill);
+  --label: var(--tone-ai-label);
+}
+
+/* 場面の絵（ゲージの無い画面が敷く。parts.css の .place）。絵は web/scene/ にあり、配る一式では static/ の隣に並ぶ。
+   PC の開発用のサーバーには絵が無いので、地の色だけになる */
+:root {
+  --plate-at: 50% -30px;
+  --plate-size: 118%;
+  --plate-fade: linear-gradient(black 130px, rgba(0, 0, 0, 0.5) 200px, rgba(0, 0, 0, 0.22) 290px,
+    rgba(0, 0, 0, 0.11) 440px, rgba(0, 0, 0, 0.07));
+}
+[data-tone="naruhodo"] {
+  --plate: url("../../scene/tex/plates/naruhodo-key.webp");
+}
+[data-tone="mitsurugi"] {
+  --plate: url("../../scene/tex/plates/mitsurugi-key.webp");
+  --plate-at: 50% -40px;
+}
+[data-tone="chihiro"] {
+  --plate: url("../../scene/tex/plates/chihiro-key.webp");
+  --plate-at: 60% -90px;
+  --plate-size: 128%;
+}
+[data-tone="mayoi"] {
+  --plate: url("../../scene/tex/plates/mayoi-key.webp");
+  --plate-at: 50% -70px;
+}
+[data-tone="odoroki"] {
+  --plate: url("../../scene/tex/plates/odoroki-key.webp");
+  --plate-at: 20% -40px;
+}
+[data-tone="kokone"] {
+  --plate: url("../../scene/tex/plates/kokone-key.webp");
+  --plate-at: 50% -60px;
+}
+
+/* 今のタブの色から作る値。[data-tone] の要素でもう一度計算させる
+   （:root だけに書くと、タブが替わっても最初の色のまま引き継がれる） */
+:root,
+[data-tone] {
+  --deep: color-mix(in srgb, var(--ground) 24%, #000000);
+  --veil-84: color-mix(in srgb, var(--ground) 84%, transparent);
+  --veil-72: color-mix(in srgb, var(--ground) 72%, transparent);
+  --veil-50: color-mix(in srgb, var(--ground) 50%, transparent);
+  --veil-46: color-mix(in srgb, var(--ground) 46%, transparent);
+  --veil-26: color-mix(in srgb, var(--ground) 26%, transparent);
+  --tone-halo: 0 0 44px color-mix(in srgb, var(--tone) 85%, transparent);
+  --tone-halo-small: 0 0 26px color-mix(in srgb, var(--tone) 80%, transparent);
+  --ink-dim: color-mix(in srgb, var(--ink) 66%, var(--ground));
+  --plain-light: color-mix(in srgb, var(--tone) 46%, var(--deep));
+  --mark: linear-gradient(180deg, #ffffff, var(--label) 45%, var(--tone));
+  --mark-glow: 0 0 12px color-mix(in srgb, var(--label) 70%, transparent);
+  /* 縁の光は、端末の傾き（--tilt。-1〜1。web/scene/gauge_scene.js が書く）で動く */
+  --metal: linear-gradient(calc(97deg + var(--tilt, 0) * 26deg), #fdfeff, #8d97a8 9%, #f3f6fa 21%,
+    #ffffff 34%, #6e7889 44%, #c9d2de 52%, #ffffff 63%, #eef2f7 74%, #76808f 84%, #ffffff 95%);
+  --pill-lit: radial-gradient(120% 90% at 50% 0, color-mix(in srgb, var(--pill), #ffffff 9%),
+    color-mix(in srgb, var(--pill), #000000 10%) 40%, color-mix(in srgb, var(--pill), #000000 38%));
+  --pill-edge: inset 0 0 0 1px color-mix(in srgb, var(--pill), #ffffff 62%),
+    inset 0 0 9px color-mix(in srgb, var(--pill), #ffffff 14%),
+    0 0 18px color-mix(in srgb, var(--tone) 74%, transparent);
+  --pill-ask: radial-gradient(120% 90% at 50% 8%, color-mix(in srgb, var(--pill), #ffffff 34%),
+    var(--pill) 58%, color-mix(in srgb, var(--pill), #000000 24%));
+}
+
+/* グラフ（サーバー側 SVG。塗りは chart.css がクラスで付ける） */
+:root,
+[data-tone] {
+  --chart-grid: var(--rule);
+  --chart-axis-text: var(--sub);
+  --chart-marker: var(--sub);
+  --chart-bar: var(--label);
+  --chart-bar-negative: var(--loss);
+}

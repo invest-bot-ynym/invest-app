@@ -1,0 +1,189 @@
+/* 殻だけが持つ部品（画面の端の知らせ・入力を残す画面・?measure=1 の計測の表示）。
+   画面そのものの部品は src/static/css にある。色は tokens.css の変数だけ。 */
+
+/* --- 画面の端の知らせ ----------------------------------------------------------
+   保存の状態・株価の取得・通信の知らせを、メニューと同じ黒いガラスの帯 1 本にまとめる。
+   場所は、何も隠さない所にする: ふつうの画面はメニューの 8px 上（下に余白を足す）、
+   最初の画面いっぱいの主役がある画面は、見出しの行のすぐ下（下には、主のボタンと基準の日がある）。 */
+.shell-overlay {
+  position: fixed;
+  z-index: 5;
+  inset-inline: max(var(--gutter), calc(50% - 193px));
+  bottom: calc(var(--dock-bottom) + var(--dock-height) + 8px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 14px;
+  isolation: isolate;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.shell-overlay::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: var(--round-control);
+  background: var(--glass);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  backdrop-filter: blur(16px) saturate(1.6);
+}
+
+/* 出す行が 1 つも無ければ、帯ごと消す（高さも 0 になる） */
+.shell-overlay:not(:has(> :not([hidden], .is-quiet, .shell-measure))) {
+  padding: 0;
+}
+
+.shell-overlay:not(:has(> :not([hidden], .is-quiet, .shell-measure)))::before {
+  display: none;
+}
+
+body:has(.hero[data-scene]) .shell-overlay {
+  top: calc(var(--topbar) + 4px);
+  bottom: auto;
+}
+
+/* 下のメニューが無い画面（登録・確かめ・止めた画面）では、画面の下の端に置く */
+body:has(.lock) .shell-overlay {
+  bottom: 12px;
+}
+
+.saved {
+  overflow-wrap: anywhere;
+}
+
+/* 知らせが出ている間、画面の最後の要素（送信のボタンなど）が知らせの下に隠れて押せなくならないよう、
+   知らせの高さのぶん下に余白を足す（高さは殻が --shell-overlay-height に書く） */
+body:not(:has(.hero[data-scene])) {
+  padding-bottom: var(--shell-overlay-height, 0px);
+}
+
+.shell-overlay > * {
+  overflow-wrap: anywhere;
+}
+
+.shell-overlay > [hidden] {
+  display: none;
+}
+
+/* 済んだことを伝え終えた行: 見えなくし、場所も取らない（文字は読み上げと試験のために残す） */
+.shell-overlay > .is-quiet {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+/* 状態は先頭の記号（✓ ↑ ↻ ? !）で示し、人の操作が要るものだけ朱にする（色だけで示さない） */
+.shell-save,
+.shell-offline,
+.shell-snapshot,
+.shell-price {
+  color: var(--sub);
+}
+
+.shell-save[data-kind="token"],
+.shell-price[data-kind="failed"],
+.shell-price[data-kind="daily-cap"] {
+  color: var(--alert);
+}
+
+.shell-notice {
+  padding: 3px 0;
+  font-size: 14px;
+}
+
+.shell-notice .sym {
+  width: 18px;
+  color: var(--alert);
+  text-align: left;
+}
+
+.shell-notice__button {
+  width: 100%;
+  margin: 8px 0 4px;
+}
+
+/* 「演出を飛ばす」は、知らせの帯が出ている間はその下に置く */
+.hero__skip {
+  margin-top: var(--shell-overlay-height, 0px);
+}
+
+/* --- 入力を残す画面 ------------------------------------------------------------ */
+
+.part > .wrong {
+  margin: 0 0 24px;
+}
+
+.write textarea.keep-input__value {
+  min-height: 3em;
+}
+
+/* 欄ごとの写しの板は、欄より目立たないように小さくする */
+.act.keep-input__copy {
+  width: auto;
+  min-height: 48px;
+  margin: 12px 0 0 auto;
+}
+
+.keep-input__copy .act__text {
+  flex: none;
+}
+
+.keep-input__file {
+  margin-bottom: 16px;
+}
+
+/* 選んだもの（種別・枠など）は 1 行 */
+.keep-input__choice {
+  margin-bottom: 16px;
+}
+
+.keep-input__name {
+  margin-right: 8px;
+  color: var(--label);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* --- 殻の画面の題 --------------------------------------------------------------
+   画面の題は絵の上の大きな 1 つ。見出しの行の名前は、題が送られて隠れてから出す */
+.shell .topbar__title {
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+
+.is-scrolled .shell .topbar__title {
+  opacity: 1;
+}
+
+/* --- 低い画面の解錠 ------------------------------------------------------------
+   帯を上に置くとゲージに掛かるので、画面の下に置き、「開く」は帯の高さだけ上げる */
+@media (max-height: 599px) {
+  body:has(.hero--unlock[data-scene]) .shell-overlay {
+    top: auto;
+    bottom: 8px;
+  }
+
+  body:has(.hero--unlock) .hero--unlock {
+    padding-bottom: calc(max(24px, 4vh) + var(--shell-overlay-height, 0px));
+  }
+}
+
+/* --- 計測の表示（?measure=1 のときだけ） ------------------------------------------ */
+
+.shell-measure {
+  position: fixed;
+  top: 0;
+  inset-inline: 0;
+  padding: 4px var(--gutter);
+  background: var(--dock);
+  color: var(--sub);
+  font-family: var(--digits);
+  font-size: 11px;
+  line-height: 1.4;
+}

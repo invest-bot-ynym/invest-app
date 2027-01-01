@@ -1,0 +1,640 @@
+/* 骨組み: 画面・見出しの行・操作の層・節・押せる行。390 × 844px を基準にしたスマートフォン優先の 1 列。
+   形の出どころは docs/design/2026-12-23-p4-gauge.md の 3・4 節。色は必ず var(--…) で参照する。 */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--beyond);
+  -webkit-text-size-adjust: 100%;
+  scrollbar-width: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
+}
+
+body {
+  margin: 0;
+  overflow-x: clip;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--words);
+  font-size: 18px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1, h2, h3, h4, p, ul, ol, dl, dd {
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+ul, ol {
+  list-style: none;
+}
+
+i, em {
+  font-style: normal;
+}
+
+small {
+  color: var(--sub);
+  font-size: 13px;
+}
+
+a {
+  color: inherit;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+  border-radius: var(--round-cell);
+}
+
+/* 「視差効果を減らす」では、どの部品も動かさない（場面と画面の重ね合わせは、JS が自分で止める） */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* 画面を替える: いまの場面へ踏み込みながら消え、次の場面が奥から近づいて止まる。使えない所では、その場で替わる */
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-old(root) {
+  animation: go-in 0.3s cubic-bezier(0.5, 0, 0.9, 0.5) both;
+}
+
+::view-transition-new(root) {
+  animation: come-in 0.46s cubic-bezier(0.1, 0.6, 0.2, 1) both;
+}
+
+@keyframes go-in {
+  to {
+    opacity: 0;
+    transform: scale(1.14);
+    filter: brightness(0.55);
+  }
+}
+
+@keyframes come-in {
+  from {
+    opacity: 0;
+    transform: scale(1.05);
+  }
+}
+
+/* --- 画面 --------------------------------------------------------------- */
+
+.screen {
+  position: relative;
+  width: 100%;
+  max-width: 430px;
+  min-height: 100vh;
+  min-height: 100svh;
+  margin: 0 auto;
+  overflow: clip;
+  background: var(--ground);
+}
+
+/* 数字。1 つの行の中で日本語と混ぜるときも、数字は必ず Saira */
+.num {
+  font-family: var(--digits);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 途中で折り返さないひと続きの語。1 行に入らないときだけ中で折り返す */
+.keep {
+  display: inline-block;
+}
+
+.is-alert {
+  color: var(--alert);
+}
+
+/* 読み上げだけに出す文 */
+.sr-only {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 保存の仕組みが未適用のときの帯（PC の開発用のサーバーだけ）。長いコマンドは折り返す */
+.migration-banner {
+  position: relative;
+  z-index: 2;
+  padding: calc(var(--topbar) + 10px) var(--gutter) 10px;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* --- 見出しの行 ----------------------------------------------------------- */
+
+.topbar {
+  position: fixed;
+  z-index: 3;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 430px;
+  height: var(--topbar);
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+.topbar:has(.topbar__back) {
+  padding-left: 4px;
+}
+
+/* 画面の上下の端: 流れてきた文字を、地の色へぼかしながら消す
+   （見出しの行と操作の層の後ろに、切れた文字を残さない） */
+.topbar::before,
+.screen:has(.dock)::after {
+  content: "";
+  pointer-events: none;
+  -webkit-backdrop-filter: blur(9px);
+  backdrop-filter: blur(9px);
+}
+
+.topbar::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -26px;
+  background: linear-gradient(180deg, var(--ground) 62%, transparent);
+  -webkit-mask-image: linear-gradient(180deg, black 66%, transparent);
+  mask-image: linear-gradient(180deg, black 66%, transparent);
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+
+/* 場面のある画面では、送り始めてから地を敷く。無い画面では、いつも敷く */
+.is-scrolled .topbar::before,
+.screen:not(:has(.hero)) .topbar::before {
+  opacity: 1;
+}
+
+.screen:has(.dock)::after {
+  position: fixed;
+  z-index: 3;
+  inset: auto 0 0;
+  max-width: 430px;
+  height: 118px;
+  margin: 0 auto;
+  background: linear-gradient(0deg, var(--ground) 58%, transparent);
+  -webkit-mask-image: linear-gradient(0deg, black 64%, transparent);
+  mask-image: linear-gradient(0deg, black 64%, transparent);
+}
+
+.topbar__back {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  margin-right: -8px;
+  font-size: 26px;
+  line-height: 1;
+  text-decoration: none;
+}
+
+/* 画面の名前。長い会社の名前だけが「…」になる */
+.topbar__title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.topbar__ticker {
+  flex: none;
+  font: 700 20px/1.2 var(--digits);
+  letter-spacing: 0.04em;
+}
+
+.topbar__name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 15px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 銘柄の記号が無い画面では、画面の名前そのものを見出しの大きさで出す */
+.topbar__name:first-child {
+  color: var(--ink);
+  font: 700 20px/1.2 var(--digits);
+  letter-spacing: 0.04em;
+}
+
+.topbar__end {
+  position: relative;
+  flex: none;
+  display: grid;
+  align-items: center;
+  justify-items: end;
+  margin-left: auto;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+
+.topbar__end > * {
+  grid-area: 1 / 1;
+  transition: opacity 0.2s, transform 0.2s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+/* 送って判定の語が見えなくなったら、枠の名前と入れ替わりに出す。
+   出るまでは場所を取らない（取ると、送る前から会社の名前が切れる） */
+.topbar__state {
+  position: absolute;
+  right: 0;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(7px);
+}
+
+.topbar__state.is-alert {
+  color: var(--alert);
+}
+
+.topbar__state i {
+  margin-right: 0.4em;
+}
+
+.is-past .topbar__end:has(.topbar__state) > span {
+  opacity: 0;
+  transform: translateY(-7px);
+}
+
+.is-past .topbar__state {
+  position: static;
+  opacity: 1;
+  transform: none;
+}
+
+/* --- 場面の下 ------------------------------------------------------------- */
+
+/* 箱で囲まない。ラベルと文と細い線だけ。地を塗らない（場面の壁の色が、いちばん下まで続く） */
+.sheet {
+  position: relative;
+  z-index: 1;
+  padding: 30px 0 var(--dock-room);
+}
+
+.hero + .sheet {
+  margin-top: -62px;
+}
+
+.screen:not(:has(.hero)) .sheet {
+  padding-top: calc(var(--topbar) + 14px);
+}
+
+/* 名前と値の表。値は単位の途中で折り返さず、左の名前のほうを折り返す */
+.facts {
+  margin-top: 6px;
+}
+
+.facts div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 11px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.facts div:first-child {
+  border-top: 0;
+}
+
+.facts dt {
+  color: var(--sub);
+  font-size: 15px;
+  line-height: 1.5;
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+.facts dd {
+  font: 600 17px/1.4 var(--digits);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.state {
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.state i {
+  margin-right: 0.35em;
+  font-weight: 700;
+}
+
+/* 上がり下がりの色は三角だけに付ける。数字まで染めると、朱の合図・赤い地の色とぶつかって、
+   どれが警告か分からなくなる */
+.pct {
+  flex: none;
+  font: 600 18px/1.4 var(--digits);
+  font-variant-numeric: tabular-nums;
+}
+
+.pct i {
+  margin-right: 4px;
+  font-size: 0.62em;
+  vertical-align: 0.14em;
+}
+
+.pct--up i {
+  color: var(--gain);
+}
+
+.pct--down i {
+  color: var(--loss);
+}
+
+.pct--missing {
+  color: var(--sub);
+  font-size: 14px;
+}
+
+.go {
+  flex: none;
+  margin-left: 6px;
+  color: var(--label);
+  font: 400 22px/1 var(--words);
+}
+
+/* 字の枠の中で「›」が下に寄っている分 */
+.more .go {
+  position: relative;
+  top: -2px;
+}
+
+/* 知らせの頭の記号（! と ?）。文の左端をそろえる幅を取る */
+.sym {
+  flex: none;
+  width: 22px;
+  font: 700 1em/1.6 var(--digits);
+  text-align: center;
+}
+
+.fg-warning {
+  color: var(--alert);
+}
+
+.fg-neutral,
+.sub {
+  color: var(--sub);
+}
+
+.sub {
+  font-size: 14px;
+}
+
+/* --- ボタン --------------------------------------------------------------- */
+
+/* 主の操作: 画面に 1 つだけ、白く光る区画（朱にはしない。売りを促す見せ方になるため） */
+.more {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: var(--tap-min);
+  padding: 0 14px 0 18px;
+  border: 0;
+  background: none;
+  color: var(--on-primary);
+  font-size: 15px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+
+.more::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: var(--round-primary);
+  background: var(--primary-cell);
+  box-shadow: var(--primary-edge);
+  transition: box-shadow 0.12s;
+}
+
+.more:active {
+  transform: translateY(2px);
+}
+
+.more:active::before {
+  box-shadow: var(--primary-edge-down);
+}
+
+.more b {
+  font: 700 17px/1 var(--digits);
+  letter-spacing: 0.04em;
+}
+
+.more .go {
+  margin-left: 4px;
+  color: inherit;
+}
+
+/* 黒いガラスと金属の縁。メニュー・「AI 解説」・ふつうのボタンが同じ作り */
+.glass,
+.dock,
+.ask {
+  isolation: isolate;
+}
+
+.glass::before,
+.dock::before,
+.ask::before {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  border-radius: var(--round-control);
+  background: var(--glass);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  backdrop-filter: blur(16px) saturate(1.6);
+}
+
+.glass::after,
+.dock::after,
+.ask::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  padding: 2.5px;
+  border-radius: var(--round-control);
+  background: var(--metal);
+  pointer-events: none;
+  -webkit-mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+  mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0);
+}
+
+.glass {
+  position: relative;
+  min-height: 50px;
+  padding: 0 14px;
+  border: 0;
+  background: none;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+
+.glass:active,
+.dock > a:active,
+.ask:active {
+  transform: translateY(1px) scale(0.97);
+}
+
+:is(.more, .glass):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* --- 操作の層 -------------------------------------------------------------
+   取得に失敗したときこそ「設定」へ行きたい場面なので、どの画面でも出し、無効にしない。
+   主役のゲージと同じ物で作る: 四角い黒いガラス・磨いた金属の縁・斜めの白い破線・点く区画 */
+
+.dock {
+  position: fixed;
+  z-index: 4;
+  left: var(--edge);
+  right: calc(var(--edge) + var(--ask-width) + 8px);
+  bottom: var(--dock-bottom);
+  display: flex;
+  align-items: stretch;
+  height: var(--dock-height);
+  padding: 5px 6px;
+}
+
+.dock > a,
+.ask {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: transform 0.12s;
+}
+
+.dock > a {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+}
+
+.dock > a::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 1px 2px;
+  border-radius: var(--round-cell);
+  transform: skewX(-9deg);
+}
+
+/* 端の区画は、枠の側の辺をまっすぐに残す（残す辺を軸にして奥へ倒すと、反対の辺だけが傾く） */
+.dock > a:first-child {
+  flex-grow: 1.2; /* 「ホーム」は 3 文字なので、区切りに触れないように広げる */
+}
+
+.dock > a:first-child::before {
+  transform: translateY(1.6px) perspective(40px) rotateX(-7.2deg);
+  transform-origin: 0 50%;
+}
+
+.dock > a:last-child::before {
+  transform: translateY(-1.8px) perspective(40px) rotateX(8.5deg);
+  transform-origin: 100% 50%;
+}
+
+.dock > a + a::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: -0.75px;
+  width: 1.5px;
+  background: var(--dash);
+  transform: skewX(-9deg);
+}
+
+.ask {
+  position: fixed;
+  z-index: 4;
+  right: var(--edge);
+  bottom: var(--dock-bottom);
+  display: grid;
+  place-items: center;
+  width: var(--ask-width);
+  height: var(--dock-height);
+}
+
+/* 点いた区画: 上が明るく、縁に光が集まり、まわりへ漏れる */
+.dock > .is-on::before {
+  background: var(--pill-lit);
+  box-shadow: var(--pill-edge);
+}
+
+.ask.is-on::before {
+  background: var(--pill-ask);
+}
+
+:is(.dock > a, .ask).is-on {
+  color: var(--on-pill);
+}
+
+.dock > .is-on:not(:first-child)::after,
+.dock > .is-on + a::after {
+  opacity: 0;
+}
+
+.dock > a:focus-visible,
+.ask:focus-visible {
+  outline-offset: -4px;
+}
